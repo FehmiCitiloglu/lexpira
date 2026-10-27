@@ -22,19 +22,21 @@ Samsung Galaxy Tab S10 Ultra (S Pen first). Offline-first, no account, no ads/an
 - See `docs/PHASE_1_COMPLETION.md` for details and `docs/testing/phase-1-results.md`
   for evidence.
 
-## Phase 2 — Handwriting & Annotations (next)
+## Phase 2 — Handwriting & Annotations ✅ implemented (2026-10-27, device verification pending)
 
-Architecture: `docs/roadmap/phase-2-handwriting-architecture.md`.
+See `docs/PHASE_2_COMPLETION.md`. Delivered: native ink engine on Jetpack Ink 1.0.0
+stable (low-latency authoring, pressure/tilt brushes, highlighter, whole-stroke
+eraser, vector lasso + transforms, undo/redo), PdfPageSpace stroke persistence
+(Room v2 + real migration), Read/Annotate modes with the formal gesture state machine,
+floating academic toolbar, and dual PDF export (vector paths / appearance stamps) with
+a never-overwrite-source guard.
 
-- `core:ink` + `feature:annotate`: S Pen drawing (Jetpack Ink strokes), eraser,
-  undo/redo, stroke persistence anchored to `DocumentAnchor`.
-- Highlight/strike-through annotations over text selection bounds.
-- Export annotations into a PDF **copy** (PdfWriteHandle) — originals untouched.
-- Read / Study / Annotate modes (Phase 1 prepared the UX architecture).
-- Hardware validation on Galaxy Tab S10 Ultra (pressure curves, palm rejection,
-  hover latency) — prerequisites: a connected device.
+Deferred from Phase 2 (prerequisites for Phase 3 work): partial-stroke (split) eraser,
+TEXT_HIGHLIGHT/TEXT_COMMENT annotation types (schema v3), and the full hardware
+validation script (`docs/testing/spen-device-test-plan.md` — device dropped off
+wireless ADB before the session; all device items UNVERIFIED).
 
-## Phase 3 — Contextual Dictionary & Language Learning
+## Phase 3 — Contextual Dictionary & Language Learning (next)
 
 - Hover/selection dictionary: dictionary senses, translations, example sentences
   (EVREN-powered, cached locally with provenance).
