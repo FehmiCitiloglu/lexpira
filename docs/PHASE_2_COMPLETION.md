@@ -63,12 +63,12 @@ handwriting never transmits content (future interfaces named in §7, not impleme
 
 - `./gradlew assembleDebug testDebugUnitTest` → **BUILD SUCCESSFUL** (whole project,
   16+2 modules).
-- Unit tests: **86 passing pre-integration batch** (core:ai:provider-evren 23,
-  core:ai:domain 17, core:input 15, core:document 9, core:database 9 incl. v1→v2
-  migration + ink persistence, core:pdf 8 incl. export guardrails, core:security 5)
-  plus the dedicated core:ink suite (stroke model, codec, affine transforms,
-  undo/redo, lasso, tool-state machine) — see `docs/testing/phase-2-test-results.md`
-  for the final consolidated count.
+- Unit tests: **137 passing, 0 failures** (core:ink 51 — stroke model, sample codec
+  with null-axis fidelity, affine transforms, undo/redo across all seven commands,
+  lasso + transforms, full tool-state machine; core:ai:provider-evren 23,
+  core:ai:domain 17, core:input 15, core:document 9, core:database 9 incl. the real
+  v1→v2 migration + ink persistence, core:pdf 8 incl. export guardrails,
+  core:security 5). Details: `docs/testing/phase-2-test-results.md`.
 
 ## 3. Definition of Done mapping
 

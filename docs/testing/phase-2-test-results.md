@@ -6,9 +6,12 @@ Gradle test runs (`./gradlew assembleDebug testDebugUnitTest` → BUILD SUCCESSF
 
 ## Unit tests (JVM, Robolectric where Android classes are needed)
 
+Consolidated executed count: **137 tests, 0 failures**
+(`./gradlew assembleDebug testDebugUnitTest` → BUILD SUCCESSFUL).
+
 | Module | Tests | Phase 2 additions |
 |---|---|---|
-| core:ink | see final count below (dedicated suite: stroke model, sample codec with null-axis fidelity, affine transforms, undo/redo all commands, lasso selection + transforms, tool-state machine) | ✅ |
+| core:ink | 51 | Dedicated suite: InkStrokeModelTest 7, StrokeCodecTest 6, InkCoordinateTest 7, InkHistoryManagerTest 10, InkSelectionControllerTest 10, InkToolStateMachineTest 11 |
 | core:database | 9 | Room v1→v2 migration (exact v1 schema seeded → Room schema validation, data intact) + ink stroke/preset persistence |
 | core:pdf | 8 | Export guardrails (source==output refused, empty export refused), `PathPdfObject` geometry conversion |
 | core:ai:provider-evren | 23 | (Phase 1) regression ✅ |
@@ -17,8 +20,13 @@ Gradle test runs (`./gradlew assembleDebug testDebugUnitTest` → BUILD SUCCESSF
 | core:document | 9 | (Phase 1) regression ✅ |
 | core:security | 5 | (Phase 1) regression ✅ |
 
-The consolidated executed-count is printed by the final full-suite run and recorded in
-`docs/PHASE_2_COMPLETION.md` §2. Phase 1 suites must stay green — they do.
+Phase 1 suites stay green — regression verified in the same run.
+
+JVM-test boundary (honest): androidx.ink native classes (Stroke/Brush/StrokeInput/
+MutableStrokeInputBatch/BrushFamily) cannot be instantiated in JVM tests (native lib),
+so `StrokeRebuilder`/brush-factory/overlay rendering paths are covered by build +
+device execution, not JVM tests; `InkCoordinateBridge` is implemented engine-side and
+needs instrumentation.
 
 ## Coverage of the Phase 2 required list
 
