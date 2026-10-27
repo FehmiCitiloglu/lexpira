@@ -1,0 +1,70 @@
+# Lexpira — Samsung Galaxy Tab S10 Ultra Test Plan (Phase 2)
+
+Target: Samsung Galaxy Tab S10 Ultra (SM-X920), Android 16 (API 36), S Pen.
+Device status in this environment: **attached once over wireless ADB (2026-10-27) —
+`dumpsys input` confirmed the STYLUS source device with PRESSURE/ORIENTATION/TILT/DISTANCE
+axes (evidence below), then the connection dropped before the app-install session.**
+Everything below is the plan to execute with a connected device + human S Pen; items
+marked UNVERIFIED remain unverified until actually run. Do not treat any of these as
+passed without execution.
+
+## Observed device evidence (real, 2026-10-27)
+
+```
+samsung / SM-X920 / Android 16 (API 36)
+Input device: KEYBOARD | TOUCHSCREEN | STYLUS
+  PRESSURE 0..1 · ORIENTATION -3.142..3.142 · DISTANCE 0..255 · TILT 0..1.571
+```
+
+## A. Automated on-device checks (scriptable; run when device reachable)
+
+| # | Check | Method | Status |
+|---|---|---|---|
+| A1 | App installs and launches | `adb install -r` + `am start` | UNVERIFIED (connection lost) |
+| A2 | PDF import via Sharesheet/VIEW intent | `am start -a VIEW -d content://… -t application/pdf` | UNVERIFIED |
+| A3 | Synthetic stroke draws ink | `input motionevent DOWN/MOVE…/UP` with `debug.input.simulate_stylus_with_touch` | UNVERIFIED |
+| A4 | Stroke persists across process death | `run-as com.lexpira sqlite3 databases/lexpira.db "SELECT … FROM ink_strokes"` | UNVERIFIED |
+| A5 | Undo removes the stroke row | toolbar tap + DB row count | UNVERIFIED |
+| A6 | Ink anchored at expected PDF coordinates | stored bounds vs page size sanity | UNVERIFIED |
+| A7 | Export writes a second file | toolbar export + `content query` on Downloads | UNVERIFIED |
+
+## B. Human S Pen tests (require a person writing; never claim without doing)
+
+| # | Test | Expected | Status |
+|---|---|---|---|
+| B1 | Natural handwriting feel | Continuous ink, no visible latency during ordinary note-taking | UNVERIFIED |
+| B2 | Pressure response | Thin/light upstrokes, thick/pressed downstrokes (Ballpoint light, Fountain strong) | UNVERIFIED |
+| B3 | Tilt response (Pencil) | Broader shading when tilted | UNVERIFIED |
+| B4 | Hover | Hover preview works in Read mode, suppressed while annotating | UNVERIFIED |
+| B5 | Pen button | Eraser-tip works; button mappings don't break system shortcuts | UNVERIFIED |
+| B6 | Stylus-only drawing | Finger draws nothing (default settings) | UNVERIFIED |
+| B7 | Finger scrolling | Finger scrolls/pinches in Read mode and between strokes | UNVERIFIED |
+| B8 | Palm rejection | Resting palm while writing produces no ink and no scrolling | UNVERIFIED |
+| B9 | Fast writing | No dropped strokes during rapid writing | UNVERIFIED |
+| B10 | Small text annotation | Legible at high zoom, stays anchored when zooming out | UNVERIFIED |
+| B11 | Highlighter blending | Underlying text readable through highlighter | UNVERIFIED |
+| B12 | Whole-stroke erasing | Tapping a stroke removes exactly it | UNVERIFIED |
+| B13 | Lasso selection + move | Selection moves as a unit; undo restores position | UNVERIFIED |
+| B14 | Undo/redo chains | Alternating undo/redo leaves no phantom strokes | UNVERIFIED |
+| B15 | Zoom/scroll with ink | Ink stays glued to its page content at all zoom levels | UNVERIFIED |
+| B16 | Page rotation (device rotate) | Ink stays anchored after rotation | UNVERIFIED |
+| B17 | Long document rendering | 100+ page PDF with annotations scrolls smoothly | UNVERIFIED |
+| B18 | Split screen / multi-window | Reader + notes app side by side; ink coordinates unaffected | UNVERIFIED |
+| B19 | DeX | App usable in DeX with mouse/keyboard; drawing still pen-first | UNVERIFIED |
+| B20 | Persistence after restart | Annotations visible after force-stop + relaunch | UNVERIFIED |
+| B21 | Export verification | Open exported PDF in an independent reader (Drive/Samsung Notes); annotations aligned, page rotation correct | UNVERIFIED |
+| B22 | Theme + ink contrast | Dark appearance keeps ink legible; page recoloring never touches ink | UNVERIFIED |
+
+## C. Performance measurements (collect on device; do not invent numbers)
+
+Input-to-render latency (perceived and, where possible, `dumpsys gfxinfo` frame timing),
+dropped frames during B9/B17, memory with thousands of strokes, stroke serialization
+time, reopening time of a heavily annotated file, export duration for both modes.
+Template results are recorded in `docs/testing/ink-performance.md` — all entries
+currently marked UNVERIFIED with empty measurement columns.
+
+## D. Safety checks (any environment)
+
+- Source PDF bytes unchanged after annotation + export (hash comparison).
+- Airplane mode: drawing, erasing, undo, lasso, persistence all work (no network).
+- EVREN features remain fully functional and independent (Phase 1 regression).
