@@ -135,6 +135,12 @@ class InkOverlayView @JvmOverloads constructor(
         return false
     }
 
+    /**
+     * The overlay owns raw input: child views render only and must never double-handle
+     * events that we forward explicitly to the authoring surface.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean = onTouchEvent(event)
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked

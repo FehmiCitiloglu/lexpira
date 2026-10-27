@@ -30,6 +30,8 @@ kotlin {
 dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:document"))
+    implementation(project(":core:ink"))
+    api(libs.androidx.pdf.ink)
             api(libs.androidx.pdf.core)
             api(libs.androidx.pdf.viewer)
             implementation(libs.androidx.pdf.document.service)

@@ -64,7 +64,7 @@ interface InkCoordinateBridge {
     fun viewportToPage(viewportX: Float, viewportY: Float): InkPagePoint?
 
     /** PDF page coordinates -> viewport coordinates. */
-    fun pageToViewport(pageX: Float, pageY: Float): InkPagePoint
+    fun pageToViewport(pageIndex: Int, pageX: Float, pageY: Float): InkPagePoint
 
     /** The PDF page currently occupying the given viewport point. */
     fun pageIndexAt(viewportX: Float, viewportY: Float): Int?

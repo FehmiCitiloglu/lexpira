@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
@@ -55,6 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lexpira.core.document.ReadingAppearance
+import com.lexpira.core.ink.InkOverlayView
+import com.lexpira.core.ink.InkToolStateMachine
+import com.lexpira.core.pdf.PdfViewInkBridge
+import com.lexpira.feature.annotate.AnnotationToolbar
+import com.lexpira.feature.annotate.AnnotationViewModel
 import com.lexpira.core.input.AndroidStylusInputSource
 import com.lexpira.core.input.HoverWordPipeline
 import com.lexpira.core.input.HoverWordResult
@@ -79,6 +85,10 @@ fun ReaderScreen(
     val state by viewModel.uiState.collectAsState()
     val explanation by viewModel.explanation.collectAsState()
     val scope = rememberCoroutineScope()
+    val annotationViewModel: AnnotationViewModel = hiltViewModel()
+    val annotationState by annotationViewModel.uiState.collectAsState()
+    var inkOverlay by remember { mutableStateOf<InkOverlayView?>(null) }
+    var annotationMode by remember { mutableStateOf(InkToolStateMachine.InkMode.READ) }
 
     var readerView by remember { mutableStateOf<PdfReaderView?>(null) }
     var sessionRef by remember { mutableStateOf<AndroidxPdfSession?>(null) }
@@ -158,6 +168,24 @@ fun ReaderScreen(
                     IconButton(onClick = { showSearch = !showSearch }) {
                         Icon(Icons.Default.Search, contentDescription = "Search in document")
                     }
+                    IconButton(onClick = {
+                        annotationViewModel.setMode(
+                            if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
+                                InkToolStateMachine.InkMode.WRITE
+                            } else {
+                                InkToolStateMachine.InkMode.READ
+                            }
+                        )
+                    }) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
+                                "Annotate"
+                            } else {
+                                "Back to reading"
+                            },
+                        )
+                    }
                     IconButton(onClick = { showAppearance = true }) {
                         Icon(Icons.Default.Settings, contentDescription = "Reading appearance")
                     }
@@ -200,12 +228,16 @@ fun ReaderScreen(
                             PdfReaderView(context).apply {
                                 readerView = this
                                 onHoverEvent = { event ->
-                                    val stylusEvent = hoverDecoder.decode(event)
-                                    if (stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
-                                        stylusEvent.type == StylusEvent.Type.HOVER_ENTER ||
-                                        stylusEvent.type == StylusEvent.Type.HOVER_EXIT
-                                    ) {
-                                        pipeline.onEvent(stylusEvent)
+                                    // Hover dictionary is a Read-mode interaction:
+                                    // suppressed entirely while annotating.
+                                    if (annotationMode == InkToolStateMachine.InkMode.READ) {
+                                        val stylusEvent = hoverDecoder.decode(event)
+                                        if (stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
+                                            stylusEvent.type == StylusEvent.Type.HOVER_ENTER ||
+                                            stylusEvent.type == StylusEvent.Type.HOVER_EXIT
+                                        ) {
+                                            pipeline.onEvent(stylusEvent)
+                                        }
                                     }
                                 }
                                 onViewportChanged = { pageIndex, fraction, zoom ->
@@ -236,6 +268,78 @@ fun ReaderScreen(
                             }
                         },
                     )
+
+                    // ---- annotation layer (Phase 2) -----------------------------
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { context ->
+                            InkOverlayView(context).apply {
+                                inkOverlay = this
+                                listener = object : InkOverlayView.Listener {
+                                    override fun onStrokeCommitted(
+                                        stroke: com.lexpira.core.ink.InkStroke,
+                                        inkRender: androidx.ink.strokes.Stroke,
+                                    ) {
+                                        annotationViewModel.onStrokeCommitted(stroke)
+                                    }
+
+                                    override fun onStrokesEraseRequested(strokeIds: List<String>) {
+                                        annotationViewModel.onStrokesEraseRequested(strokeIds)
+                                    }
+
+                                    override fun onLassoSelection(
+                                        lassoPagePoints: List<com.lexpira.core.ink.InkPagePoint>,
+                                        strokeIds: List<String>,
+                                    ) {
+                                        annotationViewModel.onLassoSelection(lassoPagePoints, strokeIds)
+                                    }
+                                }
+                            }
+                        },
+                        update = { overlay ->
+                            annotationMode = annotationState.mode
+                            overlay.documentId = annotationViewModel.documentId
+                            overlay.documentRevision = 0
+                            overlay.brushSpec = annotationState.brushSpec
+                            overlay.setMode(annotationState.mode)
+                            overlay.darkAppearance =
+                                (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true
+                            readerView?.let { rv ->
+                                val bridge = PdfViewInkBridge(rv)
+                                overlay.coordinateBridge = bridge
+                                overlay.pageTransformsProvider = { page -> bridge.pageTransform(page) }
+                                val transforms = annotationState.strokes
+                                    .map { it.pageIndex }
+                                    .distinct()
+                                    .mapNotNull { page -> bridge.pageTransform(page)?.let { page to it } }
+                                    .toMap()
+                                overlay.submitStrokes(annotationState.strokes, transforms)
+                            }
+                        },
+                    )
+
+                    if (annotationState.mode != InkToolStateMachine.InkMode.READ) {
+                        AnnotationToolbar(
+                            state = annotationState,
+                            onModeChange = annotationViewModel::setMode,
+                            onBrushChange = annotationViewModel::setBrush,
+                            onThicknessChange = annotationViewModel::setThickness,
+                            onColorChange = annotationViewModel::setColor,
+                            onUndo = annotationViewModel::undo,
+                            onRedo = annotationViewModel::redo,
+                            onDeleteSelection = annotationViewModel::deleteSelection,
+                            onDuplicateSelection = annotationViewModel::duplicateSelection,
+                            onClearSelection = annotationViewModel::clearSelection,
+                            onExport = annotationViewModel::export,
+                            onSwitchToRead = {
+                                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
+                                inkOverlay?.cancelActiveWork()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(12.dp),
+                        )
+                    }
 
                     if (showSearch) {
                         SearchPanel(

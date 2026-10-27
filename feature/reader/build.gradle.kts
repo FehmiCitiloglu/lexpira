@@ -57,4 +57,7 @@ dependencies {
     implementation(project(":core:input"))
     implementation(project(":core:ai:api"))
     implementation(project(":core:ai:domain"))
+    implementation(project(":core:ink"))
+    implementation(project(":feature:annotate"))
+    implementation(libs.ink.strokes)
 }

@@ -76,6 +76,7 @@ ink-rendering = { module = "androidx.ink:ink-rendering-android", version.ref = "
 ink-storage = { module = "androidx.ink:ink-storage", version.ref = "ink" }
 androidx-pdf-viewer = { module = "androidx.pdf:pdf-viewer", version.ref = "androidxPdf" }
 androidx-pdf-document-service = { module = "androidx.pdf:pdf-document-service", version.ref = "androidxPdf" }
+androidx-pdf-ink = { module = "androidx.pdf:pdf-ink", version.ref = "androidxPdf" }
 
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
