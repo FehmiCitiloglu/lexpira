@@ -42,7 +42,7 @@ interface DocumentSession {
     val pageCount: Int
 
     /** Page size in PDF points (72 dpi), stable across zoom/rotation. */
-    fun pageSizePoints(pageIndex: Int): PageSize
+    suspend fun pageSizePoints(pageIndex: Int): PageSize
 
     fun geometry(): PageGeometryMapper
     fun textSelection(): TextSelectionProvider
@@ -129,6 +129,47 @@ interface PageNavigationController {
     fun goToPage(index: Int)
     fun nextPage(): Boolean
     fun previousPage(): Boolean
+}
+
+/**
+ * Engine-agnostic navigation state. The UI layer reports page changes (from the
+ * rendering view) via [onViewportPageChanged]; [goToPage] forwards to [onGoToPage]
+ * which the rendering view binds to its own scroll API.
+ */
+class MutablePageNavigationController(
+    private val pageCountProvider: () -> Int = { 0 },
+) : PageNavigationController {
+
+    private val _currentPageIndex = kotlinx.coroutines.flow.MutableStateFlow(0)
+    override val currentPageIndex: StateFlow<Int> = _currentPageIndex
+
+    /** Bound by the rendering view; returns false when the request could not be applied. */
+    var onGoToPage: ((Int) -> Boolean)? = null
+
+    override fun goToPage(index: Int) {
+        val clamped = index.coerceIn(0, (pageCountProvider() - 1).coerceAtLeast(0))
+        val applied = onGoToPage?.invoke(clamped) ?: false
+        if (applied) _currentPageIndex.value = clamped
+    }
+
+    override fun nextPage(): Boolean {
+        val target = _currentPageIndex.value + 1
+        if (target >= pageCountProvider()) return false
+        goToPage(target)
+        return true
+    }
+
+    override fun previousPage(): Boolean {
+        val target = _currentPageIndex.value - 1
+        if (target < 0) return false
+        goToPage(target)
+        return true
+    }
+
+    /** Called by the UI layer when the visible page changes. */
+    fun onViewportPageChanged(pageIndex: Int) {
+        _currentPageIndex.value = pageIndex.coerceAtLeast(0)
+    }
 }
 
 /**

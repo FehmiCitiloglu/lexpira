@@ -1,0 +1,298 @@
+package com.lexpira.core.pdf
+
+import android.content.Context
+import android.graphics.PointF
+import android.net.Uri
+import android.util.SparseArray
+import androidx.pdf.PdfDocument
+import androidx.pdf.PdfPasswordException
+import androidx.pdf.PdfPoint
+import androidx.pdf.SandboxedPdfLoader
+import androidx.pdf.content.PageMatchBounds
+import androidx.pdf.content.PageSelection
+import androidx.pdf.content.PdfPageContent
+import androidx.pdf.content.PdfPageTextContent
+import com.lexpira.core.common.AppError
+import com.lexpira.core.common.AppResult
+import com.lexpira.core.document.DocumentEngine
+import com.lexpira.core.document.DocumentEngineCapabilities
+import com.lexpira.core.document.DocumentMetadataReader
+import com.lexpira.core.document.DocumentSession
+import com.lexpira.core.document.DocumentSource
+import com.lexpira.core.document.DocumentTechnicalMetadata
+import com.lexpira.core.document.LinearPageGeometryMapper
+import com.lexpira.core.document.MutablePageNavigationController
+import com.lexpira.core.document.OpenDocumentRequest
+import com.lexpira.core.document.PageGeometryMapper
+import com.lexpira.core.document.PageNavigationController
+import com.lexpira.core.document.PageRect
+import com.lexpira.core.document.PageSize
+import com.lexpira.core.document.SearchHit
+import com.lexpira.core.document.TextSelectionProvider
+import com.lexpira.core.document.WordHit
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * [DocumentEngine] over AndroidX PDF (pdf-core + pdf-document-service, 1.0.0-beta01).
+ * All PDF parsing runs sandboxed; every failure maps onto the typed [AppError] taxonomy.
+ */
+@Singleton
+class AndroidxPdfEngine @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : DocumentEngine {
+
+    override val engineId: String = "androidx-pdf-1.0.0-beta01"
+
+    override val capabilities: DocumentEngineCapabilities = DocumentEngineCapabilities(
+        textExtraction = true,
+        textSearch = true,
+        wordGeometry = true,
+        passwordProtectedFiles = true,
+        annotationEditing = false,
+        ocr = false,
+    )
+
+    private val loader: PdfLoaderHolder by lazy { PdfLoaderHolder(context) }
+
+    override suspend fun open(request: OpenDocumentRequest): AppResult<DocumentSession> {
+        val uri = request.source.toUri()
+        return try {
+            val pdfDocument = loader.open(uri, request.password)
+            AppResult.Ok(AndroidxPdfSession(pdfDocument))
+        } catch (e: PdfPasswordException) {
+            AppResult.Err(AppError.DocumentProtected("Document is password protected"))
+        } catch (e: IOException) {
+            AppResult.Err(AppError.DocumentCorrupted("Cannot open document: ${e.message}"))
+        } catch (e: SecurityException) {
+            AppResult.Err(AppError.PermissionRevoked())
+        } catch (e: Exception) {
+            AppResult.Err(AppError.Unknown("Cannot open document: ${e.message}", e))
+        }
+    }
+}
+
+internal fun DocumentSource.toUri(): Uri = when (this) {
+    is DocumentSource.LocalCopy -> Uri.fromFile(File(absolutePath))
+    is DocumentSource.ReferencedUri -> Uri.parse(uri)
+}
+
+internal class PdfLoaderHolder(context: Context) {
+    private val appContext = context.applicationContext
+    private val loader = SandboxedPdfLoader(appContext, Dispatchers.IO)
+
+    suspend fun open(uri: Uri, password: String?): PdfDocument = withContext(Dispatchers.IO) {
+        loader.openDocument(uri, password)
+    }
+}
+
+/**
+ * Live document session over an [androidx.pdf.PdfDocument]. Lifecycle-safe and
+ * idempotent on [close].
+ */
+class AndroidxPdfSession internal constructor(
+    private val pdfDocument: PdfDocument,
+) : DocumentSession {
+
+    override val pageCount: Int get() = pdfDocument.pageCount
+
+    private val navigationController = MutablePageNavigationController(pageCountProvider = { pageCount })
+    private val textProvider = AndroidxTextSelectionProvider(pdfDocument)
+
+    @Volatile
+    private var closedFlag = false
+
+    override val isClosed: Boolean get() = closedFlag
+
+    /** Underlying engine document, used by [PdfReaderView] for rendering. */
+    val engineDocument: PdfDocument get() = pdfDocument
+
+    override suspend fun pageSizePoints(pageIndex: Int): PageSize {
+        val info = pdfDocument.getPageInfo(pageIndex)
+        return PageSize(info.width.toFloat(), info.height.toFloat())
+    }
+
+    override fun geometry(): PageGeometryMapper = LinearPageGeometryMapper
+
+    override fun textSelection(): TextSelectionProvider = textProvider
+
+    override fun navigation(): PageNavigationController = navigationController
+
+    /** Mutable view of the same navigation state; the reader view reports changes here. */
+    fun mutableNavigation(): MutablePageNavigationController = navigationController
+
+    override fun close() {
+        if (!closedFlag) {
+            closedFlag = true
+            runCatching { pdfDocument.close() }
+        }
+    }
+}
+
+/**
+ * Text access and word hit-testing over [androidx.pdf.PdfDocument].
+ *
+ * Word hit-testing uses the engine's own selection semantics: two identical point
+ * boundaries select the word at that point, so the returned word is engine-authoritative.
+ * When the engine returns nothing for a point, null is returned — callers must not guess.
+ */
+internal class AndroidxTextSelectionProvider(
+    private val pdfDocument: PdfDocument,
+) : TextSelectionProvider {
+
+    override suspend fun pageText(pageIndex: Int): AppResult<String> = try {
+        val content = pdfDocument.getPageContent(pageIndex)
+            ?: return AppResult.Err(AppError.NotFound("No content for page $pageIndex"))
+        AppResult.Ok(content.textContents.joinToString(separator = " ") { it.text })
+    } catch (e: Exception) {
+        AppResult.Err(AppError.Unknown("Text extraction failed: ${e.message}", e))
+    }
+
+    override suspend fun wordAt(pageIndex: Int, pageX: Float, pageY: Float): AppResult<WordHit?> = try {
+        val point = PointF(pageX, pageY)
+        val selection: PageSelection? = pdfDocument.getSelectionBounds(pageIndex, point, point)
+        val wordHit = selection?.toWordHit(pageIndex)
+        AppResult.Ok(wordHit)
+    } catch (e: Exception) {
+        AppResult.Err(AppError.Unknown("Word hit-test failed: ${e.message}", e))
+    }
+
+    override suspend fun sentenceContaining(pageIndex: Int, charIndex: Int): AppResult<String?> {
+        if (charIndex < 0) return AppResult.Ok(null)
+        return when (val text = pageText(pageIndex)) {
+            is AppResult.Ok -> {
+                if (charIndex >= text.value.length) {
+                    AppResult.Ok(null)
+                } else {
+                    AppResult.Ok(extractSentence(text.value, charIndex))
+                }
+            }
+            is AppResult.Err -> AppResult.Ok(null)
+        }
+    }
+
+    override suspend fun search(query: String, maxResults: Int): AppResult<List<SearchHit>> = try {
+        if (query.isBlank()) {
+            AppResult.Ok(emptyList())
+        } else {
+            val results: SparseArray<List<PageMatchBounds>> =
+                pdfDocument.searchDocument(query, 0 until pdfDocument.pageCount)
+            val hits = ArrayList<SearchHit>(maxResults)
+            val textCache = HashMap<Int, String>()
+            outer@ for (i in 0 until results.size()) {
+                val page = results.keyAt(i)
+                for (match in results.valueAt(i)) {
+                    val pageText = textCache.getOrPut(page) {
+                        (pageText(page) as? AppResult.Ok)?.value ?: ""
+                    }
+                    val start = match.textStartIndex
+                    val end = (start + query.length).coerceAtMost(pageText.length.coerceAtLeast(start))
+                    hits += SearchHit(
+                        pageIndex = page,
+                        charStart = start,
+                        charEnd = end,
+                        context = contextAround(pageText, start, end),
+                    )
+                    if (hits.size >= maxResults) break@outer
+                }
+            }
+            AppResult.Ok(hits)
+        }
+    } catch (e: Exception) {
+        AppResult.Err(AppError.Unknown("Search failed: ${e.message}", e))
+    }
+
+    private fun PageSelection.toWordHit(pageIndex: Int): WordHit? {
+        val textParts = selectedContents.filterIsInstance<PdfPageTextContent>()
+        if (textParts.isEmpty()) return null
+        val rawWord = textParts.joinToString(" ") { it.text }.trim()
+        if (rawWord.isEmpty()) return null
+        // Engine selects "the word at that point"; if a multi-run join produced extra
+        // tokens, keep the first non-empty token rather than showing a wrong phrase.
+        val word = rawWord.split(Regex("\\s+")).firstOrNull { it.isNotBlank() } ?: return null
+
+        val bounds = textParts.flatMap { it.bounds }
+        if (bounds.isEmpty()) return null
+        val rect = PageRect(
+            left = bounds.minOf { it.left },
+            top = bounds.minOf { it.top },
+            right = bounds.maxOf { it.right },
+            bottom = bounds.maxOf { it.bottom },
+        )
+
+        // Character indexes are only trusted when the engine resolved both boundaries.
+        val startIndex = start.index
+        val stopIndex = stop.index
+        val (charStart, charEnd) = if (startIndex >= 0 && stopIndex > startIndex) {
+            startIndex to stopIndex
+        } else {
+            -1 to -1
+        }
+        return WordHit(
+            pageIndex = pageIndex,
+            word = word,
+            bounds = rect,
+            charStart = charStart,
+            charEnd = charEnd,
+            sentence = null,
+        )
+    }
+
+    private fun extractSentence(text: String, charIndex: Int): String? {
+        var start = charIndex
+        while (start > 0 && !isSentenceBoundary(text[start - 1])) start--
+        var end = charIndex
+        while (end < text.length && !isSentenceBoundary(text[end])) end++
+        val sentence = text.substring(start, end).trim()
+        return sentence.ifBlank { null }
+    }
+
+    private fun isSentenceBoundary(c: Char): Boolean = c == '.' || c == '!' || c == '?' || c == '\n'
+
+    private fun contextAround(text: String, start: Int, end: Int, radius: Int = 60): String {
+        val from = (start - radius).coerceAtLeast(0)
+        val to = (end + radius).coerceAtMost(text.length)
+        return text.substring(from, to).trim()
+    }
+}
+
+/**
+ * Import-time metadata reader. Opens the document just long enough to read the page
+ * count; password-protected files are reported as protected instead of failing the
+ * import (the reader prompts for a password later).
+ */
+@Singleton
+class AndroidxPdfMetadataReader @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : DocumentMetadataReader {
+
+    override suspend fun read(source: DocumentSource, localFile: File?): AppResult<DocumentTechnicalMetadata> {
+        val uri = source.toUri()
+        val loader = SandboxedPdfLoader(context.applicationContext, Dispatchers.IO)
+        return try {
+            val document = loader.openDocument(uri, null)
+            try {
+                AppResult.Ok(
+                    DocumentTechnicalMetadata(
+                        pageCount = document.pageCount,
+                        title = null,
+                        isPasswordProtected = false,
+                    )
+                )
+            } finally {
+                runCatching { document.close() }
+            }
+        } catch (e: PdfPasswordException) {
+            AppResult.Ok(DocumentTechnicalMetadata(pageCount = 0, title = null, isPasswordProtected = true))
+        } catch (e: IOException) {
+            AppResult.Err(AppError.DocumentCorrupted("Cannot read document metadata: ${e.message}"))
+        } catch (e: Exception) {
+            AppResult.Err(AppError.Unknown("Metadata read failed: ${e.message}", e))
+        }
+    }
+}
