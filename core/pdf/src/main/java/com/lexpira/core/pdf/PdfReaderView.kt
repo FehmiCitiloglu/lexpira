@@ -7,7 +7,6 @@ import android.graphics.PointF
 import android.util.AttributeSet
 import android.widget.FrameLayout
 import androidx.pdf.PdfPoint
-import androidx.pdf.selection.Selection
 import androidx.pdf.selection.model.TextSelection
 import androidx.pdf.view.PdfView
 import com.lexpira.core.document.MutablePageNavigationController
@@ -43,17 +42,48 @@ class PdfReaderView @JvmOverloads constructor(
             zoom: Float,
         ) {
             navigation?.onViewportPageChanged(firstVisiblePage)
+            val bounds = pageBounds.get(firstVisiblePage)
+            val fraction = if (bounds != null && bounds.height() > 0f) {
+                (-bounds.top / bounds.height()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            onViewportChanged?.invoke(firstVisiblePage, fraction, zoom)
         }
+    }
+
+    /**
+     * Raw hover stream for the stylus hover-to-word spike. Hover events are forwarded
+     * and then passed on to the normal dispatch so pointer icons keep working.
+     */
+    var onHoverEvent: ((android.view.MotionEvent) -> Unit)? = null
+
+    /** Viewport reporting for reading-position persistence. */
+    var onViewportChanged: ((pageIndex: Int, pageOffsetFraction: Float, zoom: Float) -> Unit)? = null
+
+    /** Text selection changes (TextSelection or null) for the contextual action card. */
+    var onSelectionChanged: ((TextSelection?) -> Unit)? = null
+
+    override fun dispatchHoverEvent(event: android.view.MotionEvent): Boolean {
+        onHoverEvent?.invoke(event)
+        return super.dispatchHoverEvent(event)
     }
 
     init {
         addView(pdfView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
+    private val selectionListener = object : PdfView.OnSelectionChangedListener {
+        override fun onSelectionChanged(newSelection: androidx.pdf.selection.Selection?) {
+            onSelectionChanged?.invoke(newSelection as? TextSelection)
+        }
+    }
+
     fun bind(session: AndroidxPdfSession, navigation: MutablePageNavigationController) {
         this.navigation = navigation
         pdfView.pdfDocument = session.engineDocument
         pdfView.addOnViewportChangedListener(viewportListener)
+        pdfView.addOnSelectionChangedListener(selectionListener)
         navigation.onGoToPage = { index ->
             pdfView.scrollToPage(index)
             true
@@ -62,6 +92,7 @@ class PdfReaderView @JvmOverloads constructor(
 
     fun unbind() {
         runCatching { pdfView.removeOnViewportChangedListener(viewportListener) }
+        runCatching { pdfView.removeOnSelectionChangedListener(selectionListener) }
         navigation?.onGoToPage = null
         navigation = null
         pdfView.pdfDocument = null

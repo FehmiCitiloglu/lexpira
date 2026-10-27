@@ -6,6 +6,6 @@ interface TimeProvider {
     fun nowMillis(): Long
 }
 
-class SystemTimeProvider : TimeProvider {
+class SystemTimeProvider @javax.inject.Inject constructor() : TimeProvider {
     override fun nowMillis(): Long = System.currentTimeMillis()
 }
