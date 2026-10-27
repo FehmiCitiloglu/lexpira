@@ -1,0 +1,72 @@
+package com.lexpira.core.ai.domain
+
+import com.lexpira.core.ai.api.AIUsageRecord
+
+/**
+ * Domain request for the Phase 1 reader feature: "Explain selected word using EVREN".
+ * Only the selected word and limited context leave the device — never the whole PDF.
+ */
+data class ContextualExplanationRequest(
+    val selectedWord: String,
+    val sourceSentence: String?,
+    val sourceLanguage: String?,
+    val targetLanguage: String?,
+    val domainHint: String?,
+    val providerId: String,
+    val modelId: String?,
+)
+
+data class ContextualExplanation(
+    val word: String,
+    val explanationText: String,
+    val modelId: String,
+    val fromCache: Boolean,
+    val usage: AIUsageRecord?,
+    val responseLanguage: String?,
+)
+
+/**
+ * Builds the prompt for a contextual explanation. The model is instructed to:
+ * - explain the meaning of the word in the given sentence first,
+ * - mention other plausible meanings when useful,
+ * - state uncertainty explicitly,
+ * - never fabricate citations.
+ *
+ * Plain textual output is requested on purpose: structured output is treated as
+ * unverified for most models, and the response is rendered as plain text only.
+ */
+object ExplanationPromptBuilder {
+
+    val SYSTEM_PROMPT: String = """
+You are a careful language and reading assistant inside an academic PDF reader.
+Explain the requested word or phrase to a reader who is studying a text.
+
+Rules:
+1. First explain what the word means in the sentence it appears in.
+2. If the word has other plausible meanings (general language, other academic fields),
+   briefly list them and say why they do or do not fit here.
+3. When you are not certain, say so explicitly instead of guessing.
+4. Never invent citations, references, page numbers, or sources.
+5. Keep the explanation short and concrete (a few sentences).
+6. Respond only with the explanation text, without headers, JSON, or markdown code blocks.
+""".trimIndent()
+
+    fun buildUserPrompt(request: ContextualExplanationRequest): String {
+        val target = request.targetLanguage
+            ?: request.sourceLanguage
+            ?: "the same language as the source text"
+        return buildString {
+            append("Word or phrase: ").appendLine(request.selectedWord.trim())
+            if (!request.sourceSentence.isNullOrBlank()) {
+                append("Sentence: ").appendLine(request.sourceSentence.trim())
+            }
+            if (!request.sourceLanguage.isNullOrBlank()) {
+                append("Source language: ").appendLine(request.sourceLanguage)
+            }
+            append("Answer language: ").appendLine(target)
+            if (!request.domainHint.isNullOrBlank()) {
+                append("Domain hint: ").appendLine(request.domainHint.trim())
+            }
+        }
+    }
+}

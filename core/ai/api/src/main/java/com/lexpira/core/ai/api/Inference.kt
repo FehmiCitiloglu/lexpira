@@ -132,8 +132,13 @@ interface AIProviderCredentials {
 interface AIProviderRegistry {
     fun providers(): List<AIProvider>
     fun provider(id: String): AIProvider?
-    /** The provider selected in settings; null/NoAiProvider when AI is off. */
-    fun active(): AIProvider?
+
+    /**
+     * The provider selected in settings. Returns [NoAiProvider] when remote AI is
+     * switched off or the selection is unknown — never null, so no-AI mode is a
+     * first-class state rather than a special case.
+     */
+    suspend fun active(): AIProvider
 }
 
 object NoAi {
