@@ -178,7 +178,9 @@ class EvrenHttpClient(
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     val error = when (e) {
-                        is SocketTimeoutException -> AppError.Timeout()
+                        // Covers SocketTimeoutException and OkHttp call-timeout
+                        // (plain InterruptedIOException: "timeout").
+                        is java.io.InterruptedIOException -> AppError.Timeout()
                         else -> AppError.Network("Network error: ${e.message}", e)
                     }
                     continuation.resume(AppResult.Err(error))

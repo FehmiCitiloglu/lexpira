@@ -9,7 +9,7 @@ import com.lexpira.core.ai.api.NoAiProvider
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
-import com.lexpira.core.common.preferences.UserPreferencesStore
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,7 +32,7 @@ class ExplainWordService @Inject constructor(
     private val router: AIRequestRouter,
     private val cache: AiResponseCache,
     private val usageRecorder: AiUsageRecorder,
-    private val preferencesStore: UserPreferencesStore,
+    private val preferencesStore: UserPreferenceSource,
     private val timeProvider: TimeProvider,
 ) {
 
@@ -60,8 +60,16 @@ class ExplainWordService @Inject constructor(
             return AppResult.Err(AppError.FeatureUnavailable("AI is disabled"))
         }
 
+        // Domain-level privacy invariant: "send selected text only" strips the sentence
+        // regardless of what the caller assembled.
+        val effectiveRequest = if (prefs.sendSelectedTextOnly) {
+            request.copy(sourceSentence = null)
+        } else {
+            request
+        }
+
         val systemPrompt = ExplanationPromptBuilder.SYSTEM_PROMPT
-        val userPrompt = ExplanationPromptBuilder.buildUserPrompt(request)
+        val userPrompt = ExplanationPromptBuilder.buildUserPrompt(effectiveRequest)
         val requestHash = RequestHasher.hash(
             provider.providerId,
             request.modelId ?: prefs.modelId,
@@ -70,7 +78,7 @@ class ExplainWordService @Inject constructor(
             request.targetLanguage,
             prefs.maxOutputTokens.toString(),
         )
-        val contextHash = RequestHasher.contextHash(request.selectedWord, request.sourceSentence)
+        val contextHash = RequestHasher.contextHash(effectiveRequest.selectedWord, effectiveRequest.sourceSentence)
 
         cache.lookup(requestHash, documentId)?.let { hit ->
             return AppResult.Ok(

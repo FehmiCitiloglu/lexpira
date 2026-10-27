@@ -10,7 +10,7 @@ import com.lexpira.core.ai.domain.ExplainWordService
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
-import com.lexpira.core.common.preferences.UserPreferencesStore
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.document.DocumentEngine
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
@@ -34,7 +34,7 @@ class ReaderViewModel @Inject constructor(
     private val repository: DocumentRepository,
     private val engine: DocumentEngine,
     private val explainWordService: ExplainWordService,
-    private val preferencesStore: UserPreferencesStore,
+    private val preferencesStore: UserPreferenceSource,
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 

@@ -18,7 +18,7 @@ private val Context.lexpiraDataStore: DataStore<Preferences> by preferencesDataS
  * DataStore-backed store for non-secret preferences. Writes are atomic and the whole
  * preference set is exposed as a single [Flow] of [UserPreferences].
  */
-class UserPreferencesStore(private val context: Context) {
+class UserPreferencesStore(private val context: Context) : UserPreferenceSource {
 
     private object Keys {
         val GLOBAL_APPEARANCE_ID = stringPreferencesKey("global_appearance_id")
@@ -38,7 +38,7 @@ class UserPreferencesStore(private val context: Context) {
         val AI_CONTEXT_LENGTH_CHARS = intPreferencesKey("ai_context_length_chars")
     }
 
-    val preferences: Flow<UserPreferences> = context.lexpiraDataStore.data.map { prefs ->
+    override val preferences: Flow<UserPreferences> = context.lexpiraDataStore.data.map { prefs ->
         UserPreferences(
             globalAppearanceId = prefs[Keys.GLOBAL_APPEARANCE_ID] ?: "original",
             librarySort = prefs[Keys.LIBRARY_SORT]?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() }
@@ -68,7 +68,7 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setCopyImportedDocuments(copy: Boolean) = edit { it[Keys.COPY_IMPORTED_DOCUMENTS] = copy }
 
-    suspend fun updateAi(transform: (AiPreferences) -> AiPreferences) {
+    override suspend fun updateAi(transform: (AiPreferences) -> AiPreferences) {
         context.lexpiraDataStore.edit { prefs ->
             val current = AiPreferences(
                 providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiPreferences.PROVIDER_DISABLED,

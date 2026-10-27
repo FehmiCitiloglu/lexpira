@@ -1,6 +1,5 @@
 package com.lexpira.core.security
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -10,8 +9,6 @@ import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import kotlinx.coroutines.flow.first
 import java.util.Base64
-
-private val Context.credentialDataStore: DataStore<Preferences> by preferencesDataStore(name = "lexpira_credentials")
 
 /**
  * Stores API keys as Keystore-encrypted blobs in a dedicated DataStore.
@@ -25,7 +22,7 @@ private val Context.credentialDataStore: DataStore<Preferences> by preferencesDa
  * - allowBackup=false in the manifest keeps this DataStore out of cloud backups.
  */
 class KeystoreCredentialStore(
-    private val context: Context,
+    private val dataStore: DataStore<Preferences>,
     private val cipher: KeystoreCipher,
 ) : CredentialStore {
 
@@ -37,7 +34,7 @@ class KeystoreCredentialStore(
         return when (val encrypted = cipher.encrypt(apiKey.toByteArray(Charsets.UTF_8))) {
             is AppResult.Ok -> {
                 val encoded = Base64.getEncoder().encodeToString(encrypted.value)
-                context.credentialDataStore.edit { prefs ->
+                dataStore.edit { prefs ->
                     prefs[keyFor(providerId)] = encoded
                 }
                 AppResult.Ok(Unit)
@@ -47,7 +44,7 @@ class KeystoreCredentialStore(
     }
 
     override suspend fun readApiKey(providerId: String): AppResult<String> {
-        val encoded = context.credentialDataStore.data.first()[keyFor(providerId)]
+        val encoded = dataStore.data.first()[keyFor(providerId)]
             ?: return AppResult.Err(AppError.NotFound("No credential stored for provider $providerId"))
 
         if (!cipher.isAvailable()) {
@@ -65,16 +62,16 @@ class KeystoreCredentialStore(
     }
 
     override suspend fun hasApiKey(providerId: String): Boolean {
-        return context.credentialDataStore.data.first().contains(keyFor(providerId))
+        return dataStore.data.first().contains(keyFor(providerId))
     }
 
     override suspend fun deleteApiKey(providerId: String): AppResult<Unit> {
-        context.credentialDataStore.edit { it.remove(keyFor(providerId)) }
+        dataStore.edit { it.remove(keyFor(providerId)) }
         return AppResult.Ok(Unit)
     }
 
     override suspend fun deleteAll(): AppResult<Unit> {
-        context.credentialDataStore.edit { it.clear() }
+        dataStore.edit { it.clear() }
         return AppResult.Ok(Unit)
     }
 

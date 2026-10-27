@@ -1,0 +1,66 @@
+# Lexpira — Roadmap
+
+Product: premium academic PDF reader, research companion and language-learning app for
+Samsung Galaxy Tab S10 Ultra (S Pen first). Offline-first, no account, no ads/analytics.
+
+## Phase 1 — Native Reader Foundation + EVREN AI Provider + Samsung Capability Discovery ✅ (2026-10-27)
+
+- Multi-module Android project (Kotlin, Compose, Hilt, Room, DataStore) building and
+  passing 81 unit tests.
+- AndroidX PDF engine behind `DocumentEngine` abstraction: import (SAF + Sharesheet),
+  continuous scroll, zoom, page navigation, text selection, in-document search,
+  reading-position persistence, password/corruption/permission-revocation handling.
+- Reading appearance engine with 6 Foxit-style presets (pixel-level luminance-aware
+  engine + live-viewer duotone filter; limitations documented).
+- S Pen foundation: capability discovery (observed-only), event decoding (pressure,
+  tilt, orientation, distance, buttons, eraser, history), gesture arbitration state
+  machine, hover-to-word technical spike (local-only, never guesses words).
+- AI provider architecture (capability-based, no-AI first-class) + full EVREN adapter:
+  BYOK Keystore credentials, dynamic model discovery, terms review/explicit consent,
+  documented error/quota contract, bounded retries.
+- "Explain selected word" end-to-end feature with consent preview and privacy controls.
+- See `docs/PHASE_1_COMPLETION.md` for details and `docs/testing/phase-1-results.md`
+  for evidence.
+
+## Phase 2 — Handwriting & Annotations (next)
+
+Architecture: `docs/roadmap/phase-2-handwriting-architecture.md`.
+
+- `core:ink` + `feature:annotate`: S Pen drawing (Jetpack Ink strokes), eraser,
+  undo/redo, stroke persistence anchored to `DocumentAnchor`.
+- Highlight/strike-through annotations over text selection bounds.
+- Export annotations into a PDF **copy** (PdfWriteHandle) — originals untouched.
+- Read / Study / Annotate modes (Phase 1 prepared the UX architecture).
+- Hardware validation on Galaxy Tab S10 Ultra (pressure curves, palm rejection,
+  hover latency) — prerequisites: a connected device.
+
+## Phase 3 — Contextual Dictionary & Language Learning
+
+- Hover/selection dictionary: dictionary senses, translations, example sentences
+  (EVREN-powered, cached locally with provenance).
+- Vocabulary book: save words with source sentences and `DocumentAnchor` back-links.
+- Flashcards (spaced repetition) over saved vocabulary.
+- Tureng-style bilingual sense listing; per-document language detection.
+
+## Phase 4 — Research Companion
+
+- Multi-document research workspace, cross-document search.
+- Summaries/abstracts (explicit actions, EVREN), citation-aware Q&A with strict
+  no-fabrication policy and visible source spans.
+- Export notes/annotations to Markdown.
+
+## Phase 5 — Premium Polish & Release Engineering
+
+- Read/Study modes, DeX + keyboard/mouse optimization, split view (two documents).
+- On-device models where public APIs allow (ML Kit translate/OCR, AICore GenAI —
+  see `docs/research/galaxy-ai-public-api-matrix.md`).
+- Optional open-in-Samsung-Notes export via documented share intents.
+- Play Store preparation: R8, licensing report, privacy policy, BYOK disclosure,
+  accessibility pass.
+
+## Standing constraints (all phases)
+
+- Offline-first; AI optional and user-controlled; no whole-document uploads.
+- No GPL/AGPL dependencies without an explicit licensing decision.
+- Evidence-based capability claims only; hardware features marked unverified until
+  tested on a real device.

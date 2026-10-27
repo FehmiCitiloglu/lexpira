@@ -66,12 +66,7 @@ class LuminanceAwareThemeProcessor : ReadingThemeProcessor {
                         // Dark presets: mild dark-mode adaptation (blend, not full remap).
                         ReadingAppearance.ImagePolicy.SOFTEN -> {
                             val luminance = (LUMA_R * r + LUMA_G * g + LUMA_B * b).coerceIn(0f, 1f)
-                            val inv = if (appearance.darkContentMode == ReadingAppearance.DarkContentMode.INVERT) {
-                                1f - luminance
-                            } else {
-                                luminance
-                            }
-                            val (nr, ng, nb) = ramp(inv, dark, tint)
+                            val (nr, ng, nb) = ramp(luminance, dark, tint)
                             argbPixels[index] = argb(
                                 alpha,
                                 r + (nr - r) * SOFTEN_AMOUNT,
@@ -84,15 +79,13 @@ class LuminanceAwareThemeProcessor : ReadingThemeProcessor {
                 }
 
                 val luminance = (LUMA_R * r + LUMA_G * g + LUMA_B * b).coerceIn(0f, 1f)
+                // One ramp for RECOLOR and INVERT alike: the preset's colors encode the
+                // direction (e.g. OLED maps white page -> black, dark text -> near-white).
                 val newPixel = when (appearance.darkContentMode) {
                     ReadingAppearance.DarkContentMode.KEEP -> pixel
-                    ReadingAppearance.DarkContentMode.RECOLOR -> {
-                        val (nr, ng, nb) = ramp(luminance, dark, tint)
-                        argb(alpha, nr, ng, nb)
-                    }
+                    ReadingAppearance.DarkContentMode.RECOLOR,
                     ReadingAppearance.DarkContentMode.INVERT -> {
-                        val inv = 1f - luminance
-                        val (nr, ng, nb) = ramp(inv, dark, tint)
+                        val (nr, ng, nb) = ramp(luminance, dark, tint)
                         argb(alpha, nr, ng, nb)
                     }
                 }

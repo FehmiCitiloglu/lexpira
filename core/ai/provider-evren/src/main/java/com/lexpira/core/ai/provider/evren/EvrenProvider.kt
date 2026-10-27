@@ -15,7 +15,7 @@ import com.lexpira.core.ai.api.ProviderState
 import com.lexpira.core.ai.api.TermsStatus
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
-import com.lexpira.core.common.preferences.UserPreferencesStore
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.security.CredentialStore
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
@@ -38,7 +38,7 @@ import javax.inject.Singleton
 @Singleton
 class EvrenProvider internal constructor(
     private val credentialStore: CredentialStore,
-    private val preferencesStore: UserPreferencesStore,
+    private val preferencesStore: UserPreferenceSource,
     private val http: EvrenHttpClient,
     override val modelDiscovery: AIModelDiscovery,
 ) : AIProvider, AIProviderCredentials {
@@ -46,7 +46,7 @@ class EvrenProvider internal constructor(
     @Inject
     constructor(
         credentialStore: CredentialStore,
-        preferencesStore: UserPreferencesStore,
+        preferencesStore: UserPreferenceSource,
     ) : this(
         credentialStore = credentialStore,
         preferencesStore = preferencesStore,

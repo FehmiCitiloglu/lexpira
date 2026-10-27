@@ -10,7 +10,7 @@ import com.lexpira.core.ai.api.NoAi
 import com.lexpira.core.ai.api.NoAiProvider
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
-import com.lexpira.core.common.preferences.UserPreferencesStore
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -22,7 +22,7 @@ import javax.inject.Singleton
 @Singleton
 class DefaultAIProviderRegistry @Inject constructor(
     private val boundProviders: Set<@JvmSuppressWildcards AIProvider>,
-    private val preferencesStore: UserPreferencesStore,
+    private val preferencesStore: UserPreferenceSource,
 ) : AIProviderRegistry {
 
     private val all: List<AIProvider> = listOf(NoAiProvider) + boundProviders

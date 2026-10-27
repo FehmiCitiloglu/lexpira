@@ -13,7 +13,7 @@ import com.lexpira.core.ai.domain.AiUsageRecorder
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.preferences.AiPreferences
-import com.lexpira.core.common.preferences.UserPreferencesStore
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.security.CredentialStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +27,7 @@ import javax.inject.Inject
 class AiSettingsViewModel @Inject constructor(
     private val registry: AIProviderRegistry,
     private val credentialStore: CredentialStore,
-    private val preferencesStore: UserPreferencesStore,
+    private val preferencesStore: UserPreferenceSource,
     private val cache: AiResponseCache,
     private val usageRecorder: AiUsageRecorder,
 ) : ViewModel() {

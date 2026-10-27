@@ -181,25 +181,22 @@ internal fun ReadingAppearance.toColorMatrix(): ColorMatrix? {
     val dG = ((d shr 8) and 0xFF) / 255f
     val dB = (d and 0xFF) / 255f
 
-    // Luminance-to-ramp: out_c = d_c + (t_c - d_c) * L (or (1 - L) when inverting).
-    val sign = if (darkContentMode == ReadingAppearance.DarkContentMode.INVERT) -1f else 1f
-    val base = if (darkContentMode == ReadingAppearance.DarkContentMode.INVERT) 1f else 0f
-
+    // Luminance-to-ramp: out_c = d_c + (t_c - d_c) * L. The preset's content/tint
+    // colors encode dark-mode inversion (e.g. OLED: white page -> black).
     fun row(delta: Float, offset: Float): FloatArray = floatArrayOf(
-        sign * 0.299f * delta,
-        sign * 0.587f * delta,
-        sign * 0.114f * delta,
+        0.299f * delta,
+        0.587f * delta,
+        0.114f * delta,
         0f,
         255f * offset,
     )
 
-    val matrix = ColorMatrix(
+    return ColorMatrix(
         floatArrayOf(
-            *row(tR - dR, dR + (tR - dR) * base),
-            *row(tG - dG, dG + (tG - dG) * base),
-            *row(tB - dB, dB + (tB - dB) * base),
+            *row(tR - dR, dR),
+            *row(tG - dG, dG),
+            *row(tB - dB, dB),
             0f, 0f, 0f, 1f, 0f,
         )
     )
-    return matrix
 }

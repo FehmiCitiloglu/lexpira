@@ -1,6 +1,7 @@
 package com.lexpira.core.common.di
 
 import android.content.Context
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.common.preferences.UserPreferencesStore
 import dagger.Module
 import dagger.Provides
@@ -17,4 +18,8 @@ object CommonModule {
     @Singleton
     fun provideUserPreferencesStore(@ApplicationContext context: Context): UserPreferencesStore =
         UserPreferencesStore(context)
+
+    @Provides
+    @Singleton
+    fun provideUserPreferenceSource(store: UserPreferencesStore): UserPreferenceSource = store
 }

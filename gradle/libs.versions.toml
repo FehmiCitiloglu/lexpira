@@ -24,6 +24,7 @@ okhttp = "5.5.1"
 
 # Testing
 junit = "4.13.2"
+robolectric = "4.17"
 turbine = "1.2.1"
 mockwebserver = "5.5.1"
 
@@ -79,6 +80,7 @@ okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 
 [plugins]
