@@ -3,9 +3,12 @@ package com.lexpira.core.database.di
 import android.content.Context
 import androidx.room.Room
 import com.lexpira.core.database.LexpiraDatabase
+import com.lexpira.core.database.LexpiraMigrations
 import com.lexpira.core.database.dao.AiMetadataDao
+import com.lexpira.core.database.dao.BrushPresetDao
 import com.lexpira.core.database.dao.DocumentAnchorDao
 import com.lexpira.core.database.dao.DocumentDao
+import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.dao.ReadingPositionDao
 import dagger.Module
 import dagger.Provides
@@ -22,6 +25,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): LexpiraDatabase =
         Room.databaseBuilder(context, LexpiraDatabase::class.java, LexpiraDatabase.NAME)
+            .addMigrations(*LexpiraMigrations.ALL)
             .build()
 
     @Provides
@@ -35,4 +39,10 @@ object DatabaseModule {
 
     @Provides
     fun provideAiMetadataDao(db: LexpiraDatabase): AiMetadataDao = db.aiMetadataDao()
+
+    @Provides
+    fun provideInkStrokeDao(db: LexpiraDatabase): InkStrokeDao = db.inkStrokeDao()
+
+    @Provides
+    fun provideBrushPresetDao(db: LexpiraDatabase): BrushPresetDao = db.brushPresetDao()
 }
