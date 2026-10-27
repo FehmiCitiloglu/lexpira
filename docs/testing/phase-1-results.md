@@ -59,6 +59,13 @@ Acceptance criteria 6 and 7 are therefore implemented and unit-tested but marked
 **UNVERIFIED on hardware**. Nothing is claimed about the Galaxy Tab S10 Ultra beyond
 public API availability (see `docs/research/galaxy-ai-public-api-matrix.md`).
 
+Partial verification path without an S Pen (documented in
+`docs/research/spen-capabilities.md`, not yet executed): the Android emulator supports
+`debug.input.simulate_stylus_with_touch` for synthetic stylus input, plus
+`dumpsys input` inspection and synthetic `MotionEvent` instrumentation tests; these can
+validate the event pipeline and diagnostics screen but not real hover/pressure/palm
+behavior.
+
 ## Known test limitations
 
 - Reader/feature UI flows (Compose) have no UI-test coverage yet (no emulator run in
