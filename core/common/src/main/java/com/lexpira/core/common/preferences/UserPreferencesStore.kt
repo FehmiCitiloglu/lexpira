@@ -1,0 +1,106 @@
+package com.lexpira.core.common.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.lexpiraDataStore: DataStore<Preferences> by preferencesDataStore(name = "lexpira_prefs")
+
+/**
+ * DataStore-backed store for non-secret preferences. Writes are atomic and the whole
+ * preference set is exposed as a single [Flow] of [UserPreferences].
+ */
+class UserPreferencesStore(private val context: Context) {
+
+    private object Keys {
+        val GLOBAL_APPEARANCE_ID = stringPreferencesKey("global_appearance_id")
+        val LIBRARY_SORT = stringPreferencesKey("library_sort")
+        val HOVER_PREVIEW_ENABLED = booleanPreferencesKey("hover_preview_enabled")
+        val COPY_IMPORTED_DOCUMENTS = booleanPreferencesKey("copy_imported_documents")
+
+        val AI_PROVIDER_ID = stringPreferencesKey("ai_provider_id")
+        val AI_MODEL_ID = stringPreferencesKey("ai_model_id")
+        val AI_CLOUD_PROCESSING_ENABLED = booleanPreferencesKey("ai_cloud_processing_enabled")
+        val AI_SEND_SELECTED_TEXT_ONLY = booleanPreferencesKey("ai_send_selected_text_only")
+        val AI_SHOW_DATA_PREVIEW = booleanPreferencesKey("ai_show_data_preview")
+        val AI_REMEMBER_CONSENT = booleanPreferencesKey("ai_remember_consent")
+        val AI_REQUEST_TIMEOUT_MS = longPreferencesKey("ai_request_timeout_ms")
+        val AI_MAX_OUTPUT_TOKENS = intPreferencesKey("ai_max_output_tokens")
+        val AI_RESPONSE_LANGUAGE = stringPreferencesKey("ai_response_language")
+        val AI_CONTEXT_LENGTH_CHARS = intPreferencesKey("ai_context_length_chars")
+    }
+
+    val preferences: Flow<UserPreferences> = context.lexpiraDataStore.data.map { prefs ->
+        UserPreferences(
+            globalAppearanceId = prefs[Keys.GLOBAL_APPEARANCE_ID] ?: "original",
+            librarySort = prefs[Keys.LIBRARY_SORT]?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() }
+                ?: LibrarySort.RECENTLY_OPENED,
+            hoverPreviewEnabled = prefs[Keys.HOVER_PREVIEW_ENABLED] ?: true,
+            copyImportedDocuments = prefs[Keys.COPY_IMPORTED_DOCUMENTS] ?: true,
+            ai = AiPreferences(
+                providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiPreferences.PROVIDER_DISABLED,
+                modelId = prefs[Keys.AI_MODEL_ID],
+                cloudProcessingEnabled = prefs[Keys.AI_CLOUD_PROCESSING_ENABLED] ?: false,
+                sendSelectedTextOnly = prefs[Keys.AI_SEND_SELECTED_TEXT_ONLY] ?: true,
+                showDataPreview = prefs[Keys.AI_SHOW_DATA_PREVIEW] ?: true,
+                rememberConsent = prefs[Keys.AI_REMEMBER_CONSENT] ?: false,
+                requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 30_000L,
+                maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 512,
+                responseLanguage = prefs[Keys.AI_RESPONSE_LANGUAGE],
+                contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
+            ),
+        )
+    }
+
+    suspend fun setGlobalAppearanceId(id: String) = edit { it[Keys.GLOBAL_APPEARANCE_ID] = id }
+
+    suspend fun setLibrarySort(sort: LibrarySort) = edit { it[Keys.LIBRARY_SORT] = sort.name }
+
+    suspend fun setHoverPreviewEnabled(enabled: Boolean) = edit { it[Keys.HOVER_PREVIEW_ENABLED] = enabled }
+
+    suspend fun setCopyImportedDocuments(copy: Boolean) = edit { it[Keys.COPY_IMPORTED_DOCUMENTS] = copy }
+
+    suspend fun updateAi(transform: (AiPreferences) -> AiPreferences) {
+        context.lexpiraDataStore.edit { prefs ->
+            val current = AiPreferences(
+                providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiPreferences.PROVIDER_DISABLED,
+                modelId = prefs[Keys.AI_MODEL_ID],
+                cloudProcessingEnabled = prefs[Keys.AI_CLOUD_PROCESSING_ENABLED] ?: false,
+                sendSelectedTextOnly = prefs[Keys.AI_SEND_SELECTED_TEXT_ONLY] ?: true,
+                showDataPreview = prefs[Keys.AI_SHOW_DATA_PREVIEW] ?: true,
+                rememberConsent = prefs[Keys.AI_REMEMBER_CONSENT] ?: false,
+                requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 30_000L,
+                maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 512,
+                responseLanguage = prefs[Keys.AI_RESPONSE_LANGUAGE],
+                contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
+            )
+            val updated = transform(current)
+            prefs[Keys.AI_PROVIDER_ID] = updated.providerId
+            if (updated.modelId == null) prefs.remove(Keys.AI_MODEL_ID) else prefs[Keys.AI_MODEL_ID] = updated.modelId
+            prefs[Keys.AI_CLOUD_PROCESSING_ENABLED] = updated.cloudProcessingEnabled
+            prefs[Keys.AI_SEND_SELECTED_TEXT_ONLY] = updated.sendSelectedTextOnly
+            prefs[Keys.AI_SHOW_DATA_PREVIEW] = updated.showDataPreview
+            prefs[Keys.AI_REMEMBER_CONSENT] = updated.rememberConsent
+            prefs[Keys.AI_REQUEST_TIMEOUT_MS] = updated.requestTimeoutMs
+            prefs[Keys.AI_MAX_OUTPUT_TOKENS] = updated.maxOutputTokens
+            if (updated.responseLanguage == null) {
+                prefs.remove(Keys.AI_RESPONSE_LANGUAGE)
+            } else {
+                prefs[Keys.AI_RESPONSE_LANGUAGE] = updated.responseLanguage
+            }
+            prefs[Keys.AI_CONTEXT_LENGTH_CHARS] = updated.contextLengthChars
+        }
+    }
+
+    private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        context.lexpiraDataStore.edit { block(it) }
+    }
+}

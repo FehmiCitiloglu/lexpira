@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Lexpira" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/lexpira_window_background</item>
+    </style>
+</resources>
