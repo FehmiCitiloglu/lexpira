@@ -77,6 +77,13 @@ Streaming (SSE + `: keep-alive` comments) and the extra endpoints (`/v1/ocr`,
 documented in the research file and intentionally out of Phase 1 scope; the streaming
 capability claim is `CONFIRMED_BY_API` but not requested by any Phase 1 flow.
 
+Cost/limits note (research snapshot 2026-10-27, server-driven and volatile): pricing is
+`0.0 CR` with `free_until = 2026-11-01`; after that date a credit ("CR") economy applies
+at **undocumented** rates. Quotas reported at research time: 15M tokens/day (valid until
+2026-11-01), 500k TPM, 32 concurrent requests per key. Because costs change and rates
+are unknown, AI settings warns about provider limits/costs and surfaces live
+quota/limit headers on every connection check rather than embedding any numbers.
+
 ## ExplainWordService
 
 End-to-end orchestrator for "Explain selected word": offline/consent gates →
