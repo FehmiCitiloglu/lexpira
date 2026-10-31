@@ -60,6 +60,7 @@ dependencies {
     implementation(project(":core:ai:provider-evren"))
     implementation(project(":feature:library"))
     implementation(project(":feature:reader"))
+    implementation(project(":feature:research"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:ai-settings"))
 

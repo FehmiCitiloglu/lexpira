@@ -1,0 +1,21 @@
+{
+  "id": "oewn-en-2025",
+  "displayName": "Open English WordNet 2025 (English)",
+  "sourceLanguage": "en",
+  "targetLanguage": "en",
+  "version": "2025",
+  "formatVersion": 1,
+  "licenseId": "CC-BY-4.0 AND WordNet-License",
+  "attribution": "Definitions and lexical data from Open English WordNet 2025 (https://en-word.net), licensed CC BY 4.0. WordNet(R) \u2014 Princeton University, https://wordnet.princeton.edu. Citation: McCrae, Rademaker, Bond, Rudnicka, Fellbaum (2019), English WordNet 2019, GWC 2019; George A. Miller (1995), WordNet: A Lexical Database for English, CACM 38(11):39-41.",
+  "checksumSha256": "fed9ddad22886cdd4ee8effee422673ae2f5215bf809b40b2a66c7a1b21cc349",
+  "sizeBytes": 131411968,
+  "capabilities": [
+    "EN_DEFINITIONS",
+    "EN_SYNONYMS",
+    "EN_ANTONYMS",
+    "EN_EXAMPLES",
+    "EN_IPA"
+  ],
+  "sourceId": "open-english-wordnet",
+  "installedAt": null
+}

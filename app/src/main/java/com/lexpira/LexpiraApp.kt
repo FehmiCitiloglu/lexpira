@@ -16,12 +16,15 @@ import com.lexpira.feature.settings.StylusDiagnosticsScreen
 
 object Routes {
     const val LIBRARY = "library"
-    const val READER = "reader/{documentId}"
+    const val READER = "reader/{documentId}?page={page}"
     const val SETTINGS = "settings"
     const val AI_SETTINGS = "ai_settings"
     const val STYLUS_DIAGNOSTICS = "stylus_diagnostics"
+    const val RESEARCH_NOTEBOOK = "research"
+    const val NOTE_EDITOR = "note_editor/{annotationId}"
 
-    fun reader(documentId: String) = "reader/$documentId"
+    fun reader(documentId: String, page: Int? = null): String =
+        if (page != null) "reader/$documentId?page=$page" else "reader/$documentId"
 }
 
 @Composable
@@ -45,17 +48,27 @@ fun LexpiraApp(navigateToRoute: String? = null) {
                     },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onOpenAiSettings = { navController.navigate(Routes.AI_SETTINGS) },
+                    onOpenResearch = { navController.navigate(Routes.RESEARCH_NOTEBOOK) },
                 )
             }
             composable(
                 route = Routes.READER,
-                arguments = listOf(navArgument("documentId") { type = NavType.StringType }),
+                arguments = listOf(
+                    navArgument("documentId") { type = NavType.StringType },
+                    navArgument("page") {
+                        type = NavType.IntType
+                        defaultValue = -1
+                    },
+                ),
             ) { entry ->
                 val documentId = entry.arguments?.getString("documentId").orEmpty()
+                val page = entry.arguments?.getInt("page") ?: -1
                 ReaderScreen(
                     documentId = documentId,
+                    initialPage = page,
                     onBack = { navController.popBackStack() },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenResearch = { navController.navigate(Routes.RESEARCH_NOTEBOOK) },
                 )
             }
             composable(Routes.SETTINGS) {
@@ -70,6 +83,30 @@ fun LexpiraApp(navigateToRoute: String? = null) {
             }
             composable(Routes.STYLUS_DIAGNOSTICS) {
                 StylusDiagnosticsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.RESEARCH_NOTEBOOK) {
+                com.lexpira.feature.research.ResearchNotebookScreen(
+                    onNavigateToSource = { documentId, pageIndex ->
+                        navController.navigate(Routes.reader(documentId, pageIndex))
+                    },
+                    onEditNote = { annotationId ->
+                        navController.navigate("note_editor/$annotationId")
+                    },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(
+                route = Routes.NOTE_EDITOR,
+                arguments = listOf(navArgument("annotationId") { type = NavType.StringType }),
+            ) { entry ->
+                val annotationId = entry.arguments?.getString("annotationId").orEmpty()
+                com.lexpira.feature.research.NoteEditorScreen(
+                    annotationId = annotationId,
+                    documentId = "",
+                    pageIndex = 0,
+                    initialQuote = "",
+                    onDone = { navController.popBackStack() },
+                )
             }
         }
     }
