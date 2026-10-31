@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -22,6 +23,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.List as ListIcon
+import androidx.compose.material.icons.filled.MenuBook as MenuBookIcon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -61,6 +64,14 @@ import com.lexpira.core.ink.InkToolStateMachine
 import com.lexpira.core.pdf.PdfViewInkBridge
 import com.lexpira.feature.annotate.AnnotationToolbar
 import com.lexpira.feature.annotate.AnnotationViewModel
+import com.lexpira.feature.annotate.text.CommentComposerSheet
+import com.lexpira.feature.annotate.text.CommentThreadCard
+import com.lexpira.feature.annotate.text.CommentMarkerLayer
+import com.lexpira.feature.annotate.text.ContextualAnnotationToolbar
+import com.lexpira.feature.annotate.text.HighlightCanvas
+import com.lexpira.feature.annotate.text.MarginNotesPanel
+import com.lexpira.feature.annotate.text.TextAnnotationViewModel
+import com.lexpira.feature.annotate.text.rememberPagePointMapper
 import com.lexpira.core.input.AndroidStylusInputSource
 import com.lexpira.core.input.HoverWordPipeline
 import com.lexpira.core.input.HoverWordResult
@@ -80,6 +91,8 @@ fun ReaderScreen(
     documentId: String,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
+    initialPage: Int = -1,
+    onOpenResearch: () -> Unit = {},
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -87,8 +100,13 @@ fun ReaderScreen(
     val scope = rememberCoroutineScope()
     val annotationViewModel: AnnotationViewModel = hiltViewModel()
     val annotationState by annotationViewModel.uiState.collectAsState()
+    val textAnnotationViewModel: TextAnnotationViewModel = hiltViewModel()
+    val textState by textAnnotationViewModel.uiState.collectAsState()
     var inkOverlay by remember { mutableStateOf<InkOverlayView?>(null) }
     var annotationMode by remember { mutableStateOf(InkToolStateMachine.InkMode.READ) }
+    var showCommentComposer by remember { mutableStateOf(false) }
+    var showMarginPanel by remember { mutableStateOf(false) }
+    var viewportTick by remember { mutableStateOf(0) }
 
     var readerView by remember { mutableStateOf<PdfReaderView?>(null) }
     var sessionRef by remember { mutableStateOf<AndroidxPdfSession?>(null) }
@@ -111,7 +129,10 @@ fun ReaderScreen(
         )
     }
 
-    LaunchedEffect(documentId) { viewModel.open(documentId) }
+    LaunchedEffect(documentId) {
+        viewModel.open(documentId, jumpToPage = if (initialPage >= 0) initialPage else null)
+        textAnnotationViewModel.onDocumentOpened(documentId)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -167,6 +188,12 @@ fun ReaderScreen(
                     }
                     IconButton(onClick = { showSearch = !showSearch }) {
                         Icon(Icons.Default.Search, contentDescription = "Search in document")
+                    }
+                    IconButton(onClick = { showMarginPanel = !showMarginPanel }) {
+                        Icon(Icons.Default.ListIcon, contentDescription = "Margin notes panel")
+                    }
+                    IconButton(onClick = onOpenResearch) {
+                        Icon(Icons.Default.MenuBookIcon, contentDescription = "Research notebook")
                     }
                     IconButton(onClick = {
                         annotationViewModel.setMode(
@@ -243,11 +270,35 @@ fun ReaderScreen(
                                 onViewportChanged = { pageIndex, fraction, zoom ->
                                     viewModel.onViewportChanged(pageIndex, fraction, zoom)
                                     pageLabel = "Page ${pageIndex + 1} / ${current.pageCount}"
+                                    viewportTick = viewportTick + 1
                                 }
                                 onSelectionChanged = { selection ->
                                     if (selection != null && selection.text.isNotBlank()) {
-                                        val page = selection.bounds.firstOrNull()?.pageNum ?: 0
-                                        viewModel.onExplainSelection(selection.text.toString(), page)
+                                        // Phase 3: capture the selection as a semantic
+                                        // anchor and show the contextual toolbar. AI
+                                        // explanation is an EXPLICIT action only.
+                                        val regions = selection.bounds
+                                            .groupBy { it.pageNum }
+                                            .map { (page, rects) ->
+                                                TextAnnotationViewModel.SelectionRegion(
+                                                    pageIndex = page,
+                                                    quads = rects.map { rect ->
+                                                        com.lexpira.core.annotation.model.TextQuad(
+                                                            left = rect.left,
+                                                            top = rect.top,
+                                                            right = rect.right,
+                                                            bottom = rect.bottom,
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        textAnnotationViewModel.captureSelection(
+                                            text = selection.text.toString(),
+                                            regions = regions,
+                                            pageTextProvider = { page -> viewModel.pageTextFor(page) },
+                                        )
+                                    } else {
+                                        textAnnotationViewModel.clearSelection()
                                     }
                                 }
                             }
@@ -267,6 +318,19 @@ fun ReaderScreen(
                                 view.setAppearance(ready.appearance)
                             }
                         },
+                    )
+
+                    // ---- text-mark layer (Phase 3) -----------------------------
+                    // Highlights paint ABOVE the PDF bitmap layer and BELOW ink so
+                    // reading-appearance transforms never recolor stored marks and
+                    // handwriting still draws over highlights.
+                    val mapper = rememberPagePointMapper(readerView)
+                    val textMarks = textState.annotations.filter { it.type.isTextMark }
+                    HighlightCanvas(
+                        marks = textMarks,
+                        mapper = mapper,
+                        darkMode = (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true,
+                        modifier = Modifier.fillMaxSize(),
                     )
 
                     // ---- annotation layer (Phase 2) -----------------------------
@@ -318,6 +382,60 @@ fun ReaderScreen(
                         },
                     )
 
+                    // ---- interactive comment markers (Phase 3) -------------------
+                    // Above ink; consumes input ONLY on a marker hit (fall-through
+                    // otherwise), so pen strokes and scrolling are unaffected.
+                    CommentMarkerLayer(
+                        annotations = textState.annotations.filter {
+                            it.type == com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE ||
+                                it.type == com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT ||
+                                it.type == com.lexpira.core.annotation.model.AnnotationType.RESEARCH_REFERENCE ||
+                                it.type == com.lexpira.core.annotation.model.AnnotationType.TEXT_COMMENT
+                        },
+                        mapper = mapper,
+                        onIndicatorTap = { annotation -> textAnnotationViewModel.openThread(annotation.id.value) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    // ---- contextual annotation toolbar (Phase 3) -----------------
+                    textState.selection?.let { selection ->
+                        val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+                        val firstQuad = selection.regions.firstOrNull()?.quads?.firstOrNull()
+                        val anchorOffset = if (firstQuad != null && mapper != null) {
+                            mapper.toViewport(selection.regions.first().pageIndex, firstQuad.left, firstQuad.top)
+                        } else {
+                            null
+                        }
+                        ContextualAnnotationToolbar(
+                            onHighlight = { semantic -> textAnnotationViewModel.highlightSelection(semantic) },
+                            onAddNote = { showCommentComposer = true },
+                            onCopy = {
+                                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(selection.text))
+                                textAnnotationViewModel.clearSelection()
+                            },
+                            onAddTag = { showCommentComposer = true },
+                            onUnderline = textAnnotationViewModel::underlineSelection,
+                            onStrikethrough = textAnnotationViewModel::strikeThroughSelection,
+                            onResearchNote = {
+                                textAnnotationViewModel.researchNoteSelection(body = selection.text, title = null)
+                            },
+                            onExplain = {
+                                val page = selection.regions.firstOrNull()?.pageIndex ?: 0
+                                viewModel.onExplainSelection(selection.text, page)
+                            },
+                            onDismiss = textAnnotationViewModel::clearSelection,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset {
+                                    // Near the selection, never over it: above the first
+                                    // quad when space allows, clamped to the viewport.
+                                    val x = ((anchorOffset?.x ?: 16f) - 120f).coerceAtLeast(8f)
+                                    val y = ((anchorOffset?.y ?: 80f) - 76f).coerceAtLeast(8f)
+                                    androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt())
+                                },
+                        )
+                    }
+
                     if (annotationState.mode != InkToolStateMachine.InkMode.READ) {
                         AnnotationToolbar(
                             state = annotationState,
@@ -366,8 +484,80 @@ fun ReaderScreen(
                         state = explanation,
                         onConfirm = viewModel::confirmExplain,
                         onDismiss = viewModel::dismissExplanation,
+                        onSaveAsResearchNote = { explanationText, word ->
+                            textAnnotationViewModel.researchNoteSelection(
+                                body = explanationText,
+                                title = "AI explanation: $word",
+                                isAiGenerated = true,
+                                aiProvenance = "EVREN",
+                            )
+                        },
                         modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
                     )
+
+                    // ---- comment composer + thread (Phase 3) --------------------
+                    if (showCommentComposer && textState.selection != null) {
+                        CommentComposerSheet(
+                            selectedQuote = textState.selection?.text.orEmpty(),
+                            onSave = { body ->
+                                textAnnotationViewModel.commentSelection(body)
+                                showCommentComposer = false
+                            },
+                            onDismiss = { showCommentComposer = false },
+                        )
+                    }
+
+                    textState.threads.firstOrNull { it.id.value == textState.activeThreadId }?.let { thread ->
+                        val threadClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                        val threadAnnotation = textState.annotations.firstOrNull {
+                            it.id == thread.annotationId
+                        }
+                        CommentThreadCard(
+                            thread = thread,
+                            onReply = textAnnotationViewModel::replyToActiveThread,
+                            onEditComment = textAnnotationViewModel::editComment,
+                            onDeleteComment = textAnnotationViewModel::deleteComment,
+                            onCopyQuote = {
+                                val quote = threadAnnotation?.anchors?.firstOrNull()?.selectedText.orEmpty()
+                                if (quote.isNotBlank()) {
+                                    threadClipboard.setText(androidx.compose.ui.text.AnnotatedString(quote))
+                                }
+                            },
+                            onNavigateToSource = {
+                                threadAnnotation?.anchors?.firstOrNull()?.let { anchor ->
+                                    readerView?.scrollToPage(anchor.startPageIndex)
+                                }
+                            },
+                            onClose = textAnnotationViewModel::closeThread,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                        )
+                    }
+
+                    // ---- margin notes panel (Phase 3) ---------------------------
+                    if (showMarginPanel && mapper != null) {
+                        val panelMapper = mapper
+                        MarginNotesPanel(
+                            notes = textState.annotations.filter {
+                                it.type == com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE ||
+                                    it.type == com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT
+                            },
+                            viewportTop = 0f,
+                            viewportHeight = 1400f,
+                            anchorYFor = { note ->
+                                val anchor = note.anchors.firstOrNull()
+                                val page = anchor?.pageGeometry?.firstOrNull()?.pageIndex ?: 0
+                                val quad = anchor?.pageGeometry?.firstOrNull()?.quads?.firstOrNull()
+                                if (quad != null) panelMapper.toViewport(page, quad.left, quad.top).y else 0f
+                            },
+                            onOpenNote = { note -> textAnnotationViewModel.openThread(note.id.value) },
+                            onJumpToSource = { note ->
+                                note.anchors.firstOrNull()?.let { anchor ->
+                                    readerView?.scrollToPage(anchor.startPageIndex)
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.CenterEnd).padding(8.dp),
+                        )
+                    }
                 }
             }
         }
@@ -491,6 +681,7 @@ private fun ExplanationCard(
     state: ReaderViewModel.ExplanationUi,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    onSaveAsResearchNote: (explanationText: String, word: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     if (state is ReaderViewModel.ExplanationUi.Hidden) return
@@ -540,6 +731,22 @@ private fun ExplanationCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                     )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "AI-generated content — review before citing.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                    Row {
+                        Button(
+                            onClick = {
+                                onSaveAsResearchNote(
+                                    state.explanation.explanationText,
+                                    state.explanation.word,
+                                )
+                            },
+                        ) { Text("Save as research note") }
+                    }
                 }
                 is ReaderViewModel.ExplanationUi.Error -> {
                     Text(state.message, style = MaterialTheme.typography.bodyMedium)

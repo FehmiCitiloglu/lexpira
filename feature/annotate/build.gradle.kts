@@ -36,6 +36,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core:common"))
+    implementation(project(":core:annotation"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:document"))
     implementation(project(":core:ink"))

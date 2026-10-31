@@ -74,11 +74,13 @@ class ReaderViewModel @Inject constructor(
     private var documentId: String? = null
     private var session: AndroidxPdfSession? = null
     private var pendingSource: DocumentSource? = null
+    private var pendingJumpToPage: Int? = null
     private var positionSaveJob: Job? = null
 
-    fun open(documentId: String) {
+    fun open(documentId: String, jumpToPage: Int? = null) {
         if (this.documentId == documentId && session?.isClosed == false) return
         this.documentId = documentId
+        this.pendingJumpToPage = jumpToPage
         viewModelScope.launch {
             _uiState.value = UiState.Loading
             val source = when (val resolved = repository.resolveSource(DocumentId(documentId))) {
@@ -132,9 +134,10 @@ class ReaderViewModel @Inject constructor(
                     title = doc?.title ?: "Document",
                     pageCount = pdfSession.pageCount,
                     appearance = ReadingAppearance.byId(appearanceId),
-                    initialPageIndex = position?.pageIndex ?: 0,
+                    initialPageIndex = pendingJumpToPage ?: position?.pageIndex ?: 0,
                     initialZoom = position?.zoom ?: 1f,
                 )
+                pendingJumpToPage = null
             }
         }
     }
@@ -203,6 +206,13 @@ class ReaderViewModel @Inject constructor(
     }
 
     // ---- hover-to-word ---------------------------------------------------------
+
+    /** Page text snapshot for text-anchor building (Phase 3). */
+    suspend fun pageTextFor(pageIndex: Int): String? {
+        val current = session ?: return null
+        if (current.isClosed) return null
+        return (current.textSelection().pageText(pageIndex) as? AppResult.Ok)?.value
+    }
 
     /**
      * Local-only word lookup for the hover spike. [pdfPointProvider] maps viewport

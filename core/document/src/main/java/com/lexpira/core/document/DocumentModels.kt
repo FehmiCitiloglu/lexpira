@@ -6,6 +6,7 @@ package com.lexpira.core.document
  */
 
 @JvmInline
+@kotlinx.serialization.Serializable
 value class DocumentId(val value: String)
 
 enum class StorageMode {

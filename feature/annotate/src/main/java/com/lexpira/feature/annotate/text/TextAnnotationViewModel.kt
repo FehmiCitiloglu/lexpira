@@ -1,0 +1,500 @@
+package com.lexpira.feature.annotate.text
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.lexpira.core.annotation.anchor.AnchorBuilder
+import com.lexpira.core.annotation.anchor.SelectedPageSegment
+import com.lexpira.core.annotation.history.AnnotationCommand
+import com.lexpira.core.annotation.history.AnnotationHistoryManager
+import com.lexpira.core.annotation.history.AttachTagCommand
+import com.lexpira.core.annotation.history.CreateAnnotationCommand
+import com.lexpira.core.annotation.history.CreateCommentCommand
+import com.lexpira.core.annotation.history.DeleteAnnotationCommand
+import com.lexpira.core.annotation.history.DeleteCommentCommand
+import com.lexpira.core.annotation.history.DetachTagCommand
+import com.lexpira.core.annotation.history.EditCommentCommand
+import com.lexpira.core.annotation.history.MoveOrReanchorNoteCommand
+import com.lexpira.core.annotation.model.Annotation
+import com.lexpira.core.annotation.model.AnnotationId
+import com.lexpira.core.annotation.model.AnnotationPayload
+import com.lexpira.core.annotation.model.AnnotationType
+import com.lexpira.core.annotation.model.CommentDraft
+import com.lexpira.core.annotation.model.CommentId
+import com.lexpira.core.annotation.model.CommentStatus
+import com.lexpira.core.annotation.model.CommentThread
+import com.lexpira.core.annotation.model.DocumentTextAnchor
+import com.lexpira.core.annotation.model.ExtractionMethod
+import com.lexpira.core.annotation.model.HighlightSemantic
+import com.lexpira.core.annotation.model.Tag
+import com.lexpira.core.annotation.model.TagId
+import com.lexpira.core.annotation.model.TextQuad
+import com.lexpira.core.annotation.repository.AnnotationRepository
+import com.lexpira.core.annotation.repository.CommentThreadRepository
+import com.lexpira.core.annotation.repository.TagRepository
+import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.document.DocumentId
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+import javax.inject.Inject
+
+/**
+ * Text-annotation controller for the reader: captures engine text selections,
+ * builds semantic anchors, creates highlights / comments / margin notes through the
+ * reversible command history, and exposes the per-page annotation state that the
+ * highlight overlay, comment indicators and margin panel render.
+ *
+ * Input ownership: this ViewModel NEVER handles ink — it only reacts to text
+ * selections reported by the PDF engine, so the S Pen state machine keeps full
+ * authority over drawing/erasing/lasso.
+ */
+@HiltViewModel
+class TextAnnotationViewModel @Inject constructor(
+    private val annotationRepository: AnnotationRepository,
+    private val commentThreadRepository: CommentThreadRepository,
+    private val tagRepository: TagRepository,
+    private val timeProvider: TimeProvider,
+) : ViewModel() {
+
+    /** A text selection captured from the PDF engine, with page-space geometry. */
+    data class SelectionSnapshot(
+        val text: String,
+        /** (pageIndex, quads in PDF page points) per selected region. */
+        val regions: List<SelectionRegion>,
+        val anchor: DocumentTextAnchor?,
+    )
+
+    data class SelectionRegion(
+        val pageIndex: Int,
+        val quads: List<TextQuad>,
+    )
+
+    data class UiState(
+        val annotations: List<Annotation> = emptyList(),
+        val threads: List<CommentThread> = emptyList(),
+        val tags: List<Tag> = emptyList(),
+        val selection: SelectionSnapshot? = null,
+        val activeThreadId: String? = null,
+        val message: String? = null,
+        val canUndo: Boolean = false,
+        val canRedo: Boolean = false,
+    ) {
+        fun marksForPage(pageIndex: Int): List<Annotation> = annotations.filter { annotation ->
+            annotation.type.isTextMark && annotation.anchors.any {
+                it.startPageIndex <= pageIndex && it.endPageIndex >= pageIndex
+            }
+        }
+
+        fun marginNotesForPage(pageIndex: Int): List<Annotation> = annotations.filter { annotation ->
+            annotation.type == AnnotationType.MARGIN_NOTE &&
+                annotation.anchors.any { it.startPageIndex <= pageIndex && it.endPageIndex >= pageIndex }
+        }
+
+        fun commentIndicatorsForPage(pageIndex: Int): List<Annotation> = annotations.filter { annotation ->
+            (annotation.type == AnnotationType.PARAGRAPH_COMMENT ||
+                annotation.type == AnnotationType.TEXT_COMMENT ||
+                annotation.type == AnnotationType.MARGIN_NOTE ||
+                annotation.type == AnnotationType.RESEARCH_REFERENCE) &&
+                annotation.anchors.any { it.startPageIndex <= pageIndex && it.endPageIndex >= pageIndex }
+        }
+    }
+
+    private val _uiState = MutableStateFlow(UiState())
+    val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    private val history = AnnotationHistoryManager()
+    private val anchorBuilder = AnchorBuilder(
+        idFactory = { "anchor-${UUID.randomUUID()}" },
+        timeProvider = { timeProvider.nowMillis() },
+    )
+
+    private var documentId: String? = null
+    private var documentRevision: Int = 0
+    private var observeJob: Job? = null
+
+    fun onDocumentOpened(documentId: String, documentRevision: Int = 0) {
+        if (this.documentId == documentId) return
+        this.documentId = documentId
+        this.documentRevision = documentRevision
+        history.clear()
+        observeJob?.cancel()
+        observeJob = viewModelScope.launch {
+            val id = DocumentId(documentId)
+            launch {
+                annotationRepository.observeDocument(id).collect { annotations ->
+                    _uiState.update { it.copy(annotations = annotations) }
+                }
+            }
+            launch {
+                commentThreadRepository.observeDocument(id).collect { threads ->
+                    _uiState.update { it.copy(threads = threads) }
+                }
+            }
+            launch {
+                tagRepository.observeAll().collect { tags ->
+                    _uiState.update { it.copy(tags = tags) }
+                }
+            }
+        }
+    }
+
+    // ---- selection -------------------------------------------------------------
+
+    /**
+     * Builds a semantic anchor for the current engine selection. Called with the
+     * engine's selected text + per-region page rects and the page-text lookups the
+     * reader already owns; returns null when the engine gave no usable geometry.
+     */
+    fun captureSelection(
+        text: String,
+        regions: List<SelectionRegion>,
+        pageTextProvider: suspend (Int) -> String?,
+    ) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || regions.isEmpty()) {
+            _uiState.update { it.copy(selection = null) }
+            return
+        }
+        viewModelScope.launch {
+            val segments = withContext(Dispatchers.Default) {
+                regions.mapNotNull { region ->
+                    val pageText = pageTextProvider(region.pageIndex) ?: trimmed
+                    val start = pageText.indexOf(trimmed)
+                    if (start >= 0) {
+                        SelectedPageSegment(
+                            pageIndex = region.pageIndex,
+                            pageText = pageText,
+                            startOffset = start,
+                            endOffset = start + trimmed.length,
+                            quads = region.quads,
+                            prefixText = pageText.substring(
+                                (start - DocumentTextAnchor.CONTEXT_CHARS).coerceAtLeast(0),
+                                start,
+                            ),
+                            suffixText = pageText.substring(
+                                start + trimmed.length,
+                                (start + trimmed.length + DocumentTextAnchor.CONTEXT_CHARS)
+                                    .coerceAtMost(pageText.length),
+                            ),
+                        )
+                    } else {
+                        // Offsets unknown (engine tokenization differs): anchor on the
+                        // selection text itself; resolution re-binds it by quote.
+                        SelectedPageSegment(
+                            pageIndex = region.pageIndex,
+                            pageText = trimmed,
+                            startOffset = 0,
+                            endOffset = trimmed.length,
+                            quads = region.quads,
+                            prefixText = "",
+                            suffixText = "",
+                        )
+                    }
+                }
+            }
+            val anchor = runCatching {
+                anchorBuilder.build(
+                    documentId = DocumentId(documentId ?: return@runCatching null),
+                    documentRevision = documentRevision,
+                    segments = segments,
+                    extractionMethod = ExtractionMethod.EMBEDDED_PDF_TEXT,
+                )
+            }.getOrNull()
+            _uiState.update {
+                it.copy(selection = SelectionSnapshot(trimmed, regions, anchor))
+            }
+        }
+    }
+
+    fun clearSelection() {
+        _uiState.update { it.copy(selection = null) }
+    }
+
+    // ---- create operations -----------------------------------------------------
+
+    /** Highlights the current selection (TEXT_HIGHLIGHT with semantic color). */
+    fun highlightSelection(semantic: HighlightSemantic, colorArgb: Long? = null) {
+        createFromSelection(
+            type = AnnotationType.TEXT_HIGHLIGHT,
+            content = null,
+            payload = AnnotationPayload.TextMark(semantic = semantic, colorArgbOverride = colorArgb),
+            colorArgb = colorArgb ?: semantic.defaultArgb,
+            label = "Highlight",
+        )
+    }
+
+    fun underlineSelection() =
+        createFromSelection(AnnotationType.TEXT_UNDERLINE, null, AnnotationPayload.TextMark(), 0xFF333333)
+
+    fun strikeThroughSelection() =
+        createFromSelection(AnnotationType.TEXT_STRIKETHROUGH, null, AnnotationPayload.TextMark(), 0xFF333333)
+
+    /** Creates a paragraph comment on the current selection (content filled later). */
+    fun commentSelection(body: String, onDone: (AnnotationId) -> Unit = {}) {
+        val selection = _uiState.value.selection ?: return
+        val annotationId = AnnotationId("ann-${UUID.randomUUID()}")
+        val anchor = selection.anchor ?: return
+        val now = timeProvider.nowMillis()
+        val annotation = Annotation(
+            id = annotationId,
+            documentId = DocumentId(documentId ?: return),
+            documentRevision = documentRevision,
+            type = AnnotationType.PARAGRAPH_COMMENT,
+            anchors = listOf(anchor),
+            authorLocalId = LOCAL_AUTHOR,
+            colorArgb = 0xFF66B2FF,
+            opacity = 1f,
+            title = null,
+            content = body,
+            payload = AnnotationPayload.ResearchNote(),
+            createdAt = now,
+            updatedAt = now,
+            deletedAt = null,
+        )
+        viewModelScope.launch {
+            perform(CreateAnnotationCommand(annotationRepository, annotation)) {
+                perform(
+                    CreateCommentCommand(
+                        threadRepository = commentThreadRepository,
+                        annotationId = annotationId,
+                        draft = CommentDraft(body = body, createdAt = now),
+                        deletedAt = now,
+                        onCreated = { threadId -> _uiState.update { it.copy(activeThreadId = threadId) } },
+                    )
+                )
+                onDone(annotationId)
+            }
+        }
+    }
+
+    /** Creates a margin note beside the selected passage. */
+    fun marginNoteSelection(body: String, category: String? = null, colorArgb: Long = 0xFFFFA45C) {
+        createFromSelection(
+            type = AnnotationType.MARGIN_NOTE,
+            content = body,
+            payload = AnnotationPayload.MarginNote(),
+            colorArgb = colorArgb,
+            label = "Margin note",
+        )
+    }
+
+    /** Creates a research note attached to the selection (also used by EVREN save). */
+    fun researchNoteSelection(
+        body: String,
+        title: String?,
+        isAiGenerated: Boolean = false,
+        aiProvenance: String? = null,
+        onDone: (AnnotationId) -> Unit = {},
+    ) {
+        createFromSelection(
+            type = AnnotationType.RESEARCH_REFERENCE,
+            content = body,
+            payload = AnnotationPayload.ResearchNote(isAiGenerated = isAiGenerated, aiProvenance = aiProvenance),
+            colorArgb = 0xFF7ED98C,
+            title = title,
+            onDone = onDone,
+        )
+    }
+
+    private fun createFromSelection(
+        type: AnnotationType,
+        content: String?,
+        payload: AnnotationPayload,
+        colorArgb: Long,
+        label: String = "Create annotation",
+        title: String? = null,
+        onDone: (AnnotationId) -> Unit = {},
+    ) {
+        val selection = _uiState.value.selection ?: return
+        val anchor = selection.anchor ?: return
+        val now = timeProvider.nowMillis()
+        val annotation = Annotation(
+            id = AnnotationId("ann-${UUID.randomUUID()}"),
+            documentId = DocumentId(documentId ?: return),
+            documentRevision = documentRevision,
+            type = type,
+            anchors = listOf(anchor),
+            authorLocalId = LOCAL_AUTHOR,
+            colorArgb = colorArgb,
+            opacity = 1f,
+            title = title,
+            content = content,
+            payload = payload,
+            createdAt = now,
+            updatedAt = now,
+            deletedAt = null,
+        )
+        viewModelScope.launch {
+            perform(CreateAnnotationCommand(annotationRepository, annotation)) {
+                _uiState.update { it.copy(selection = null, message = "$label saved") }
+                onDone(annotation.id)
+            }
+        }
+    }
+
+    // ---- comment threads -------------------------------------------------------
+
+    fun openThread(annotationId: String) {
+        viewModelScope.launch {
+            val thread = commentThreadRepository.threadFor(AnnotationId(annotationId))
+            _uiState.update { it.copy(activeThreadId = thread?.id?.value) }
+        }
+    }
+
+    fun closeThread() {
+        _uiState.update { it.copy(activeThreadId = null) }
+    }
+
+    fun replyToActiveThread(body: String) {
+        val threadId = _uiState.value.activeThreadId ?: return
+        val thread = _uiState.value.threads.firstOrNull { it.id.value == threadId } ?: return
+        val parent = thread.comments.lastOrNull { it.status == CommentStatus.ACTIVE } ?: thread.comments.first()
+        viewModelScope.launch {
+            perform(
+                object : AnnotationCommand {
+                    override val label = "Reply"
+                    override suspend fun execute(): AppResult<Unit> =
+                        when (val result = commentThreadRepository.reply(thread.id.value, parent.id, body, timeProvider.nowMillis())) {
+                            is AppResult.Ok -> AppResult.Ok(Unit)
+                            is AppResult.Err -> result
+                        }
+
+                    override suspend fun undo(): AppResult<Unit> {
+                        // Undo of a reply removes the newest reply (soft).
+                        val current = commentThreadRepository.threadFor(AnnotationId(thread.annotationId.value))
+                        val newest = current?.comments?.lastOrNull { it.body == body }
+                        return if (newest != null) {
+                            commentThreadRepository.delete(newest.id, timeProvider.nowMillis())
+                        } else {
+                            AppResult.Ok(Unit)
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun editComment(commentId: String, beforeBody: String, afterBody: String) {
+        viewModelScope.launch {
+            perform(
+                EditCommentCommand(
+                    threadRepository = commentThreadRepository,
+                    commentId = CommentId(commentId),
+                    beforeBody = beforeBody,
+                    afterBody = afterBody,
+                    updatedAt = timeProvider.nowMillis(),
+                )
+            )
+        }
+    }
+
+    fun deleteComment(commentId: String, bodyBefore: String) {
+        viewModelScope.launch {
+            perform(
+                DeleteCommentCommand(
+                    threadRepository = commentThreadRepository,
+                    commentId = CommentId(commentId),
+                    bodyBefore = bodyBefore,
+                    deletedAt = timeProvider.nowMillis(),
+                )
+            )
+        }
+    }
+
+    // ---- tags ------------------------------------------------------------------
+
+    fun attachTag(annotationId: String, tagId: String) {
+        viewModelScope.launch {
+            perform(AttachTagCommand(tagRepository, AnnotationId(annotationId), TagId(tagId)))
+        }
+    }
+
+    fun detachTag(annotationId: String, tagId: String) {
+        viewModelScope.launch {
+            perform(DetachTagCommand(tagRepository, AnnotationId(annotationId), TagId(tagId)))
+        }
+    }
+
+    fun createTag(name: String, onDone: (Tag) -> Unit = {}) {
+        viewModelScope.launch {
+            when (val result = tagRepository.create(name, null, timeProvider.nowMillis())) {
+                is AppResult.Ok -> onDone(result.value)
+                is AppResult.Err -> _uiState.update { it.copy(message = "Could not create tag") }
+            }
+        }
+    }
+
+    // ---- delete / re-anchor ----------------------------------------------------
+
+    fun deleteAnnotation(annotation: Annotation) {
+        viewModelScope.launch { perform(DeleteAnnotationCommand(annotationRepository, annotation)) }
+    }
+
+    /**
+     * Re-anchors an annotation to the CURRENT selection (the user-repair route for
+     * orphaned anchors). Transactional via the repository; undo restores the old
+     * anchor set and the anchor history keeps both.
+     */
+    fun reanchorToCurrentSelection(annotation: Annotation) {
+        val selection = _uiState.value.selection ?: return
+        val newAnchor = selection.anchor ?: return
+        viewModelScope.launch {
+            perform(
+                MoveOrReanchorNoteCommand(
+                    repository = annotationRepository,
+                    annotationId = annotation.id,
+                    beforeAnchors = annotation.anchors,
+                    afterAnchors = listOf(newAnchor),
+                )
+            ) {
+                _uiState.update { it.copy(message = "Note re-anchored", selection = null) }
+            }
+        }
+    }
+
+    // ---- history ---------------------------------------------------------------
+
+    fun undo() {
+        viewModelScope.launch {
+            val done = history.undo()
+            _uiState.update { it.copy(message = if (done) "Undone" else "Nothing to undo", canUndo = history.canUndo.value, canRedo = history.canRedo.value) }
+        }
+    }
+
+    fun redo() {
+        viewModelScope.launch {
+            val done = history.redo()
+            _uiState.update { it.copy(message = if (done) "Redone" else "Nothing to redo", canUndo = history.canUndo.value, canRedo = history.canRedo.value) }
+        }
+    }
+
+    fun clearMessage() {
+        _uiState.update { it.copy(message = null) }
+    }
+
+    private suspend fun perform(command: AnnotationCommand, onSuccess: suspend () -> Unit = {}) {
+        val result = history.perform(command)
+        if (result.isSuccess) {
+            onSuccess()
+        } else {
+            _uiState.update {
+                it.copy(message = result.exceptionOrNull()?.message ?: "Operation failed")
+            }
+        }
+        _uiState.update {
+            it.copy(canUndo = history.canUndo.value, canRedo = history.canRedo.value)
+        }
+    }
+
+    companion object {
+        const val LOCAL_AUTHOR = "local-user"
+    }
+}
