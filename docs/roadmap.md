@@ -36,20 +36,24 @@ TEXT_HIGHLIGHT/TEXT_COMMENT annotation types (schema v3), and the full hardware
 validation script (`docs/testing/spen-device-test-plan.md` — device dropped off
 wireless ADB before the session; all device items UNVERIFIED).
 
-## Phase 3 — Contextual Dictionary & Language Learning (next)
+## Phase 3 — Academic Annotations & Research Workspace ✅ implemented (2026-10-28)
+
+See `docs/PHASE_3_COMPLETION.md`. Delivered: unified annotation model (Room v3 +
+real 1→2→3 migrations), semantic text anchors with deterministic resolution and
+user-driven re-anchoring, text-aware highlights (multi-line quads, overlap policy),
+Medium-style paragraph comments with local threads, academic margin notes with a real
+layout algorithm, tags/collections/relationships, FTS4 research search, research
+notebook + note editor, Markdown/JSON exports (validated) + PDF text-mark export
+(highlights exact; underline/strikeout documented approximations), reversible undo
+history, and the EVREN "save explanation as research note" workflow.
+
+## Phase 4 — Contextual Dictionary & Language Learning (next)
 
 - Hover/selection dictionary: dictionary senses, translations, example sentences
   (EVREN-powered, cached locally with provenance).
 - Vocabulary book: save words with source sentences and `DocumentAnchor` back-links.
 - Flashcards (spaced repetition) over saved vocabulary.
 - Tureng-style bilingual sense listing; per-document language detection.
-
-## Phase 4 — Research Companion
-
-- Multi-document research workspace, cross-document search.
-- Summaries/abstracts (explicit actions, EVREN), citation-aware Q&A with strict
-  no-fabrication policy and visible source spans.
-- Export notes/annotations to Markdown.
 
 ## Phase 5 — Premium Polish & Release Engineering
 
