@@ -13,3 +13,6 @@ captures/
 *.jks
 secrets/
 .worktrees/
+
+# Generated dictionary pack (real OEWN data; rebuild via tools/dictionary-pack-builder/build_oewn_pack.py)
+app/src/main/assets/dictionary/*.pack
