@@ -8,6 +8,7 @@ import com.lexpira.core.ai.domain.ContextualExplanation
 import com.lexpira.core.ai.domain.ContextualExplanationRequest
 import com.lexpira.core.ai.domain.ExplainWordService
 import com.lexpira.core.ai.domain.TextSummaryRequest
+import com.lexpira.core.annotation.model.DocumentTextAnchor
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
@@ -64,20 +65,34 @@ class ReaderViewModel @Inject constructor(
         ) : UiState
     }
 
+    data class ExplainSourceContext(
+        val anchor: DocumentTextAnchor? = null,
+        val pageIndex: Int = 0,
+        val quote: String = "",
+    )
+
     sealed interface ExplanationUi {
         data object Hidden : ExplanationUi
         data class ConsentPreview(
             val word: String,
             val payloadPreview: String,
             val pending: ContextualExplanationRequest,
+            val sourceContext: ExplainSourceContext? = null,
         ) : ExplanationUi
 
         data object Loading : ExplanationUi
-        data class Result(val explanation: ContextualExplanation) : ExplanationUi
+        data class Result(
+            val explanation: ContextualExplanation,
+            val sourceAnchor: DocumentTextAnchor? = null,
+            val sourcePageIndex: Int = 0,
+            val sourceQuote: String = explanation.word,
+            val savedAsResearchNote: Boolean = false,
+        ) : ExplanationUi
         data class Error(
             val message: String,
             val canOpenAiSettings: Boolean = false,
             val retryRequest: ContextualExplanationRequest? = null,
+            val sourceContext: ExplainSourceContext? = null,
         ) : ExplanationUi
     }
 
@@ -135,23 +150,34 @@ class ReaderViewModel @Inject constructor(
             val text: String,
             val localEligible: Boolean,
             val localUnavailableReason: String? = null,
+            val sourceAnchor: DocumentTextAnchor? = null,
+            val sourcePageIndex: Int = 0,
         ) : SummaryUi
         data object Working : SummaryUi
         data class Result(
             val text: String,
             val provenance: String,
             val isCloud: Boolean = false,
+            val sourceAnchor: DocumentTextAnchor? = null,
+            val sourcePageIndex: Int = 0,
+            val sourceText: String? = null,
         ) : SummaryUi
         data class Error(
             val message: String,
             val originalText: String? = null,
             val canOpenAiSettings: Boolean = false,
+            val sourceAnchor: DocumentTextAnchor? = null,
+            val sourcePageIndex: Int = 0,
         ) : SummaryUi
     }
     private val _summary = MutableStateFlow<SummaryUi>(SummaryUi.Hidden)
     val summary = _summary.asStateFlow()
     private var summaryJob: Job? = null
-    fun previewSummary(text: String) {
+    fun previewSummary(
+        text: String,
+        sourceAnchor: DocumentTextAnchor? = null,
+        pageIndex: Int = 0,
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             _summary.value = SummaryUi.Error("No text selected for summary")
@@ -162,24 +188,34 @@ class ReaderViewModel @Inject constructor(
             text = trimmed,
             localEligible = localValidation.isSuccess,
             localUnavailableReason = localValidation.exceptionOrNull()?.message,
+            sourceAnchor = sourceAnchor,
+            sourcePageIndex = pageIndex,
         )
     }
     fun runLocalSummary() {
         val preview = _summary.value as? SummaryUi.Preview ?: return
         val text = preview.text
+        val anchor = preview.sourceAnchor
+        val pageIndex = preview.sourcePageIndex
         _summary.value = SummaryUi.Working
+        summaryJob?.cancel()
         summaryJob = viewModelScope.launch {
             try {
                 _summary.value = SummaryUi.Result(
                     text = localSummary.summarize(text, true),
                     provenance = "Google AICore / Gemini Nano",
                     isCloud = false,
+                    sourceAnchor = anchor,
+                    sourcePageIndex = pageIndex,
+                    sourceText = text,
                 )
             }
             catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                 _summary.value = SummaryUi.Error(
                     "On-device summarization timed out. Retry when AICore is ready, or summarize with EVREN.",
                     originalText = text,
+                    sourceAnchor = anchor,
+                    sourcePageIndex = pageIndex,
                 )
             }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -187,16 +223,27 @@ class ReaderViewModel @Inject constructor(
                 _summary.value = SummaryUi.Error(
                     "On-device AICore is unavailable on this device or requires English 401-12000 chars + Google tools opt-in. You can summarize directly with EVREN instead.",
                     originalText = text,
+                    sourceAnchor = anchor,
+                    sourcePageIndex = pageIndex,
                 )
             }
         }
     }
-    fun runCloudSummary(overrideText: String? = null) {
+    fun runCloudSummary(
+        overrideText: String? = null,
+        overrideAnchor: DocumentTextAnchor? = null,
+        overridePageIndex: Int? = null,
+    ) {
+        val preview = _summary.value as? SummaryUi.Preview
+        val error = _summary.value as? SummaryUi.Error
         val text = overrideText
-            ?: (_summary.value as? SummaryUi.Preview)?.text
-            ?: (_summary.value as? SummaryUi.Error)?.originalText
+            ?: preview?.text
+            ?: error?.originalText
             ?: return
+        val anchor = overrideAnchor ?: preview?.sourceAnchor ?: error?.sourceAnchor
+        val pageIndex = overridePageIndex ?: preview?.sourcePageIndex ?: error?.sourcePageIndex ?: 0
         _summary.value = SummaryUi.Working
+        summaryJob?.cancel()
         summaryJob = viewModelScope.launch {
             val prefs = preferencesStore.preferences.first().ai
             if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
@@ -204,6 +251,8 @@ class ReaderViewModel @Inject constructor(
                     message = "AI is disabled. Select EVREN and enable Cloud processing in AI Settings.",
                     originalText = text,
                     canOpenAiSettings = true,
+                    sourceAnchor = anchor,
+                    sourcePageIndex = pageIndex,
                 )
                 return@launch
             }
@@ -218,11 +267,16 @@ class ReaderViewModel @Inject constructor(
                     text = res.value.summaryText,
                     provenance = "EVREN · ${res.value.modelId}",
                     isCloud = true,
+                    sourceAnchor = anchor,
+                    sourcePageIndex = pageIndex,
+                    sourceText = text,
                 )
                 is AppResult.Err -> _summary.value = SummaryUi.Error(
                     message = res.error.toUserMessage(),
                     originalText = text,
                     canOpenAiSettings = res.error.canOpenSettings(),
+                    sourceAnchor = anchor,
+                    sourcePageIndex = pageIndex,
                 )
             }
         }
@@ -652,15 +706,29 @@ class ReaderViewModel @Inject constructor(
 
     // ---- EVREN explanation ----------------------------------------------------
 
-    fun onExplainSelection(selectedText: String, pageIndex: Int, sentenceHint: String? = null) {
+    private var explainJob: Job? = null
+
+    fun onExplainSelection(
+        selectedText: String,
+        pageIndex: Int,
+        sentenceHint: String? = null,
+        sourceAnchor: DocumentTextAnchor? = null,
+    ) {
         val word = selectedText.trim()
         if (word.isEmpty()) return
-        viewModelScope.launch {
+        val sourceContext = ExplainSourceContext(
+            anchor = sourceAnchor,
+            pageIndex = pageIndex,
+            quote = word,
+        )
+        explainJob?.cancel()
+        explainJob = viewModelScope.launch {
             val prefs = preferencesStore.preferences.first().ai
             if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
                 _explanation.value = ExplanationUi.Error(
                     message = "AI is disabled. Select EVREN and enable Cloud processing in AI Settings.",
                     canOpenAiSettings = true,
+                    sourceContext = sourceContext,
                 )
                 return@launch
             }
@@ -686,36 +754,55 @@ class ReaderViewModel @Inject constructor(
                     word = request.selectedWord,
                     payloadPreview = buildPayloadPreview(request),
                     pending = request,
+                    sourceContext = sourceContext,
                 )
             } else {
-                runExplain(request)
+                runExplain(request, sourceContext)
             }
         }
     }
 
     fun confirmExplain() {
-        val pending = (_explanation.value as? ExplanationUi.ConsentPreview)?.pending ?: return
-        viewModelScope.launch { runExplain(pending) }
+        val preview = _explanation.value as? ExplanationUi.ConsentPreview ?: return
+        explainJob?.cancel()
+        explainJob = viewModelScope.launch { runExplain(preview.pending, preview.sourceContext) }
     }
 
     fun retryExplain() {
-        val retry = (_explanation.value as? ExplanationUi.Error)?.retryRequest ?: return
-        viewModelScope.launch { runExplain(retry) }
+        val error = _explanation.value as? ExplanationUi.Error ?: return
+        val retry = error.retryRequest ?: return
+        explainJob?.cancel()
+        explainJob = viewModelScope.launch { runExplain(retry, error.sourceContext) }
+    }
+
+    fun markExplanationSavedAsResearchNote() {
+        val current = _explanation.value as? ExplanationUi.Result ?: return
+        _explanation.value = current.copy(savedAsResearchNote = true)
     }
 
     fun dismissExplanation() {
+        explainJob?.cancel()
         _explanation.value = ExplanationUi.Hidden
     }
 
-    private suspend fun runExplain(request: ContextualExplanationRequest) {
+    private suspend fun runExplain(
+        request: ContextualExplanationRequest,
+        sourceContext: ExplainSourceContext? = null,
+    ) {
         _explanation.value = ExplanationUi.Loading
         val id = documentId
         when (val result = explainWordService.explain(request, documentId = id, explicitConsent = true)) {
-            is AppResult.Ok -> _explanation.value = ExplanationUi.Result(result.value)
+            is AppResult.Ok -> _explanation.value = ExplanationUi.Result(
+                explanation = result.value,
+                sourceAnchor = sourceContext?.anchor,
+                sourcePageIndex = sourceContext?.pageIndex ?: 0,
+                sourceQuote = sourceContext?.quote?.takeIf { it.isNotBlank() } ?: result.value.word,
+            )
             is AppResult.Err -> _explanation.value = ExplanationUi.Error(
                 message = result.error.toUserMessage(),
                 canOpenAiSettings = result.error.canOpenSettings(),
                 retryRequest = request,
+                sourceContext = sourceContext,
             )
         }
     }

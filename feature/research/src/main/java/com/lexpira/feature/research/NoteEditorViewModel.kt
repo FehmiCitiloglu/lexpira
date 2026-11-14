@@ -186,13 +186,22 @@ class NoteEditorViewModel @Inject constructor(
                     savedStateHandle[KEY_DRAFT_ANNOTATION_ID] = annotation.id.value
                     val anchor = annotation.anchors.firstOrNull()
                     val payload = annotation.payload as? AnnotationPayload.ResearchNote
+                    val resolvedDocumentId = documentId.ifBlank { annotation.documentId.value }
+                    val resolvedDocumentTitle = if (documentId.isNotBlank()) {
+                        documentTitle
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            documentRepository.get(annotation.documentId).getOrNull()?.title
+                                ?: annotation.documentId.value
+                        }
+                    }
                     val tags = withContext(Dispatchers.IO) { tagRepository.tagsFor(annotation.id) }
                     val memberships = withContext(Dispatchers.IO) {
                         collectionRepository.collectionsFor(annotation.id).map { it.id }.toSet()
                     }
                     val reference = SourceReference(
                         documentId = annotation.documentId,
-                        documentTitle = documentTitle,
+                        documentTitle = resolvedDocumentTitle,
                         originalFileName = null,
                         pageIndex = anchor?.startPageIndex ?: 0,
                         quote = anchor?.selectedText.orEmpty(),
@@ -207,8 +216,8 @@ class NoteEditorViewModel @Inject constructor(
                             text = annotation.content.orEmpty(),
                             quote = anchor?.selectedText.orEmpty(),
                             pageIndex = anchor?.startPageIndex ?: pageIndex,
-                            documentTitle = documentTitle,
-                            documentId = documentId,
+                            documentTitle = resolvedDocumentTitle,
+                            documentId = resolvedDocumentId,
                             createdAt = annotation.createdAt,
                             noteType = payload?.noteType ?: NoteType.GENERAL,
                             categoryId = payload?.categoryId,
@@ -429,13 +438,15 @@ class NoteEditorViewModel @Inject constructor(
         val now = timeProvider.nowMillis()
         val existing = existingAnnotation
         if (existing != null) {
+            val existingPayload = existing.payload as? AnnotationPayload.ResearchNote
             return existing.copy(
                 title = NoteTitles.deriveTitle(state.text),
                 content = state.text,
                 payload = AnnotationPayload.ResearchNote(
                     noteType = state.noteType,
                     categoryId = state.categoryId,
-                    isAiGenerated = false,
+                    isAiGenerated = existingPayload?.isAiGenerated ?: false,
+                    aiProvenance = existingPayload?.aiProvenance,
                 ),
                 updatedAt = now,
             )

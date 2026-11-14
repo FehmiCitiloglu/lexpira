@@ -258,3 +258,30 @@ class DeleteCommentCommand(
             is AppResult.Err -> result
         }
 }
+
+/** Runs multiple annotation commands as a single undo/redo transaction. */
+class CompositeAnnotationCommand(
+    override val label: String,
+    private val commands: List<AnnotationCommand>,
+) : AnnotationCommand {
+    override suspend fun execute(): AppResult<Unit> {
+        commands.forEachIndexed { index, command ->
+            val result = command.execute()
+            if (result is AppResult.Err) {
+                for (rollbackIndex in index - 1 downTo 0) {
+                    commands[rollbackIndex].undo()
+                }
+                return result
+            }
+        }
+        return AppResult.Ok(Unit)
+    }
+
+    override suspend fun undo(): AppResult<Unit> {
+        for (index in commands.indices.reversed()) {
+            val result = commands[index].undo()
+            if (result is AppResult.Err) return result
+        }
+        return AppResult.Ok(Unit)
+    }
+}

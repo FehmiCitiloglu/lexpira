@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -65,6 +67,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -99,6 +105,9 @@ import com.lexpira.feature.annotate.text.ContextualAnnotationToolbar
 import com.lexpira.feature.annotate.text.HighlightCanvas
 import com.lexpira.feature.annotate.text.MarginNotesPanel
 import com.lexpira.feature.annotate.text.TextAnnotationViewModel
+import com.lexpira.feature.annotate.text.findMarksAtPoint
+import com.lexpira.feature.annotate.text.findMarksOverlappingSelection
+import com.lexpira.feature.annotate.text.hasVisibleTextMark
 import com.lexpira.feature.annotate.text.rememberPagePointMapper
 import com.lexpira.core.input.AndroidStylusInputSource
 import com.lexpira.core.input.HoverWordPipeline
@@ -184,6 +193,27 @@ fun ReaderScreen(
     var showAppearance by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var pageLabel by remember { mutableStateOf("—") }
+    val snackbarHostState = remember { SnackbarHostState() }
+    var selectedResearchNote by remember { mutableStateOf<com.lexpira.core.annotation.model.Annotation?>(null) }
+    var inspectedMarkIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    val latestAnnotations by rememberUpdatedState(textState.annotations)
+    val latestSetInspectedMarkIds by rememberUpdatedState<(List<String>) -> Unit> { ids ->
+        inspectedMarkIds = ids
+    }
+
+    LaunchedEffect(textState.message) {
+        val msg = textState.message ?: return@LaunchedEffect
+        textAnnotationViewModel.clearMessage()
+        val isResearchNote = msg.contains("research note", ignoreCase = true)
+        val result = snackbarHostState.showSnackbar(
+            message = msg,
+            actionLabel = if (isResearchNote) "Notebook" else null,
+            duration = SnackbarDuration.Short,
+        )
+        if (isResearchNote && result == SnackbarResult.ActionPerformed) {
+            onOpenResearch()
+        }
+    }
 
     val pipeline = remember {
         HoverWordPipeline(
@@ -213,6 +243,7 @@ fun ReaderScreen(
             annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
             textAnnotationViewModel.clearSelection(); dictionaryViewModel.dismiss()
             showMarginPanel = false; showCommentComposer = false; clearHoverState()
+            inspectedMarkIds = emptyList()
         } else if (showPenDock) {
             annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
         }
@@ -255,6 +286,7 @@ fun ReaderScreen(
             ReaderCommand.SHORTCUTS -> showShortcuts = true
             ReaderCommand.ESCAPE -> {
                 showSearch = false; showMarginPanel = false; dictionaryViewModel.dismiss(); viewModel.dismissExplanation()
+                inspectedMarkIds = emptyList()
                 textAnnotationViewModel.clearSelection(); clearHoverState()
                 annotationViewModel.setMode(InkToolStateMachine.InkMode.READ); inkOverlay?.cancelActiveWork()
             }
@@ -340,7 +372,16 @@ fun ReaderScreen(
         }
     }
 
+    val openAnnotationNote: (com.lexpira.core.annotation.model.Annotation) -> Unit = { annotation ->
+        if (annotation.type == com.lexpira.core.annotation.model.AnnotationType.RESEARCH_REFERENCE) {
+            selectedResearchNote = annotation
+        } else {
+            textAnnotationViewModel.openThread(annotation.id.value)
+        }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         modifier = Modifier.fillMaxSize().onSizeChanged { paneSize = it }.onKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount != 0) false
             else ReaderShortcuts.resolve(event.nativeKeyEvent.keyCode, event.isCtrlPressed || event.isMetaPressed,
@@ -406,10 +447,7 @@ fun ReaderScreen(
                             )
                         }
                         TextButton(onClick = { showMarginPanel = !showMarginPanel }) {
-                            val noteCount = textState.annotations.count {
-                                it.type == com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE ||
-                                    it.type == com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT
-                            }
+                            val noteCount = textState.annotations.count { it.isReaderMarginOrResearchNote() }
                             Text(if (noteCount > 0) "Notes ($noteCount)" else "Notes")
                         }
                     }
@@ -552,6 +590,7 @@ fun ReaderScreen(
                                 }
                                 onSelectionChanged = { selection ->
                                     if (selection != null && selection.text.isNotBlank()) {
+                                        latestSetInspectedMarkIds(emptyList())
                                         if (hoverPopup != null) {
                                             clearHoverState()
                                         }
@@ -586,7 +625,23 @@ fun ReaderScreen(
                                 }
                                 onSingleTapDismissSelection = {
                                     isDraggingSelection = false
+                                    latestSetInspectedMarkIds(emptyList())
                                     textAnnotationViewModel.clearSelection()
+                                }
+                                onSingleTapPdf = { pdfPt ->
+                                    if (pdfPt == null) {
+                                        latestSetInspectedMarkIds(emptyList())
+                                        false
+                                    } else {
+                                        val hits = findMarksAtPoint(
+                                            annotations = latestAnnotations,
+                                            pageIndex = pdfPt.pageNum,
+                                            pdfX = pdfPt.x,
+                                            pdfY = pdfPt.y,
+                                        )
+                                        latestSetInspectedMarkIds(hits.map { it.id.value })
+                                        hits.isNotEmpty()
+                                    }
                                 }
                                 onRangeSelectionDrag = { anchorPage, anchorPt, focusPage, focusPt ->
                                     isDraggingSelection = true
@@ -637,7 +692,7 @@ fun ReaderScreen(
                     // handwriting still draws over highlights.
                     val mapper = rememberPagePointMapper(readerView)
                     val isDarkAppearance = (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true
-                    val textMarks = textState.annotations.filter { it.type.isTextMark }
+                    val textMarks = textState.annotations.filter { it.hasVisibleTextMark() }
                     HighlightCanvas(
                         marks = textMarks,
                         mapper = mapper,
@@ -751,7 +806,7 @@ fun ReaderScreen(
                                 it.type == com.lexpira.core.annotation.model.AnnotationType.TEXT_COMMENT
                         },
                         mapper = mapper,
-                        onIndicatorTap = { annotation -> textAnnotationViewModel.openThread(annotation.id.value) },
+                        onIndicatorTap = openAnnotationNote,
                         modifier = Modifier.fillMaxSize(),
                         viewportTick = viewportTick,
                     )
@@ -817,8 +872,18 @@ fun ReaderScreen(
                                 pageTextProvider = { page -> viewModel.pageTextFor(page) },
                             )
                         }
+                        val overlappingMarks = remember(selection, textState.annotations) {
+                            findMarksOverlappingSelection(textState.annotations, selection)
+                        }
                         ContextualAnnotationToolbar(
-                            onLocalSummary = { viewModel.previewSummary(selection.text) },
+                            onLocalSummary = {
+                                val page = selection.regions.firstOrNull()?.pageIndex ?: 0
+                                viewModel.previewSummary(
+                                    text = selection.text,
+                                    sourceAnchor = selection.anchor,
+                                    pageIndex = page,
+                                )
+                            },
                             onDictionary = {
                                 scope.launch {
                                     val page = selection.regions.firstOrNull()?.pageIndex ?: 0
@@ -844,7 +909,11 @@ fun ReaderScreen(
                             },
                             onExplain = {
                                 val page = selection.regions.firstOrNull()?.pageIndex ?: 0
-                                viewModel.onExplainSelection(selection.text, page)
+                                viewModel.onExplainSelection(
+                                    selectedText = selection.text,
+                                    pageIndex = page,
+                                    sourceAnchor = selection.anchor,
+                                )
                             },
                             onDismiss = {
                                 textAnnotationViewModel.clearSelection()
@@ -856,6 +925,18 @@ fun ReaderScreen(
                             onExpandNextWord = { expandBy(SelectionExpandMode.NEXT_WORD) },
                             onSelectSentence = { expandBy(SelectionExpandMode.SENTENCE) },
                             onSelectParagraph = { expandBy(SelectionExpandMode.PARAGRAPH) },
+                            overlappingMarksCount = overlappingMarks.size,
+                            onRemoveMarks = if (overlappingMarks.isNotEmpty()) {
+                                {
+                                    textAnnotationViewModel.removeMarks(
+                                        marks = overlappingMarks,
+                                        clearActiveSelection = true,
+                                    )
+                                    readerView?.clearNativeSelectionVisual()
+                                }
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .widthIn(max = maxToolbarWidthDp)
@@ -943,7 +1024,13 @@ fun ReaderScreen(
                                 }
                             },
                             onAiExplain = {
-                                viewModel.onExplainSelection(candidate.word, candidate.pageIndex, candidate.sentence)
+                                val request = viewModel.hoverRequest(candidate)
+                                viewModel.onExplainSelection(
+                                    selectedText = candidate.word,
+                                    pageIndex = candidate.pageIndex,
+                                    sentenceHint = candidate.sentence,
+                                    sourceAnchor = request?.anchor,
+                                )
                                 clearHoverState()
                             },
                             onOpenDictionary = {
@@ -978,16 +1065,59 @@ fun ReaderScreen(
                         onRetry = viewModel::retryExplain,
                         onOpenAiSettings = onOpenAiSettings,
                         onDismiss = viewModel::dismissExplanation,
-                        onSaveAsResearchNote = { explanationText, word ->
-                            textAnnotationViewModel.researchNoteSelection(
-                                body = explanationText,
-                                title = "AI explanation: $word",
+                        onOpenResearch = onOpenResearch,
+                        onSaveAsResearchNote = { result ->
+                            textAnnotationViewModel.saveResearchNote(
+                                body = result.explanation.explanationText,
+                                title = aiExplanationTitle(result.explanation.word),
+                                anchor = result.sourceAnchor,
+                                fallbackQuote = result.sourceQuote,
+                                fallbackPageIndex = result.sourcePageIndex,
                                 isAiGenerated = true,
-                                aiProvenance = "EVREN",
+                                aiProvenance = "EVREN · ${result.explanation.modelId}",
+                                onResult = { ok ->
+                                    if (ok) viewModel.markExplanationSavedAsResearchNote()
+                                },
                             )
                         },
                         modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
                     )
+
+                    val inspectedMarks = remember(inspectedMarkIds, textState.annotations) {
+                        if (inspectedMarkIds.isEmpty()) {
+                            emptyList()
+                        } else {
+                            val byId = textState.annotations
+                                .filter { it.hasVisibleTextMark() }
+                                .associateBy { it.id.value }
+                            inspectedMarkIds.mapNotNull { byId[it] }
+                        }
+                    }
+                    if (inspectedMarks.isNotEmpty() && textState.selection == null) {
+                        MarkInspectorCard(
+                            marks = inspectedMarks,
+                            onChangeSemantic = { mark, semantic ->
+                                textAnnotationViewModel.changeHighlightSemantic(mark, semantic)
+                            },
+                            onRemoveMark = { mark ->
+                                textAnnotationViewModel.removeMarks(listOf(mark))
+                                val remaining = inspectedMarkIds.filterNot { it == mark.id.value }
+                                inspectedMarkIds = remaining
+                            },
+                            onRemoveAll = {
+                                textAnnotationViewModel.removeMarks(inspectedMarks)
+                                inspectedMarkIds = emptyList()
+                            },
+                            onOpenResearchNote = { note ->
+                                inspectedMarkIds = emptyList()
+                                selectedResearchNote = note
+                            },
+                            onDismiss = { inspectedMarkIds = emptyList() },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 16.dp, start = 16.dp, end = 16.dp),
+                        )
+                    }
 
                     // ---- comment composer + thread (Phase 3) --------------------
                     if (showCommentComposer && textState.selection != null) {
@@ -1033,10 +1163,7 @@ fun ReaderScreen(
                         @Suppress("UNUSED_VARIABLE")
                         val marginTick = viewportTick
                         MarginNotesPanel(
-                            notes = textState.annotations.filter {
-                                it.type == com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE ||
-                                    it.type == com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT
-                            },
+                            notes = textState.annotations.filter { it.isReaderMarginOrResearchNote() },
                             viewportTop = 0f,
                             viewportHeight = paneSize.height.toFloat().coerceAtLeast(1f),
                             anchorYFor = { note ->
@@ -1045,7 +1172,7 @@ fun ReaderScreen(
                                 val quad = anchor?.pageGeometry?.firstOrNull()?.quads?.firstOrNull()
                                 if (quad != null) panelMapper.toViewport(page, quad.left, quad.top).y else 0f
                             },
-                            onOpenNote = { note -> textAnnotationViewModel.openThread(note.id.value) },
+                            onOpenNote = openAnnotationNote,
                             onJumpToSource = { note ->
                                 note.anchors.firstOrNull()?.let { anchor ->
                                     readerView?.scrollToPage(anchor.startPageIndex)
@@ -1113,12 +1240,67 @@ fun ReaderScreen(
                     Button(onClick = { viewModel.runCloudSummary(current.originalText) }) { Text("EVREN ile Özetle") }
                 }
                 is ReaderViewModel.SummaryUi.Result -> TextButton(onClick = {
-                    textAnnotationViewModel.researchNoteSelection(current.text, "AI summary", true, current.provenance)
+                    textAnnotationViewModel.saveResearchNote(
+                        body = current.text,
+                        title = "AI summary",
+                        anchor = current.sourceAnchor,
+                        fallbackQuote = current.sourceText ?: current.text,
+                        fallbackPageIndex = current.sourcePageIndex,
+                        isAiGenerated = true,
+                        aiProvenance = current.provenance,
+                    )
                     viewModel.dismissSummary()
                 }) { Text("Save as AI research note") }
                 else -> Unit
             }
         }, dismissButton = { TextButton(onClick = viewModel::dismissSummary) { Text("Close") } })
+    selectedResearchNote?.let { note ->
+        val researchPayload = note.payload as? com.lexpira.core.annotation.model.AnnotationPayload.ResearchNote
+        val quote = note.anchors.firstOrNull()?.selectedText.orEmpty()
+        val isVocabCapture = researchPayload == null
+        AlertDialog(
+            onDismissRequest = { selectedResearchNote = null },
+            title = { Text(note.title?.takeIf { it.isNotBlank() } ?: if (isVocabCapture) "Vocabulary capture" else "Research note") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (researchPayload?.isAiGenerated == true) {
+                        Text(
+                            buildString {
+                                append("AI-generated")
+                                researchPayload.aiProvenance?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                    if (quote.isNotBlank()) {
+                        Text(
+                            "“${if (quote.length > 240) quote.take(239).trimEnd() + "…" else quote}”",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    note.content?.takeIf { it.isNotBlank() }?.let { body ->
+                        Text(body, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    selectedResearchNote = null
+                    if (isVocabCapture) onOpenVocabulary() else onOpenResearch()
+                }) {
+                    Text(if (isVocabCapture) "Open Vocabulary" else "Open in Research notebook")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedResearchNote = null }) { Text("Close") }
+            },
+        )
+    }
     if (showShortcuts) AlertDialog(onDismissRequest = { showShortcuts = false }, title = { Text("Keyboard shortcuts") },
         text = { Text("Ctrl+F  Search\nPgUp / PgDn  Page navigation\nCtrl++ / Ctrl+-  Zoom\nCtrl+0  Fit page\nCtrl+Z / Ctrl+Shift+Z  Undo / redo\nCtrl+D  Read / Study\nCtrl+Tab  Switch split document\nEsc  Close tools / cancel writing\nTab / Shift+Tab  Move keyboard focus") },
         confirmButton = { TextButton(onClick = { showShortcuts = false }) { Text("Close") } })
@@ -1597,18 +1779,31 @@ internal fun HoverWordCard(
     }
 }
 
+private fun com.lexpira.core.annotation.model.Annotation.isReaderMarginOrResearchNote(): Boolean =
+    type == com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE ||
+        type == com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT ||
+        (type == com.lexpira.core.annotation.model.AnnotationType.RESEARCH_REFERENCE &&
+            payload is com.lexpira.core.annotation.model.AnnotationPayload.ResearchNote)
+
+private fun aiExplanationTitle(word: String): String {
+    val compact = word.replace(Regex("\\s+"), " ").trim()
+    val preview = if (compact.length > 80) compact.take(79).trimEnd() + "…" else compact
+    return if (preview.isEmpty()) "AI explanation" else "AI explanation: $preview"
+}
+
 @Composable
-private fun ExplanationCard(
+internal fun ExplanationCard(
     state: ReaderViewModel.ExplanationUi,
     onConfirm: () -> Unit,
     onRetry: () -> Unit,
     onOpenAiSettings: () -> Unit,
     onDismiss: () -> Unit,
-    onSaveAsResearchNote: (explanationText: String, word: String) -> Unit = { _, _ -> },
+    onSaveAsResearchNote: (ReaderViewModel.ExplanationUi.Result) -> Unit = {},
+    onOpenResearch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (state is ReaderViewModel.ExplanationUi.Hidden) return
-    Card(modifier = modifier.widthIn(max = 420.dp)) {
+    Card(modifier = modifier.widthIn(max = 420.dp).heightIn(max = 520.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1623,10 +1818,14 @@ private fun ExplanationCard(
             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
             when (state) {
                 is ReaderViewModel.ExplanationUi.ConsentPreview -> {
-                    Text(
-                        state.payloadPreview,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            state.payloadPreview,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row {
                         Button(onClick = onConfirm) { Text("Send to EVREN") }
@@ -1642,33 +1841,44 @@ private fun ExplanationCard(
                     }
                 }
                 is ReaderViewModel.ExplanationUi.Result -> {
-                    Text(state.explanation.word, style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(4.dp))
-                    Text(state.explanation.explanationText, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        buildString {
-                            append("Model: ").append(state.explanation.modelId)
-                            if (state.explanation.fromCache) append(" · cached")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "AI-generated content — review before citing.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                    Row {
-                        Button(
-                            onClick = {
-                                onSaveAsResearchNote(
-                                    state.explanation.explanationText,
-                                    state.explanation.word,
-                                )
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(state.explanation.word, style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(4.dp))
+                        Text(state.explanation.explanationText, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            buildString {
+                                append("Model: ").append(state.explanation.modelId)
+                                if (state.explanation.fromCache) append(" · cached")
                             },
-                        ) { Text("Save as research note") }
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "AI-generated content — review before citing.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            enabled = !state.savedAsResearchNote,
+                            onClick = { onSaveAsResearchNote(state) },
+                        ) {
+                            Text(if (state.savedAsResearchNote) "Saved ✓" else "Save as research note")
+                        }
+                        if (state.savedAsResearchNote) {
+                            TextButton(onClick = onOpenResearch) {
+                                Text("Research notebook")
+                            }
+                        }
                     }
                 }
                 is ReaderViewModel.ExplanationUi.Error -> {
@@ -1733,6 +1943,112 @@ fun AppearancePicker(
                 )
                 if (preset.id == current.id) {
                     Text("Active", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MarkInspectorCard(
+    marks: List<com.lexpira.core.annotation.model.Annotation>,
+    onChangeSemantic: (com.lexpira.core.annotation.model.Annotation, com.lexpira.core.annotation.model.HighlightSemantic) -> Unit,
+    onRemoveMark: (com.lexpira.core.annotation.model.Annotation) -> Unit,
+    onRemoveAll: () -> Unit,
+    onOpenResearchNote: (com.lexpira.core.annotation.model.Annotation) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val primary = marks.firstOrNull() ?: return
+    val textMarkPayload = primary.payload as? com.lexpira.core.annotation.model.AnnotationPayload.TextMark
+    val currentSemantic = textMarkPayload?.semantic
+    val label = when (primary.type) {
+        com.lexpira.core.annotation.model.AnnotationType.TEXT_HIGHLIGHT ->
+            "Vurgu · ${currentSemantic?.defaultLabel ?: "Highlight"}"
+        com.lexpira.core.annotation.model.AnnotationType.TEXT_UNDERLINE -> "Alt Çizgi"
+        com.lexpira.core.annotation.model.AnnotationType.TEXT_STRIKETHROUGH -> "Üstü Çiz"
+        com.lexpira.core.annotation.model.AnnotationType.RESEARCH_REFERENCE -> "Research note"
+        else -> "Annotation"
+    }
+    val markColor = Color(((textMarkPayload?.colorArgbOverride ?: primary.colorArgb) and 0xFFFFFFFFL).toInt())
+    val quote = primary.anchors.firstOrNull()?.selectedText.orEmpty().trim()
+
+    Card(modifier = modifier.widthIn(max = 420.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .width(12.dp)
+                        .height(12.dp)
+                        .background(markColor, CircleShape),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close mark inspector")
+                }
+            }
+            if (quote.isNotBlank()) {
+                Text(
+                    "“$quote”",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (primary.type == com.lexpira.core.annotation.model.AnnotationType.TEXT_HIGHLIGHT) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    com.lexpira.core.annotation.model.HighlightSemantic.entries.take(5).forEach { semantic ->
+                        FilterChip(
+                            selected = semantic == currentSemantic,
+                            onClick = {
+                                if (semantic != currentSemantic) {
+                                    onChangeSemantic(primary, semantic)
+                                }
+                            },
+                            label = { Text(semantic.defaultLabel, style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .width(10.dp)
+                                        .height(10.dp)
+                                        .background(Color(semantic.defaultArgb.toInt()), CircleShape),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(onClick = { onRemoveMark(primary) }) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Rengi Kaldır", color = MaterialTheme.colorScheme.error)
+                }
+                if (primary.type == com.lexpira.core.annotation.model.AnnotationType.RESEARCH_REFERENCE) {
+                    TextButton(onClick = { onOpenResearchNote(primary) }) {
+                        Text("Notu Aç")
+                    }
+                }
+                if (marks.size > 1) {
+                    TextButton(onClick = onRemoveAll) {
+                        Text("Tümünü Kaldır (${marks.size})")
+                    }
                 }
             }
         }

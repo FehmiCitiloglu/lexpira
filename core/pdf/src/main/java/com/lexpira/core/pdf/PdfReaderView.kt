@@ -60,6 +60,12 @@ class PdfReaderView @JvmOverloads constructor(
     /** Invoked on a clean single tap on the PDF page while [hasActiveSelection] is true. */
     var onSingleTapDismissSelection: (() -> Unit)? = null
 
+    /**
+     * Invoked on a clean single tap on the PDF surface when there is no active selection.
+     * Receives the tapped [PdfPoint] (or null in page gutters); return true if handled.
+     */
+    var onSingleTapPdf: ((PdfPoint?) -> Boolean)? = null
+
     /** Live drag-selection callback (long-press-and-drag or S Pen barrel-button drag). */
     var onRangeSelectionDrag: ((anchorPage: Int, anchorPoint: PointF, focusPage: Int, focusPoint: PointF) -> Unit)? = null
 
@@ -81,6 +87,10 @@ class PdfReaderView @JvmOverloads constructor(
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (hasActiveSelection && !isDirectRangeDragging) {
                     onSingleTapDismissSelection?.invoke()
+                    return false
+                }
+                if (!isDirectRangeDragging && onSingleTapPdf != null) {
+                    return onSingleTapPdf?.invoke(viewToPdf(e.x, e.y)) == true
                 }
                 return false
             }

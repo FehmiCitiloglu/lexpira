@@ -86,6 +86,8 @@ fun ContextualAnnotationToolbar(
     onExpandNextWord: (() -> Unit)? = null,
     onSelectSentence: (() -> Unit)? = null,
     onSelectParagraph: (() -> Unit)? = null,
+    overlappingMarksCount: Int = 0,
+    onRemoveMarks: (() -> Unit)? = null,
 ) {
     var moreOpen by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -212,6 +214,28 @@ fun ContextualAnnotationToolbar(
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) { Text("Galaxy AI") }
+                }
+                if (onRemoveMarks != null && overlappingMarksCount > 0) {
+                    AssistChip(
+                        onClick = onRemoveMarks,
+                        label = {
+                            Text(
+                                if (overlappingMarksCount > 1) {
+                                    "Rengi Kaldır ($overlappingMarksCount)"
+                                } else {
+                                    "Rengi Kaldır"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Remove highlight color",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                    )
                 }
                 if (isStudyMode) {
                     HighlightSemantic.entries.take(5).forEach { semantic ->

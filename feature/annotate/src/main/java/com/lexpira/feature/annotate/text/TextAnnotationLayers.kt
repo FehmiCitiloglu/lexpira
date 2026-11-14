@@ -139,6 +139,21 @@ private fun DrawScope.drawMark(
             end = Offset(offset.x + size.width, offset.y + size.height / 2f),
             strokeWidth = 2.5f,
         )
+        AnnotationType.RESEARCH_REFERENCE -> {
+            // Soft highlight wash plus a subtle underline accent so Research Notes
+            // remain distinct even when layered with standard semantic highlights.
+            drawRect(
+                color = color.copy(alpha = (opacity * 0.34f).coerceAtMost(0.65f)),
+                topLeft = offset,
+                size = size,
+            )
+            drawLine(
+                color = color.copy(alpha = (opacity * 0.85f).coerceAtMost(1f)),
+                start = Offset(offset.x, offset.y + size.height - 1.5f),
+                end = Offset(offset.x + size.width, offset.y + size.height - 1.5f),
+                strokeWidth = 2f,
+            )
+        }
         else -> drawRect(
             color = color.copy(alpha = alpha * 0.6f),
             topLeft = offset,
@@ -146,6 +161,114 @@ private fun DrawScope.drawMark(
             style = Stroke(width = 2f),
         )
     }
+}
+
+/**
+ * True when an annotation renders a highlight/underline/strikethrough overlay on the page:
+ * standard text marks plus Research Notes that still carry a visible highlight color.
+ */
+fun Annotation.hasVisibleTextMark(): Boolean = when {
+    type.isTextMark -> colorArgb != 0L && opacity > 0f
+    type == AnnotationType.RESEARCH_REFERENCE ->
+        payload is AnnotationPayload.ResearchNote && colorArgb != 0L && opacity > 0f
+    else -> false
+}
+
+/**
+ * Returns visible marks at PDF point ([pageIndex], [pdfX], [pdfY]), newest-first.
+ * [hitSlopPt] expands thin quads (e.g. underlines or single words) for finger tapping.
+ */
+fun findMarksAtPoint(
+    annotations: List<Annotation>,
+    pageIndex: Int,
+    pdfX: Float,
+    pdfY: Float,
+    hitSlopPt: Float = 6f,
+): List<Annotation> = annotations
+    .asSequence()
+    .filter { it.hasVisibleTextMark() }
+    .filter { annotation ->
+        annotation.anchors.any { anchor ->
+            anchor.pageGeometry.any { geom ->
+                geom.pageIndex == pageIndex && geom.quads.any { quad ->
+                    quadContains(quad, pdfX, pdfY, hitSlopPt)
+                }
+            }
+        }
+    }
+    .sortedByDescending { it.createdAt }
+    .toList()
+
+/**
+ * Returns visible marks intersecting an active text [selection], newest-first.
+ * Prefers positive-area quad intersection per page, falling back to anchor offset/text
+ * overlap when geometry is absent.
+ */
+fun findMarksOverlappingSelection(
+    annotations: List<Annotation>,
+    selection: TextAnnotationViewModel.SelectionSnapshot,
+): List<Annotation> {
+    val selText = selection.text.trim()
+    val selAnchor = selection.anchor
+    return annotations
+        .asSequence()
+        .filter { it.hasVisibleTextMark() }
+        .filter { annotation ->
+            val geometryHit = selection.regions.any { region ->
+                region.quads.isNotEmpty() && annotation.anchors.any { anchor ->
+                    anchor.pageGeometry.any { geom ->
+                        geom.pageIndex == region.pageIndex && geom.quads.any { aQuad ->
+                            region.quads.any { sQuad -> quadsOverlap(aQuad, sQuad) }
+                        }
+                    }
+                }
+            }
+            if (geometryHit) return@filter true
+
+            val selectionHasQuads = selection.regions.any { it.quads.isNotEmpty() }
+            val anchorHasQuads = annotation.anchors.any { a -> a.pageGeometry.any { it.quads.isNotEmpty() } }
+            if (selectionHasQuads && anchorHasQuads) return@filter false
+
+            val selPages = selection.regions.map { it.pageIndex }.toSet()
+            annotation.anchors.any { anchor ->
+                val pageOverlap = selPages.isEmpty() ||
+                    selPages.any { it in anchor.startPageIndex..anchor.endPageIndex }
+                if (!pageOverlap) return@any false
+                if (selAnchor != null &&
+                    selAnchor.startPageIndex == anchor.startPageIndex &&
+                    selAnchor.endPageIndex == anchor.endPageIndex &&
+                    anchor.endTextOffset > anchor.startTextOffset &&
+                    selAnchor.endTextOffset > selAnchor.startTextOffset
+                ) {
+                    val offsetsOverlap =
+                        selAnchor.startTextOffset < anchor.endTextOffset &&
+                            anchor.startTextOffset < selAnchor.endTextOffset
+                    if (offsetsOverlap) return@any true
+                }
+                val anchorText = anchor.selectedText.trim()
+                selText.length >= 3 && anchorText.length >= 3 &&
+                    (anchorText.contains(selText, ignoreCase = true) ||
+                        selText.contains(anchorText, ignoreCase = true))
+            }
+        }
+        .sortedByDescending { it.createdAt }
+        .toList()
+}
+
+private fun quadContains(quad: TextQuad, x: Float, y: Float, slop: Float): Boolean {
+    val left = minOf(quad.left, quad.right) - slop
+    val right = maxOf(quad.left, quad.right) + slop
+    val top = minOf(quad.top, quad.bottom) - slop
+    val bottom = maxOf(quad.top, quad.bottom) + slop
+    return x in left..right && y in top..bottom
+}
+
+private fun quadsOverlap(a: TextQuad, b: TextQuad): Boolean {
+    val left = maxOf(minOf(a.left, a.right), minOf(b.left, b.right))
+    val right = minOf(maxOf(a.left, a.right), maxOf(b.left, b.right))
+    val top = maxOf(minOf(a.top, a.bottom), minOf(b.top, b.bottom))
+    val bottom = minOf(maxOf(a.top, a.bottom), maxOf(b.top, b.bottom))
+    return right > left && bottom > top
 }
 
 /**

@@ -7,6 +7,8 @@ import com.lexpira.core.annotation.anchor.SelectedPageSegment
 import com.lexpira.core.annotation.history.AnnotationCommand
 import com.lexpira.core.annotation.history.AnnotationHistoryManager
 import com.lexpira.core.annotation.history.AttachTagCommand
+import com.lexpira.core.annotation.history.ChangeHighlightColorCommand
+import com.lexpira.core.annotation.history.CompositeAnnotationCommand
 import com.lexpira.core.annotation.history.CreateAnnotationCommand
 import com.lexpira.core.annotation.history.CreateCommentCommand
 import com.lexpira.core.annotation.history.DeleteAnnotationCommand
@@ -14,6 +16,7 @@ import com.lexpira.core.annotation.history.DeleteCommentCommand
 import com.lexpira.core.annotation.history.DetachTagCommand
 import com.lexpira.core.annotation.history.EditCommentCommand
 import com.lexpira.core.annotation.history.MoveOrReanchorNoteCommand
+import com.lexpira.core.annotation.model.AnchorId
 import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationId
 import com.lexpira.core.annotation.model.AnnotationPayload
@@ -89,7 +92,7 @@ class TextAnnotationViewModel @Inject constructor(
         val canRedo: Boolean = false,
     ) {
         fun marksForPage(pageIndex: Int): List<Annotation> = annotations.filter { annotation ->
-            annotation.type.isTextMark && annotation.anchors.any {
+            annotation.hasVisibleTextMark() && annotation.anchors.any {
                 it.startPageIndex <= pageIndex && it.endPageIndex >= pageIndex
             }
         }
@@ -330,11 +333,12 @@ class TextAnnotationViewModel @Inject constructor(
     fun commentSelection(body: String, onDone: (AnnotationId) -> Unit = {}) {
         val selection = _uiState.value.selection ?: return
         val annotationId = AnnotationId("ann-${UUID.randomUUID()}")
-        val anchor = selection.anchor ?: return
+        val docId = documentId ?: return
+        val anchor = selection.anchor?.reboundTo(docId) ?: return
         val now = timeProvider.nowMillis()
         val annotation = Annotation(
             id = annotationId,
-            documentId = DocumentId(documentId ?: return),
+            documentId = DocumentId(docId),
             documentRevision = documentRevision,
             type = AnnotationType.PARAGRAPH_COMMENT,
             anchors = listOf(anchor),
@@ -375,7 +379,7 @@ class TextAnnotationViewModel @Inject constructor(
         )
     }
 
-    /** Creates a research note attached to the selection (also used by EVREN save). */
+    /** Creates a research note attached to the selection (also used by toolbar capture). */
     fun researchNoteSelection(
         body: String,
         title: String?,
@@ -387,11 +391,111 @@ class TextAnnotationViewModel @Inject constructor(
             type = AnnotationType.RESEARCH_REFERENCE,
             content = body,
             payload = AnnotationPayload.ResearchNote(isAiGenerated = isAiGenerated, aiProvenance = aiProvenance),
-            colorArgb = 0xFF7ED98C,
+            colorArgb = RESEARCH_NOTE_COLOR_ARGB,
+            label = "Research note",
             title = title,
             onDone = onDone,
         )
     }
+
+    /**
+     * Persists a research note using an explicitly captured [anchor], falling back
+     * to the active selection anchor or a quote-only anchor on [fallbackPageIndex]
+     * when the selection was dismissed before saving (e.g. EVREN explanation or hover).
+     */
+    fun saveResearchNote(
+        body: String,
+        title: String?,
+        anchor: DocumentTextAnchor? = null,
+        fallbackQuote: String? = null,
+        fallbackPageIndex: Int = 0,
+        isAiGenerated: Boolean = false,
+        aiProvenance: String? = null,
+        clearActiveSelection: Boolean = false,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        val docId = documentId
+        if (docId == null) {
+            _uiState.update { it.copy(message = "Could not save research note: document not loaded") }
+            onResult(false)
+            return
+        }
+        val resolvedAnchor = resolveResearchAnchor(
+            docId = docId,
+            explicitAnchor = anchor,
+            selectionAnchor = _uiState.value.selection?.anchor,
+            fallbackQuote = fallbackQuote,
+            fallbackPageIndex = fallbackPageIndex,
+        )
+        val now = timeProvider.nowMillis()
+        val annotation = Annotation(
+            id = AnnotationId("ann-${UUID.randomUUID()}"),
+            documentId = DocumentId(docId),
+            documentRevision = documentRevision,
+            type = AnnotationType.RESEARCH_REFERENCE,
+            anchors = listOfNotNull(resolvedAnchor),
+            authorLocalId = LOCAL_AUTHOR,
+            colorArgb = RESEARCH_NOTE_COLOR_ARGB,
+            opacity = 1f,
+            title = title,
+            content = body,
+            payload = AnnotationPayload.ResearchNote(
+                isAiGenerated = isAiGenerated,
+                aiProvenance = aiProvenance,
+            ),
+            createdAt = now,
+            updatedAt = now,
+            deletedAt = null,
+        )
+        viewModelScope.launch {
+            val saved = perform(CreateAnnotationCommand(annotationRepository, annotation)) {
+                _uiState.update { state ->
+                    state.copy(
+                        selection = if (clearActiveSelection) null else state.selection,
+                        message = "Research note saved",
+                    )
+                }
+            }
+            onResult(saved)
+        }
+    }
+
+    private fun resolveResearchAnchor(
+        docId: String,
+        explicitAnchor: DocumentTextAnchor?,
+        selectionAnchor: DocumentTextAnchor?,
+        fallbackQuote: String?,
+        fallbackPageIndex: Int,
+    ): DocumentTextAnchor? {
+        val existing = explicitAnchor ?: selectionAnchor
+        if (existing != null) {
+            return existing.reboundTo(docId)
+        }
+        val quote = fallbackQuote?.trim().orEmpty()
+        if (quote.isEmpty()) return null
+        return anchorBuilder.build(
+            documentId = DocumentId(docId),
+            documentRevision = documentRevision,
+            segments = listOf(
+                SelectedPageSegment(
+                    pageIndex = fallbackPageIndex.coerceAtLeast(0),
+                    pageText = quote,
+                    startOffset = 0,
+                    endOffset = quote.length,
+                    quads = emptyList(),
+                    prefixText = "",
+                    suffixText = "",
+                ),
+            ),
+            extractionMethod = ExtractionMethod.USER_SELECTED_REGION,
+        )
+    }
+
+    // Assign a fresh AnchorId so reusing a captured selection anchor never overwrites rows in text_anchors.
+    private fun DocumentTextAnchor.reboundTo(docId: String): DocumentTextAnchor = copy(
+        id = AnchorId("anchor-${UUID.randomUUID()}"),
+        documentId = DocumentId(docId),
+    )
 
     private fun createFromSelection(
         type: AnnotationType,
@@ -403,11 +507,12 @@ class TextAnnotationViewModel @Inject constructor(
         onDone: (AnnotationId) -> Unit = {},
     ) {
         val selection = _uiState.value.selection ?: return
-        val anchor = selection.anchor ?: return
+        val docId = documentId ?: return
+        val anchor = selection.anchor?.reboundTo(docId) ?: return
         val now = timeProvider.nowMillis()
         val annotation = Annotation(
             id = AnnotationId("ann-${UUID.randomUUID()}"),
-            documentId = DocumentId(documentId ?: return),
+            documentId = DocumentId(docId),
             documentRevision = documentRevision,
             type = type,
             anchors = listOf(anchor),
@@ -524,7 +629,76 @@ class TextAnnotationViewModel @Inject constructor(
     // ---- delete / re-anchor ----------------------------------------------------
 
     fun deleteAnnotation(annotation: Annotation) {
-        viewModelScope.launch { perform(DeleteAnnotationCommand(annotationRepository, annotation)) }
+        val msg = if (annotation.type.isTextMark) "Highlight removed" else "Note deleted"
+        viewModelScope.launch {
+            perform(DeleteAnnotationCommand(annotationRepository, annotation)) {
+                _uiState.update { it.copy(message = msg) }
+            }
+        }
+    }
+
+    /** Changes the semantic purpose and color of an existing text mark. */
+    fun changeHighlightSemantic(
+        annotation: Annotation,
+        semantic: HighlightSemantic,
+        colorArgb: Long? = null,
+    ) {
+        val now = timeProvider.nowMillis()
+        val resolvedColor = colorArgb ?: semantic.defaultArgb
+        val updated = annotation.copy(
+            type = AnnotationType.TEXT_HIGHLIGHT,
+            colorArgb = resolvedColor,
+            opacity = 1f,
+            payload = AnnotationPayload.TextMark(semantic = semantic, colorArgbOverride = colorArgb),
+            updatedAt = now,
+        )
+        viewModelScope.launch {
+            perform(ChangeHighlightColorCommand(annotationRepository, annotation, updated)) {
+                _uiState.update { it.copy(message = "${semantic.defaultLabel} highlight updated") }
+            }
+        }
+    }
+
+    /**
+     * Removes visual marks: deletes standard text marks ([AnnotationType.isTextMark])
+     * and strips only the highlight tint on Research Notes (`colorArgb = 0`, `opacity = 0`)
+     * so the saved Research Note remains in the notebook.
+     */
+    fun removeMarks(
+        marks: List<Annotation>,
+        clearActiveSelection: Boolean = false,
+    ) {
+        val removable = marks.filter { it.hasVisibleTextMark() }
+        if (removable.isEmpty()) return
+        val now = timeProvider.nowMillis()
+        val commands = removable.map { mark ->
+            if (mark.type == AnnotationType.RESEARCH_REFERENCE) {
+                val cleared = mark.copy(colorArgb = 0L, opacity = 0f, updatedAt = now)
+                ChangeHighlightColorCommand(annotationRepository, mark, cleared)
+            } else {
+                DeleteAnnotationCommand(annotationRepository, mark)
+            }
+        }
+        val command: AnnotationCommand = if (commands.size == 1) {
+            commands.single()
+        } else {
+            CompositeAnnotationCommand("Remove highlights", commands)
+        }
+        val feedback = if (removable.all { it.type == AnnotationType.RESEARCH_REFERENCE }) {
+            "Research note highlight removed"
+        } else {
+            "Highlight color removed"
+        }
+        viewModelScope.launch {
+            perform(command) {
+                _uiState.update { state ->
+                    state.copy(
+                        selection = if (clearActiveSelection) null else state.selection,
+                        message = feedback,
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -569,7 +743,7 @@ class TextAnnotationViewModel @Inject constructor(
         _uiState.update { it.copy(message = null) }
     }
 
-    private suspend fun perform(command: AnnotationCommand, onSuccess: suspend () -> Unit = {}) {
+    private suspend fun perform(command: AnnotationCommand, onSuccess: suspend () -> Unit = {}): Boolean {
         val result = history.perform(command)
         if (result.isSuccess) {
             onSuccess()
@@ -581,9 +755,12 @@ class TextAnnotationViewModel @Inject constructor(
         _uiState.update {
             it.copy(canUndo = history.canUndo.value, canRedo = history.canRedo.value)
         }
+        return result.isSuccess
     }
 
     companion object {
         const val LOCAL_AUTHOR = "local-user"
+        // Lavender-purple tint reserved for Research Notes, distinct from all 5 highlight colors.
+        const val RESEARCH_NOTE_COLOR_ARGB = 0xFFB388FFL
     }
 }

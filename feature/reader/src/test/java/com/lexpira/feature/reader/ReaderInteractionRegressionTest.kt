@@ -8,11 +8,18 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.lexpira.core.ai.domain.ContextualExplanation
 import com.lexpira.core.annotation.model.AnchorId
 import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationId
@@ -394,5 +401,194 @@ class ReaderInteractionRegressionTest {
         assertEquals(1, sentenceExpands)
         assertEquals(1, paragraphExpands)
         assertEquals(1, dictCalls)
+    }
+
+    @Test
+    fun `ExplanationCard keeps Save button accessible on long responses and transitions to Saved state`() {
+        val capturedAnchor = DocumentTextAnchor(
+            id = AnchorId("captured-anchor"),
+            documentId = DocumentId("doc-lean"),
+            documentRevision = 0,
+            startPageIndex = 4,
+            endPageIndex = 4,
+            selectedText = "In business, a 'lean' enterprise is sustainable efficiency in action.",
+            exactTextHash = "hash",
+            prefixText = "",
+            suffixText = "",
+            startTextOffset = 0,
+            endTextOffset = 65,
+            pageGeometry = listOf(PageGeometry(4, listOf(TextQuad(10f, 10f, 200f, 40f)))),
+            extractionMethod = ExtractionMethod.USER_SELECTED_REGION,
+            extractionVersion = 1,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        val longExplanation = (1..24).joinToString("\n\n") { idx ->
+            "Paragraph $idx: In this context, 'lean' focuses on sustainable efficiency, rapid iteration, and minimizing waste."
+        }
+        var savedCapture: ReaderViewModel.ExplanationUi.Result? = null
+        var openedNotebook = 0
+
+        compose.setContent {
+            MaterialTheme {
+                var cardState by remember {
+                    mutableStateOf(
+                        ReaderViewModel.ExplanationUi.Result(
+                            explanation = ContextualExplanation(
+                                word = capturedAnchor.selectedText,
+                                explanationText = longExplanation,
+                                modelId = "qwen/qwen3-vl-30b-a3b",
+                                fromCache = false,
+                                usage = null,
+                                responseLanguage = "en",
+                            ),
+                            sourceAnchor = capturedAnchor,
+                            sourcePageIndex = 4,
+                            sourceQuote = capturedAnchor.selectedText,
+                            savedAsResearchNote = false,
+                        ),
+                    )
+                }
+                ExplanationCard(
+                    state = cardState,
+                    onConfirm = {},
+                    onRetry = {},
+                    onOpenAiSettings = {},
+                    onDismiss = {},
+                    onSaveAsResearchNote = { result ->
+                        savedCapture = result
+                        cardState = cardState.copy(savedAsResearchNote = true)
+                    },
+                    onOpenResearch = { openedNotebook++ },
+                )
+            }
+        }
+
+        // Save button must stay visible and enabled even on a long explanation (no clipping)
+        compose.onNodeWithText("Save as research note")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+
+        assertEquals(capturedAnchor, savedCapture?.sourceAnchor)
+        assertEquals(4, savedCapture?.sourcePageIndex)
+
+        // Button transitions to disabled "Saved ✓" and exposes "Research notebook" shortcut
+        compose.onNodeWithText("Saved ✓")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        compose.onNodeWithText("Research notebook")
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(1, openedNotebook)
+    }
+
+    @Test
+    fun `ContextualAnnotationToolbar exposes Rengi Kaldır when overlapping marks exist`() {
+        var removedCount = 0
+        compose.setContent {
+            MaterialTheme {
+                com.lexpira.feature.annotate.text.ContextualAnnotationToolbar(
+                    onHighlight = {},
+                    onAddNote = {},
+                    onCopy = {},
+                    onAddTag = {},
+                    onUnderline = {},
+                    onStrikethrough = {},
+                    onResearchNote = {},
+                    onExplain = {},
+                    onDismiss = {},
+                    selectedText = "lean enterprise",
+                    isStudyMode = false,
+                    overlappingMarksCount = 2,
+                    onRemoveMarks = { removedCount++ },
+                )
+            }
+        }
+        compose.onNodeWithText("Rengi Kaldır (2)")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, removedCount)
+    }
+
+    @Test
+    fun `MarkInspectorCard switches highlight color and removes single or stacked marks`() {
+        val anchor = DocumentTextAnchor(
+            id = AnchorId("a-mark"),
+            documentId = DocumentId("doc-1"),
+            documentRevision = 0,
+            startPageIndex = 0,
+            endPageIndex = 0,
+            selectedText = "Sustainable efficiency in action",
+            exactTextHash = "h",
+            prefixText = "",
+            suffixText = "",
+            startTextOffset = 0,
+            endTextOffset = 32,
+            pageGeometry = listOf(PageGeometry(0, listOf(TextQuad(10f, 10f, 100f, 30f)))),
+            extractionMethod = ExtractionMethod.USER_SELECTED_REGION,
+            extractionVersion = 1,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        val importantMark = Annotation(
+            id = AnnotationId("ann-imp"),
+            documentId = DocumentId("doc-1"),
+            documentRevision = 0,
+            type = AnnotationType.TEXT_HIGHLIGHT,
+            anchors = listOf(anchor),
+            authorLocalId = "local-user",
+            colorArgb = com.lexpira.core.annotation.model.HighlightSemantic.IMPORTANT.defaultArgb,
+            opacity = 1f,
+            title = null,
+            content = null,
+            payload = AnnotationPayload.TextMark(com.lexpira.core.annotation.model.HighlightSemantic.IMPORTANT),
+            createdAt = 100L,
+            updatedAt = 100L,
+            deletedAt = null,
+        )
+        val researchMark = Annotation(
+            id = AnnotationId("ann-rn"),
+            documentId = DocumentId("doc-1"),
+            documentRevision = 0,
+            type = AnnotationType.RESEARCH_REFERENCE,
+            anchors = listOf(anchor.copy(id = AnchorId("a-rn"))),
+            authorLocalId = "local-user",
+            colorArgb = 0xFFB388FFL,
+            opacity = 1f,
+            title = "AI explanation",
+            content = "Note body",
+            payload = AnnotationPayload.ResearchNote(isAiGenerated = true),
+            createdAt = 50L,
+            updatedAt = 50L,
+            deletedAt = null,
+        )
+        var changedSemantic: com.lexpira.core.annotation.model.HighlightSemantic? = null
+        var removedPrimary: AnnotationId? = null
+        var removedAllCalls = 0
+
+        compose.setContent {
+            MaterialTheme {
+                MarkInspectorCard(
+                    marks = listOf(importantMark, researchMark),
+                    onChangeSemantic = { _, semantic -> changedSemantic = semantic },
+                    onRemoveMark = { removedPrimary = it.id },
+                    onRemoveAll = { removedAllCalls++ },
+                    onOpenResearchNote = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("Vurgu · Important").assertIsDisplayed()
+        compose.onNodeWithText("Definition").performScrollTo().performClick()
+        assertEquals(com.lexpira.core.annotation.model.HighlightSemantic.DEFINITION, changedSemantic)
+
+        compose.onNodeWithText("Rengi Kaldır").assertIsDisplayed().performClick()
+        assertEquals(importantMark.id, removedPrimary)
+
+        compose.onNodeWithText("Tümünü Kaldır (2)").assertIsDisplayed().performClick()
+        assertEquals(1, removedAllCalls)
     }
 }
