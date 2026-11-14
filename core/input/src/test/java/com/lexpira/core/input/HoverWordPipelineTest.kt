@@ -4,6 +4,8 @@ import app.cash.turbine.test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -11,6 +13,25 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HoverWordPipelineTest {
+    @Test fun `stationary hover resolves after dwell without needing more move events`() = runTest {
+        var calls = 0
+        val pipeline = pipeline(this) { _, _ -> calls++; HoverWordResult.None }
+        pipeline.onEvent(hoverEnter(0))
+        advanceTimeBy(299); runCurrent(); assertEquals(0, calls)
+        advanceTimeBy(1); runCurrent(); assertEquals(1, calls)
+        pipeline.dispose()
+    }
+    @Test fun `moving to a new target restarts dwell while small jitter does not`() = runTest {
+        var calls = 0
+        val pipeline = pipeline(this) { _, _ -> calls++; HoverWordResult.None }
+        pipeline.onEvent(hoverEnter(0))
+        advanceTimeBy(200)
+        pipeline.onEvent(hoverMove(200, 100f, 100f))
+        advanceTimeBy(200); runCurrent(); assertEquals(0, calls)
+        pipeline.onEvent(hoverMove(400, 102f, 101f))
+        advanceTimeBy(100); runCurrent(); assertEquals(1, calls)
+        pipeline.dispose()
+    }
 
     private fun <T> List<app.cash.turbine.Event<T>>.values(): List<T> =
         mapNotNull { event -> (event as? app.cash.turbine.Event.Item)?.value }

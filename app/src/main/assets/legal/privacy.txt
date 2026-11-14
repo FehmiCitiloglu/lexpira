@@ -1,0 +1,28 @@
+Lexpira — Privacy and AI disclosure
+Last updated: 14 November 2026
+
+Your PDFs, handwriting, annotations, research notes, vocabulary and review schedules are kept in this application's private storage. Android app backup is disabled. Lexpira has no account system, advertising, app-owned analytics or crash-reporting service.
+
+Reading, dictionary packs, flashcards and local annotations work without a cloud AI provider. Uninstalling the app or clearing Android app storage removes local app data. Exports and files you explicitly share with another app are controlled by that destination; deleting Lexpira does not delete those copies.
+
+Optional Google language tools
+These tools are OFF by default and require a separate in-app privacy opt-in. OCR, language identification and Google Translate process input text/images on the device. Google's ML Kit SDK collects usage/performance diagnostics and may contact Google for model updates. Input/output content is not sent to Google by these on-device APIs. Disabling the tools blocks new operations, but diagnostics from an already initialized SDK can continue independently. You can clear language caches and delete downloaded translation models in Vocabulary.
+Google privacy details: https://developers.google.com/ml-kit/terms#privacy
+Google Android disclosure: https://developers.google.com/ml-kit/android-data-disclosure
+Google Translate powers optional machine translation: https://translate.google.com/
+
+Optional on-device AI summaries
+The public ML Kit GenAI summarization API uses AICore / Gemini Nano on supported devices. It is optional, requires Google tools consent, checks support at runtime and can download a model only after confirmation. English article selections are supported by Lexpira's current configuration. Output is labeled AI-generated and can be inaccurate. No automatic cloud fallback is used.
+Additional ML Kit GenAI terms: https://developers.google.com/ml-kit/genai/terms
+
+Optional EVREN cloud AI (bring your own key)
+EVREN is disabled until you configure your own credentials, accept the provider's terms and enable cloud processing. An explicit AI action can transmit the selected word/passage and a limited containing sentence, target language and selected dictionary sense data. The app shows a request preview as configured; the translation action always previews its bounded payload. The selected-text-only setting omits the source sentence. The app does not upload whole PDFs automatically. API keys use Android Keystore-backed storage and are not put in exports or logs. EVREN processes requests under its own terms and may charge your provider account.
+
+AI outputs are labeled with their provider/provenance. Remembered consent permits document-scoped local AI caching; you can revoke it and clear the cache in AI settings. Local usage records contain request counts/tokens/timing, not prompt text. On-device OCR/translation caches also contain local document excerpts and can be cleared separately.
+
+Sharing and permissions
+PDF import uses Android's document picker. Sharing creates a new PDF copy and grants read access to the selected receiving application through a scoped FileProvider URI. The original source is never overwritten. Samsung Notes is offered only through Android's standard PDF share sheet where available. Comments and notebook notes are not embedded in the PDF share; use notebook export for those. Share copies expire from the local cache after one day and are cleaned up on later share actions.
+
+Speech selects Android voices marked as usable without a network connection. The availability and behavior of installed speech engines are controlled by Android and the selected engine.
+
+For support or privacy questions, use the developer contact shown on the app's distribution page. Before Play distribution, the publisher must provide a public copy of this policy and an actual developer contact, and verify the SDK Data Safety disclosures against the release build. This in-app document does not publish or submit an app to a store.

@@ -5,6 +5,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 /**
  * Hover-to-word pipeline:
@@ -23,6 +24,11 @@ sealed interface HoverWordResult {
         val sentence: String?,
         val anchorX: Float,
         val anchorY: Float,
+        val pageIndex: Int = -1,
+        val charStart: Int = -1,
+        val charEnd: Int = -1,
+        val bounds: com.lexpira.core.document.PageRect? = null,
+        val fromOcr: Boolean = false,
     ) : HoverWordResult
 
     /** No reliable word at this location — callers must not guess. */
@@ -37,6 +43,8 @@ class HoverWordPipeline(
     private val scope: CoroutineScope,
     private val resolver: HoverWordResolver,
     private val gestureController: StylusGestureController = StylusGestureController(),
+    private val dwellMillis: Long = 300,
+    private val movementTolerancePx: Float = 8f,
 ) {
 
     sealed interface Output {
@@ -48,14 +56,20 @@ class HoverWordPipeline(
     val outputs: SharedFlow<Output> = _outputs
 
     private var lookupJob: Job? = null
+    private var target: Pair<Float, Float>? = null
+    private var generation = 0L
 
     fun onEvent(event: StylusEvent) {
         val effects = gestureController.onEvent(event)
         for (effect in effects) {
             when (effect) {
-                is StylusGestureController.Effect.HoverSessionStarted -> dismiss()
+                is StylusGestureController.Effect.HoverSessionStarted -> { dismiss(); scheduleLookup(effect.x, effect.y) }
                 is StylusGestureController.Effect.HoverMoved -> {
-                    if (effect.wordLookupEligible) scheduleLookup(effect.x, effect.y)
+                    val previous = target
+                    if (previous == null || kotlin.math.hypot(effect.x - previous.first, effect.y - previous.second) > movementTolerancePx) {
+                        dismiss()
+                        scheduleLookup(effect.x, effect.y)
+                    }
                 }
                 is StylusGestureController.Effect.HoverSessionEnded -> dismiss()
                 is StylusGestureController.Effect.StrokeStarted -> dismiss()
@@ -71,22 +85,30 @@ class HoverWordPipeline(
 
     /** Cancels in-flight work; call on lifecycle teardown or document close. */
     fun dispose() {
+        ++generation
         lookupJob?.cancel()
         lookupJob = null
+        target = null
+        gestureController.reset()
     }
 
     private fun dismiss() {
+        ++generation
         lookupJob?.cancel()
         lookupJob = null
+        target = null
         _outputs.tryEmit(Output.PopupDismissed)
     }
 
     private fun scheduleLookup(x: Float, y: Float) {
         lookupJob?.cancel()
+        target = x to y
+        val token = generation
         lookupJob = scope.launch {
+            delay(dwellMillis)
             when (val result = resolver.resolve(x, y)) {
-                is HoverWordResult.Candidate -> _outputs.emit(Output.PopupRequested(result))
-                HoverWordResult.None -> Unit
+                is HoverWordResult.Candidate -> if (token == generation) _outputs.emit(Output.PopupRequested(result))
+                HoverWordResult.None -> if (token == generation) _outputs.emit(Output.PopupDismissed)
             }
         }
     }

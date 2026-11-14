@@ -1,7 +1,7 @@
 # Lexpira — Roadmap
 
 Product: premium academic PDF reader, research companion and language-learning app for
-Samsung Galaxy Tab S10 Ultra (S Pen first). Offline-first, no account, no ads/analytics.
+Samsung Galaxy Tab S10 Ultra (S Pen first). Offline-first, no account, no ads or app-owned analytics. Optional ML Kit SDK diagnostics require explicit privacy opt-in.
 
 ## Phase 1 — Native Reader Foundation + EVREN AI Provider + Samsung Capability Discovery ✅ (2026-10-27)
 
@@ -47,22 +47,34 @@ notebook + note editor, Markdown/JSON exports (validated) + PDF text-mark export
 (highlights exact; underline/strikeout documented approximations), reversible undo
 history, and the EVREN "save explanation as research note" workflow.
 
-## Phase 4 — Contextual Dictionary & Language Learning (next)
+## Phase 4 — Contextual Dictionary & Language Learning ✅ implemented (2026-11-14)
 
-- Hover/selection dictionary: dictionary senses, translations, example sentences
-  (EVREN-powered, cached locally with provenance).
-- Vocabulary book: save words with source sentences and `DocumentAnchor` back-links.
-- Flashcards (spaced repetition) over saved vocabulary.
-- Tureng-style bilingual sense listing; per-document language detection.
+Delivered stable hover/selection dictionary lookup; contextual sense evidence and
+EN/TR language detection; optional on-device OCR and Google Translate with explicit
+privacy opt-in/model downloads; previewed, structured EVREN translations; offline
+Android TTS; vocabulary with semantic source anchors and repair; persistent flashcard
+scheduling; dictionary pack import/update/removal and language-cache controls.
+Room v5 adds review schedules with a tested 4→5 migration. Debug build, **511 JVM
+tests** and **1 Python builder test** pass. Physical S Pen checks remain pending.
+See `docs/PHASE_4_COMPLETION.md` for verified behavior and limitations.
 
-## Phase 5 — Premium Polish & Release Engineering
+## Phase 5 — Premium Polish & Release Engineering ✅ implemented (2026-11-14)
 
-- Read/Study modes, DeX + keyboard/mouse optimization, split view (two documents).
-- On-device models where public APIs allow (ML Kit translate/OCR, AICore GenAI —
-  see `docs/research/galaxy-ai-public-api-matrix.md`).
-- Optional open-in-Samsung-Notes export via documented share intents.
-- Play Store preparation: R8, licensing report, privacy policy, BYOK disclosure,
-  accessibility pass.
+Delivered Read/Study modes; isolated two-document sessions with wide split layout
+and narrow tabs; keyboard commands and Ctrl+wheel zoom; standard read-only PDF
+sharing for Samsung Notes or other installed receivers; optional capability-checked
+English AICore summaries; accessible overflow controls; in-app privacy/license pages.
+Release and preview builds enable R8/resource shrinking, exact dependency notice
+gating and optional environment-based upload signing. Version: **0.5.0-beta1**.
+
+**520 JVM tests**, **4 Python tests**, Android Lint (0 errors), optimized APK/AAB
+builds and 64-bit native 16 KiB alignment checks pass. The preview app has separate
+storage and was exercised on an API 37 emulator. Physical S Pen/DeX/accessibility
+acceptance belongs to the owner's later device session; actual AICore inference
+requires supported hardware. Play publication needs the publisher's real contact,
+public privacy policy, upload signing and store declarations.
+See `docs/PHASE_5_COMPLETION.md`, `docs/release/PLAY_RELEASE.md` and
+`docs/testing/phase-5-device-checklist.md`.
 
 ## Standing constraints (all phases)
 

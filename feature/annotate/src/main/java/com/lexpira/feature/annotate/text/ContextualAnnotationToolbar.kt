@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -72,18 +73,32 @@ fun ContextualAnnotationToolbar(
     onExplain: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onDictionary: (() -> Unit)? = null,
+    onLocalSummary: (() -> Unit)? = null,
+    selectedText: String = "",
+    onMarginNote: (() -> Unit)? = null,
 ) {
     var moreOpen by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         shadowElevation = 6.dp,
+        tonalElevation = 4.dp,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
         ) {
+            if (onDictionary != null) {
+                AssistChip(
+                    onClick = onDictionary,
+                    label = { Text("Sözlük", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = { Icon(Icons.Default.Translate, contentDescription = "Look up selection in dictionary") },
+                )
+            }
             HighlightSemantic.entries.take(5).forEach { semantic ->
                 AssistChip(
                     onClick = { onHighlight(semantic) },
@@ -101,8 +116,43 @@ fun ContextualAnnotationToolbar(
                     },
                 )
             }
+            TextButton(onClick = onUnderline) { Text("Alt Çizgi") }
+            TextButton(onClick = onStrikethrough) { Text("Üstü Çiz") }
             IconButton(onClick = onAddNote) {
                 Icon(Icons.Default.Add, contentDescription = "Add comment to selection")
+            }
+            TextButton(onClick = onExplain) { Text("AI Bağlam") }
+            if (onLocalSummary != null) {
+                TextButton(onClick = onLocalSummary) { Text("Özet") }
+            }
+            if (selectedText.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_PROCESS_TEXT).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_PROCESS_TEXT, selectedText)
+                            putExtra(android.content.Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+                        }
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent.createChooser(intent, "Galaxy AI / Çeviri / Sistem"),
+                            )
+                        }
+                    },
+                ) { Text("Galaxy AI / Sistem") }
+                IconButton(
+                    onClick = {
+                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, selectedText)
+                        }
+                        runCatching {
+                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Metni paylaş"))
+                        }
+                    },
+                ) {
+                    Icon(Icons.Default.Send, contentDescription = "Share selected text")
+                }
             }
             IconButton(onClick = onCopy) {
                 Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected text")
@@ -117,6 +167,12 @@ fun ContextualAnnotationToolbar(
                 Icon(Icons.Default.Close, contentDescription = "Dismiss annotation toolbar")
             }
             DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                if (onLocalSummary != null) DropdownMenuItem(text = { Text("Summarize on device…") },
+                    onClick = { moreOpen = false; onLocalSummary() })
+                if (onMarginNote != null) DropdownMenuItem(
+                    text = { Text("Add margin note") },
+                    onClick = { moreOpen = false; onMarginNote() },
+                )
                 DropdownMenuItem(
                     text = { Text("Underline") },
                     onClick = { moreOpen = false; onUnderline() },

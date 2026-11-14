@@ -3,6 +3,21 @@ package com.lexpira.feature.reader
 import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -78,6 +94,11 @@ import com.lexpira.core.input.HoverWordResult
 import com.lexpira.core.input.StylusEvent
 import com.lexpira.core.pdf.AndroidxPdfSession
 import com.lexpira.core.pdf.PdfReaderView
+import com.lexpira.feature.dictionary.DictionaryViewModel
+import com.lexpira.feature.dictionary.DictionarySheet
+import com.lexpira.feature.dictionary.DictionaryLanguageActions
+import com.lexpira.feature.dictionary.selectionDictionaryRequest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 
 /**
@@ -93,17 +114,46 @@ fun ReaderScreen(
     onOpenSettings: () -> Unit,
     initialPage: Int = -1,
     onOpenResearch: () -> Unit = {},
+    onOpenVocabulary: () -> Unit = {},
+    sourceCaptureId: String? = null,
+    onOpenSplit: () -> Unit = {},
+    paneFocusRequester: FocusRequester? = null,
+    onActivatePane: () -> Unit = {},
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     val explanation by viewModel.explanation.collectAsState()
+    val dictionaryViewModel: DictionaryViewModel = hiltViewModel()
+    val dictionaryState by dictionaryViewModel.state.collectAsState()
+    val ocrState by viewModel.ocr.collectAsState()
+    val sourceTarget by viewModel.sourceTarget.collectAsState()
+    val shareState by viewModel.shareState.collectAsState()
+    val summaryState by viewModel.summary.collectAsState()
+    val context = LocalContext.current
+    val focus = paneFocusRequester ?: remember { FocusRequester() }
+    val readerMode by viewModel.readerMode.collectAsState()
+    var showMore by remember { mutableStateOf(false) }
+    var showShortcuts by remember { mutableStateOf(false) }
+    var shareConfirmation by remember { mutableStateOf(false) }
+    var paneSize by remember { mutableStateOf(IntSize.Zero) }
+    var showOcr by remember { mutableStateOf(false) }
+    var hoverPreview by remember { mutableStateOf<ReaderViewModel.HoverLexicalPreview?>(null) }
+    var hoverSaved by remember { mutableStateOf(false) }
+    val hoverAllowed by viewModel.hoverPreference.collectAsState()
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val hoverMaxX = with(density) { ((if (paneSize.width > 0) paneSize.width.toDp() else screen.screenWidthDp.dp) - 360.dp).toPx().toInt().coerceAtLeast(8) }
+    val hoverMaxY = with(density) { ((if (paneSize.height > 0) paneSize.height.toDp() else screen.screenHeightDp.dp) - 420.dp).toPx().toInt().coerceAtLeast(8) }
     val scope = rememberCoroutineScope()
     val annotationViewModel: AnnotationViewModel = hiltViewModel()
     val annotationState by annotationViewModel.uiState.collectAsState()
+    val latestStrokes by rememberUpdatedState(annotationState.strokes)
     val textAnnotationViewModel: TextAnnotationViewModel = hiltViewModel()
     val textState by textAnnotationViewModel.uiState.collectAsState()
     var inkOverlay by remember { mutableStateOf<InkOverlayView?>(null) }
-    var annotationMode by remember { mutableStateOf(InkToolStateMachine.InkMode.READ) }
+    var annotationMode by remember { mutableStateOf(InkToolStateMachine.InkMode.WRITE) }
+    var showPenDock by rememberSaveable(documentId) { mutableStateOf(true) }
+    var allowFingerDrawing by rememberSaveable(documentId) { mutableStateOf(false) }
     var showCommentComposer by remember { mutableStateOf(false) }
     var showMarginPanel by remember { mutableStateOf(false) }
     var viewportTick by remember { mutableStateOf(0) }
@@ -128,15 +178,72 @@ fun ReaderScreen(
             },
         )
     }
+    fun setReaderMode(mode: ReaderMode) {
+        viewModel.setReaderMode(mode)
+        if (mode == ReaderMode.READ) {
+            annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
+            textAnnotationViewModel.clearSelection(); dictionaryViewModel.dismiss()
+            showMarginPanel = false; showCommentComposer = false; pipeline.dismissPopup()
+            hoverPopup = null; hoverPreview = null; hoverSaved = false
+        } else if (showPenDock) {
+            annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
+        }
+    }
+    fun command(command: ReaderCommand) {
+        when (command) {
+            ReaderCommand.SEARCH -> showSearch = true
+            ReaderCommand.NEXT_PAGE -> viewModel.nextPage()
+            ReaderCommand.PREVIOUS_PAGE -> viewModel.previousPage()
+            ReaderCommand.ZOOM_IN -> readerView?.let { it.setZoom((it.zoom * 1.2f).coerceAtMost(8f)) }
+            ReaderCommand.ZOOM_OUT -> readerView?.let { it.setZoom((it.zoom / 1.2f).coerceAtLeast(0.25f)) }
+            ReaderCommand.FIT_PAGE -> readerView?.setZoom(1f)
+            ReaderCommand.UNDO -> if (readerMode == ReaderMode.STUDY) { if (annotationState.mode == InkToolStateMachine.InkMode.WRITE) annotationViewModel.undo() else textAnnotationViewModel.undo() }
+            ReaderCommand.REDO -> if (readerMode == ReaderMode.STUDY) { if (annotationState.mode == InkToolStateMachine.InkMode.WRITE) annotationViewModel.redo() else textAnnotationViewModel.redo() }
+            ReaderCommand.STUDY -> setReaderMode(if (readerMode == ReaderMode.READ) ReaderMode.STUDY else ReaderMode.READ)
+            ReaderCommand.SHORTCUTS -> showShortcuts = true
+            ReaderCommand.ESCAPE -> {
+                showSearch = false; showMarginPanel = false; dictionaryViewModel.dismiss(); viewModel.dismissExplanation()
+                textAnnotationViewModel.clearSelection(); pipeline.dismissPopup(); hoverPopup = null
+                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ); inkOverlay?.cancelActiveWork()
+            }
+        }
+    }
+    LaunchedEffect(shareState) {
+        val ready = shareState as? ReaderViewModel.ShareUi.Ready ?: return@LaunchedEffect
+        try { context.startActivity(android.content.Intent.createChooser(pdfShareIntent(ready.uri), "Share PDF · choose Samsung Notes if available")); viewModel.consumeShare() }
+        catch (_: android.content.ActivityNotFoundException) { viewModel.shareUnavailable() }
+    }
 
     LaunchedEffect(documentId) {
         viewModel.open(documentId, jumpToPage = if (initialPage >= 0) initialPage else null)
         textAnnotationViewModel.onDocumentOpened(documentId)
+        if (readerMode == ReaderMode.STUDY && showPenDock) {
+            annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
+        }
+    }
+    LaunchedEffect(state, sourceCaptureId) {
+        if (state is ReaderViewModel.UiState.Ready && sourceCaptureId != null) viewModel.locateVocabularySource(sourceCaptureId)
+    }
+    LaunchedEffect(sourceTarget, readerView) {
+        val target = sourceTarget ?: return@LaunchedEffect
+        readerView?.post {
+            val quad = target.quad
+            if (quad != null) readerView?.scrollToPassage(target.page, quad.left, quad.top)
+            else readerView?.scrollToPage(target.page)
+        }
+    }
+    LaunchedEffect(annotationState.mode) {
+        if (annotationState.mode == InkToolStateMachine.InkMode.ERASE ||
+            annotationState.mode == InkToolStateMachine.InkMode.LASSO
+        ) {
+            pipeline.dismissPopup(); hoverPopup = null; hoverPreview = null; hoverSaved = false
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
             pipeline.dispose()
+            readerView?.let { viewModel.retainViewport(it.saveViewportState()) }
             readerView?.unbind()
         }
     }
@@ -144,13 +251,30 @@ fun ReaderScreen(
     LaunchedEffect(pipeline) {
         pipeline.outputs.collectLatest { output ->
             when (output) {
-                is HoverWordPipeline.Output.PopupRequested -> hoverPopup = output.result
-                HoverWordPipeline.Output.PopupDismissed -> hoverPopup = null
+                is HoverWordPipeline.Output.PopupRequested -> {
+                    hoverPopup = output.result
+                    hoverPreview = null
+                    hoverSaved = false
+                    try { hoverPreview = viewModel.hoverLexicalPreview(output.result) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { hoverPreview = null }
+                }
+                HoverWordPipeline.Output.PopupDismissed -> {
+                    kotlinx.coroutines.delay(450)
+                    hoverPopup = null
+                    hoverPreview = null
+                    hoverSaved = false
+                }
             }
         }
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().onSizeChanged { paneSize = it }.onKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount != 0) false
+            else ReaderShortcuts.resolve(event.nativeKeyEvent.keyCode, event.isCtrlPressed || event.isMetaPressed,
+                event.isShiftPressed, event.isAltPressed)?.let { command(it); true } ?: false
+        }.onFocusChanged { if (it.hasFocus) onActivatePane() }.focusRequester(focus).focusable(),
         topBar = {
             val current = state
             TopAppBar(
@@ -180,44 +304,65 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.previousPage() }) {
-                        Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Previous page")
+                    val readyAppearance = (state as? ReaderViewModel.UiState.Ready)?.appearance
+                    TextButton(onClick = { command(ReaderCommand.STUDY) }) {
+                        Text(if (readerMode == ReaderMode.STUDY) "Study" else "Read")
                     }
-                    IconButton(onClick = { viewModel.nextPage() }) {
-                        Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Next page")
-                    }
-                    IconButton(onClick = { showSearch = !showSearch }) {
-                        Icon(Icons.Default.Search, contentDescription = "Search in document")
-                    }
-                    IconButton(onClick = { showMarginPanel = !showMarginPanel }) {
-                        Icon(Icons.Default.ListIcon, contentDescription = "Margin notes panel")
-                    }
-                    IconButton(onClick = onOpenResearch) {
-                        Icon(Icons.Default.MenuBookIcon, contentDescription = "Research notebook")
-                    }
-                    IconButton(onClick = {
-                        annotationViewModel.setMode(
-                            if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
-                                InkToolStateMachine.InkMode.WRITE
+                    if (readerMode == ReaderMode.STUDY) {
+                        IconButton(onClick = {
+                            showPenDock = !showPenDock
+                            if (showPenDock) {
+                                if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
+                                    annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
+                                }
                             } else {
-                                InkToolStateMachine.InkMode.READ
+                                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
+                                inkOverlay?.cancelActiveWork()
                             }
-                        )
-                    }) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
-                                "Annotate"
-                            } else {
-                                "Back to reading"
-                            },
-                        )
+                        }) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "S Pen toolbar",
+                                tint = if (showPenDock) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { showMarginPanel = !showMarginPanel }) {
+                            val noteCount = textState.annotations.count {
+                                it.type == com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE ||
+                                    it.type == com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT
+                            }
+                            Text(if (noteCount > 0) "Notes ($noteCount)" else "Notes")
+                        }
                     }
-                    IconButton(onClick = { showAppearance = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Reading appearance")
+                    TextButton(onClick = { showAppearance = true }) {
+                        Text(if (readyAppearance?.isDark == true) "Dark" else "Theme")
                     }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "App settings")
+                    IconButton(onClick = onOpenVocabulary) {
+                        Icon(Icons.Default.MenuBookIcon, contentDescription = "Vocabulary & Flashcards")
+                    }
+                    IconButton(onClick = { command(ReaderCommand.SEARCH) }) { Icon(Icons.Default.Search, "Search in document") }
+                    IconButton(onClick = { showMore = true }) { Icon(Icons.Default.MoreVert, "Reader actions") }
+                    DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                        fun action(block: () -> Unit) { showMore = false; block() }
+                        DropdownMenuItem(text = { Text("Previous page · PgUp") }, onClick = { action { viewModel.previousPage() } })
+                        DropdownMenuItem(text = { Text("Next page · PgDn") }, onClick = { action { viewModel.nextPage() } })
+                        DropdownMenuItem(text = { Text("Zoom in · Ctrl++") }, onClick = { action { command(ReaderCommand.ZOOM_IN) } })
+                        DropdownMenuItem(text = { Text("Zoom out · Ctrl+-") }, onClick = { action { command(ReaderCommand.ZOOM_OUT) } })
+                        DropdownMenuItem(text = { Text("Fit page · Ctrl+0") }, onClick = { action { command(ReaderCommand.FIT_PAGE) } })
+                        DropdownMenuItem(text = { Text("Open second PDF…") }, onClick = { action(onOpenSplit) })
+                        DropdownMenuItem(text = { Text("Recognize current page (OCR)") }, onClick = { action { showOcr = true; viewModel.recognizePage(readerView?.currentPageIndex ?: 0) } })
+                        DropdownMenuItem(text = { Text("Annotate") }, enabled = readerMode == ReaderMode.STUDY,
+                            onClick = { action { showPenDock = true; annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE) } })
+                        DropdownMenuItem(text = { Text("Margin notes") }, enabled = readerMode == ReaderMode.STUDY,
+                            onClick = { action { showMarginPanel = !showMarginPanel } })
+                        DropdownMenuItem(text = { Text("Research notebook") }, onClick = { action(onOpenResearch) })
+                        DropdownMenuItem(text = { Text("Vocabulary & language tools") }, onClick = { action(onOpenVocabulary) })
+                        DropdownMenuItem(text = { Text("Share original PDF…") }, onClick = { action { viewModel.prepareShare(false) } })
+                        DropdownMenuItem(text = { Text("Share PDF with ink/highlights…") }, onClick = { action { shareConfirmation = true } })
+                        DropdownMenuItem(text = { Text("Reading appearance") }, onClick = { action { showAppearance = true } })
+                        DropdownMenuItem(text = { Text("Keyboard shortcuts") }, onClick = { action { showShortcuts = true } })
+                        DropdownMenuItem(text = { Text("Settings") }, onClick = { action(onOpenSettings) })
                     }
                 },
             )
@@ -254,10 +399,17 @@ fun ReaderScreen(
                         factory = { context ->
                             PdfReaderView(context).apply {
                                 readerView = this
+                                setOnTouchListener { _, event ->
+                                    if (event.actionMasked == MotionEvent.ACTION_DOWN) { focus.requestFocus(); onActivatePane() }; false
+                                }
                                 onHoverEvent = { event ->
-                                    // Hover dictionary is a Read-mode interaction:
-                                    // suppressed entirely while annotating.
-                                    if (annotationMode == InkToolStateMachine.InkMode.READ) {
+                                    val drawingActive = inkOverlay?.hasUnfinishedStrokes() == true
+                                    val hoverReady = hoverAllowed &&
+                                        readerMode == ReaderMode.STUDY &&
+                                        !drawingActive &&
+                                        annotationMode != InkToolStateMachine.InkMode.ERASE &&
+                                        annotationMode != InkToolStateMachine.InkMode.LASSO
+                                    if (hoverReady) {
                                         val stylusEvent = hoverDecoder.decode(event)
                                         if (stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
                                             stylusEvent.type == StylusEvent.Type.HOVER_ENTER ||
@@ -268,9 +420,20 @@ fun ReaderScreen(
                                     }
                                 }
                                 onViewportChanged = { pageIndex, fraction, zoom ->
+                                    pipeline.dismissPopup(); hoverPopup = null; hoverPreview = null; hoverSaved = false
                                     viewModel.onViewportChanged(pageIndex, fraction, zoom)
                                     pageLabel = "Page ${pageIndex + 1} / ${current.pageCount}"
                                     viewportTick = viewportTick + 1
+                                    val strokes = latestStrokes
+                                    if (strokes.isNotEmpty()) {
+                                        val bridge = PdfViewInkBridge(this)
+                                        val transforms = strokes
+                                            .map { it.pageIndex }
+                                            .distinct()
+                                            .mapNotNull { p -> bridge.pageTransform(p)?.let { p to it } }
+                                            .toMap()
+                                        inkOverlay?.submitStrokes(strokes, transforms)
+                                    }
                                 }
                                 onSelectionChanged = { selection ->
                                     if (selection != null && selection.text.isNotBlank()) {
@@ -311,8 +474,12 @@ fun ReaderScreen(
                                     sessionRef = session
                                     view.bind(session, session.mutableNavigation())
                                     view.setAppearance(ready.appearance)
-                                    view.scrollToPage(ready.initialPageIndex)
-                                    if (ready.initialZoom != 1f) view.setZoom(ready.initialZoom)
+                                    val retained = viewModel.viewportState
+                                    if (retained != null) view.restoreViewportState(retained)
+                                    else {
+                                        view.scrollToPage(ready.initialPageIndex)
+                                        if (ready.initialZoom != 1f) view.setZoom(ready.initialZoom)
+                                    }
                                 }
                             } else {
                                 view.setAppearance(ready.appearance)
@@ -331,6 +498,7 @@ fun ReaderScreen(
                         mapper = mapper,
                         darkMode = (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true,
                         modifier = Modifier.fillMaxSize(),
+                        viewportTick = viewportTick,
                     )
 
                     // ---- annotation layer (Phase 2) -----------------------------
@@ -361,14 +529,21 @@ fun ReaderScreen(
                             }
                         },
                         update = { overlay ->
+                            val tickSnapshot = viewportTick
                             annotationMode = annotationState.mode
                             overlay.documentId = annotationViewModel.documentId
                             overlay.documentRevision = 0
                             overlay.brushSpec = annotationState.brushSpec
+                            overlay.allowFingerDrawing = allowFingerDrawing
                             overlay.setMode(annotationState.mode)
                             overlay.darkAppearance =
                                 (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true
+                            overlay.onHoverMotionEvent = { event ->
+                                readerView?.handleExternalHoverEvent(event)
+                            }
                             readerView?.let { rv ->
+                                @Suppress("UNUSED_VARIABLE")
+                                val ignoredTick = tickSnapshot
                                 val bridge = PdfViewInkBridge(rv)
                                 overlay.coordinateBridge = bridge
                                 overlay.pageTransformsProvider = { page -> bridge.pageTransform(page) }
@@ -395,10 +570,11 @@ fun ReaderScreen(
                         mapper = mapper,
                         onIndicatorTap = { annotation -> textAnnotationViewModel.openThread(annotation.id.value) },
                         modifier = Modifier.fillMaxSize(),
+                        viewportTick = viewportTick,
                     )
 
                     // ---- contextual annotation toolbar (Phase 3) -----------------
-                    textState.selection?.let { selection ->
+                    textState.selection?.takeIf { readerMode == ReaderMode.STUDY }?.let { selection ->
                         val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
                         val firstQuad = selection.regions.firstOrNull()?.quads?.firstOrNull()
                         val anchorOffset = if (firstQuad != null && mapper != null) {
@@ -407,6 +583,15 @@ fun ReaderScreen(
                             null
                         }
                         ContextualAnnotationToolbar(
+                            onLocalSummary = { viewModel.previewSummary(selection.text) },
+                            onDictionary = {
+                                scope.launch {
+                                    val page = selection.regions.firstOrNull()?.pageIndex ?: 0
+                                    dictionaryViewModel.lookup(selectionDictionaryRequest(
+                                        documentId, page, selection.text, viewModel.pageTextFor(page), selection.anchor,
+                                    ))
+                                }
+                            },
                             onHighlight = { semantic -> textAnnotationViewModel.highlightSelection(semantic) },
                             onAddNote = { showCommentComposer = true },
                             onCopy = {
@@ -424,6 +609,7 @@ fun ReaderScreen(
                                 viewModel.onExplainSelection(selection.text, page)
                             },
                             onDismiss = textAnnotationViewModel::clearSelection,
+                            selectedText = selection.text,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .offset {
@@ -436,7 +622,7 @@ fun ReaderScreen(
                         )
                     }
 
-                    if (annotationState.mode != InkToolStateMachine.InkMode.READ) {
+                    if (readerMode == ReaderMode.STUDY && showPenDock) {
                         AnnotationToolbar(
                             state = annotationState,
                             onModeChange = annotationViewModel::setMode,
@@ -450,6 +636,13 @@ fun ReaderScreen(
                             onClearSelection = annotationViewModel::clearSelection,
                             onExport = annotationViewModel::export,
                             onSwitchToRead = {
+                                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
+                                inkOverlay?.cancelActiveWork()
+                            },
+                            allowFingerDrawing = allowFingerDrawing,
+                            onAllowFingerDrawingChange = { allowFingerDrawing = it },
+                            onDismiss = {
+                                showPenDock = false
                                 annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
                                 inkOverlay?.cancelActiveWork()
                             },
@@ -470,14 +663,37 @@ fun ReaderScreen(
                     hoverPopup?.let { candidate ->
                         HoverWordCard(
                             candidate = candidate,
+                            preview = hoverPreview,
+                            savedToCards = hoverSaved,
+                            onQuickSaveCard = { preview ->
+                                viewModel.quickSaveHoverWord(candidate, preview) { ok ->
+                                    if (ok) hoverSaved = true
+                                }
+                            },
+                            onAiExplain = {
+                                viewModel.onExplainSelection(candidate.word, candidate.pageIndex)
+                                hoverPopup = null; pipeline.dismissPopup()
+                            },
+                            onOpenDictionary = {
+                                viewModel.hoverRequest(candidate)?.let(dictionaryViewModel::lookup)
+                                hoverPopup = null; pipeline.dismissPopup()
+                            },
                             onDismiss = { hoverPopup = null; pipeline.dismissPopup() },
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(
-                                    start = candidate.anchorX.coerceIn(8f, 800f).dp,
-                                    top = (candidate.anchorY + 24f).coerceIn(8f, 600f).dp,
-                                ),
+                                .offset { androidx.compose.ui.unit.IntOffset(candidate.anchorX.toInt().coerceIn(8, hoverMaxX), (candidate.anchorY + 24f).toInt().coerceIn(8, hoverMaxY)) },
                         )
+                    }
+                    sourceTarget?.let { target ->
+                        Card(Modifier.align(Alignment.BottomStart).padding(12.dp).widthIn(max = 420.dp)) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(target.message)
+                                if (target.needsRepair && sourceCaptureId != null) {
+                                    TextButton(onClick = { textState.selection?.anchor?.let { viewModel.repairVocabularySource(sourceCaptureId, it) } },
+                                        enabled = textState.selection?.anchor != null) { Text("Re-anchor to selected word") }
+                                }
+                            }
+                        }
                     }
 
                     ExplanationCard(
@@ -534,15 +750,17 @@ fun ReaderScreen(
                     }
 
                     // ---- margin notes panel (Phase 3) ---------------------------
-                    if (showMarginPanel && mapper != null) {
+                    if (readerMode == ReaderMode.STUDY && showMarginPanel && mapper != null) {
                         val panelMapper = mapper
+                        @Suppress("UNUSED_VARIABLE")
+                        val marginTick = viewportTick
                         MarginNotesPanel(
                             notes = textState.annotations.filter {
                                 it.type == com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE ||
                                     it.type == com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT
                             },
                             viewportTop = 0f,
-                            viewportHeight = 1400f,
+                            viewportHeight = paneSize.height.toFloat().coerceAtLeast(1f),
                             anchorYFor = { note ->
                                 val anchor = note.anchors.firstOrNull()
                                 val page = anchor?.pageGeometry?.firstOrNull()?.pageIndex ?: 0
@@ -574,6 +792,59 @@ fun ReaderScreen(
             )
         }
     }
+    if (summaryState !is ReaderViewModel.SummaryUi.Hidden) AlertDialog(onDismissRequest = viewModel::dismissSummary,
+        title = { Text("On-device AI summary") }, text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                when (val result = summaryState) {
+                    is ReaderViewModel.SummaryUi.Preview -> {
+                        Text("English article selection only. Runs on supported AICore devices after Google tools consent. Continuing may download a model using your connection. No cloud fallback is used.")
+                        Text(result.text)
+                    }
+                    ReaderViewModel.SummaryUi.Working -> { Text("Checking device / preparing on-device summary…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    is ReaderViewModel.SummaryUi.Result -> { Text("AI-generated · Google AICore / Gemini Nano"); Text(result.text) }
+                    is ReaderViewModel.SummaryUi.Error -> Text(result.message)
+                    else -> Unit
+                }
+            }
+        }, confirmButton = {
+            if (summaryState is ReaderViewModel.SummaryUi.Preview) TextButton(onClick = viewModel::runLocalSummary) { Text("Continue on device") }
+            else if (summaryState is ReaderViewModel.SummaryUi.Result) TextButton(onClick = {
+                val result = summaryState as ReaderViewModel.SummaryUi.Result
+                textAnnotationViewModel.researchNoteSelection(result.text, "On-device AI summary", true, "Google AICore / Gemini Nano")
+                viewModel.dismissSummary()
+            }) { Text("Save as AI research note") }
+        }, dismissButton = { TextButton(onClick = viewModel::dismissSummary) { Text("Close") } })
+    if (showShortcuts) AlertDialog(onDismissRequest = { showShortcuts = false }, title = { Text("Keyboard shortcuts") },
+        text = { Text("Ctrl+F  Search\nPgUp / PgDn  Page navigation\nCtrl++ / Ctrl+-  Zoom\nCtrl+0  Fit page\nCtrl+Z / Ctrl+Shift+Z  Undo / redo\nCtrl+D  Read / Study\nCtrl+Tab  Switch split document\nEsc  Close tools / cancel writing\nTab / Shift+Tab  Move keyboard focus") },
+        confirmButton = { TextButton(onClick = { showShortcuts = false }) { Text("Close") } })
+    if (shareConfirmation) AlertDialog(onDismissRequest = { shareConfirmation = false }, title = { Text("Share annotated PDF?") },
+        text = { Text("Creates a new PDF containing ink appearance and text marks. Underlines/strikeouts use highlight-strip approximations. Comments and notebook notes stay in Lexpira. The original PDF is preserved. Select Samsung Notes in the share sheet if it accepts PDFs on this device.") },
+        confirmButton = { TextButton(onClick = { shareConfirmation = false; viewModel.prepareShare(true) }) { Text("Prepare PDF") } },
+        dismissButton = { TextButton(onClick = { shareConfirmation = false }) { Text("Cancel") } })
+    if (shareState is ReaderViewModel.ShareUi.Working) AlertDialog(onDismissRequest = {}, title = { Text("Preparing PDF…") },
+        text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {})
+    (shareState as? ReaderViewModel.ShareUi.Error)?.let { error -> AlertDialog(onDismissRequest = viewModel::consumeShare,
+        title = { Text("PDF sharing") }, text = { Text(error.message) }, confirmButton = { TextButton(onClick = viewModel::consumeShare) { Text("Close") } }) }
+
+    DictionarySheet(
+        state = dictionaryState,
+        onLanguage = dictionaryViewModel::setLanguage,
+        onSave = dictionaryViewModel::save,
+        onOpenVocabulary = { dictionaryViewModel.dismiss(); onOpenVocabulary() },
+        onDismiss = dictionaryViewModel::dismiss,
+        languageContent = { DictionaryLanguageActions(dictionaryState, dictionaryViewModel) },
+        onSaveCustom = { meaning, synonyms, alternatives ->
+            dictionaryViewModel.saveCustom(meaning, synonyms, alternatives)
+        },
+    )
+    if (showOcr) com.lexpira.feature.dictionary.OcrPageSheet(ocrState.loading, ocrState.result, ocrState.message,
+        onWord = { word -> viewModel.ocrRequest(word)?.let(dictionaryViewModel::lookup); showOcr = false },
+        onRetry = { viewModel.recognizePage(readerView?.currentPageIndex ?: 0) },
+        onDismiss = { showOcr = false },
+        onRepair = if (sourceCaptureId != null && sourceTarget?.needsRepair == true) ({ word ->
+            viewModel.ocrRequest(word)?.anchor?.let { viewModel.repairVocabularySource(sourceCaptureId, it) }
+            showOcr = false
+        }) else null)
 }
 
 private val hoverDecoder = AndroidStylusInputSource()
@@ -643,35 +914,170 @@ private fun SearchPanel(
 @Composable
 private fun HoverWordCard(
     candidate: HoverWordResult.Candidate,
+    preview: ReaderViewModel.HoverLexicalPreview?,
+    savedToCards: Boolean,
+    onQuickSaveCard: (ReaderViewModel.HoverLexicalPreview) -> Unit,
+    onAiExplain: () -> Unit,
+    onOpenDictionary: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier.widthIn(max = 320.dp)) {
-        Column(modifier = Modifier.padding(12.dp)) {
+    androidx.compose.material3.Surface(
+        modifier = modifier.widthIn(min = 260.dp, max = 380.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        tonalElevation = 8.dp,
+        shadowElevation = 8.dp,
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    candidate.word,
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            candidate.word,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        preview?.lemma?.takeIf { !it.equals(candidate.word, ignoreCase = true) }?.let { lemma ->
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "($lemma)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    preview?.ipa?.let { ipa ->
+                        Text(
+                            ipa,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Dismiss")
                 }
             }
-            candidate.sentence?.let {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            if (preview == null) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                if (preview.senses.isNotEmpty()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                    preview.senses.take(3).forEachIndexed { idx, sense ->
+                        Column(modifier = Modifier.padding(vertical = 3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${idx + 1}.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                sense.partOfSpeech?.let { pos ->
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "[$pos]",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
+                                sense.domain?.let { dom ->
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "· $dom",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                    )
+                                }
+                                sense.evidenceNote?.let {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "★ Bağlam",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            sense.turkishGloss?.let { tr ->
+                                Text(
+                                    tr,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                )
+                            }
+                            Text(
+                                sense.englishGloss,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (sense.synonyms.isNotEmpty()) {
+                                Text(
+                                    "≈ ${sense.synonyms.joinToString(", ")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    preview.translatedWord?.let { tr ->
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Text(
+                            "TR: $tr",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        )
+                    } ?: run {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Çevrimdışı anlam için sözlüğü açın veya kelime kartı oluşturun.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            candidate.sentence?.let { sentence ->
+                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                 Text(
-                    it,
+                    sentence,
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 4,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
+                preview?.translatedSentence?.let { trSentence ->
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        trSentence,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Text(
-                "Local preview — no network request",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-            )
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                if (preview != null) {
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = { onQuickSaveCard(preview) },
+                        enabled = !savedToCards,
+                    ) {
+                        Text(if (savedToCards) "Kaydedildi ✓" else "+ Kelime Kartı")
+                    }
+                }
+                TextButton(onClick = onAiExplain) { Text("AI Bağlam") }
+                TextButton(onClick = onOpenDictionary) { Text("Sözlük") }
+            }
         }
     }
 }
@@ -762,7 +1168,12 @@ fun AppearancePicker(
     current: ReadingAppearance,
     onSelect: (String) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+    ) {
         Text("Reading appearance", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))
         Text(

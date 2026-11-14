@@ -6,7 +6,7 @@ License: CC BY 4.0 (Open English WordNet) + WordNet License (Princeton)
          See docs/research/dictionary-data-sources.md for quoted license text and
          the required attribution strings.
 
-Output:  dict_pack.db (SQLite, Lexpira dictionary pack format v1) + oewn-en-2025.json
+Output:  dict_pack.db (SQLite, Lexpira dictionary pack format v1) + dict_pack.json
          (manifest with SHA-256 checksum of the db, computed after writing).
 
 Pack schema (FROZEN — mirrors core/dictionary/domain/DictionaryContracts.kt):
@@ -197,7 +197,7 @@ def build(json_dir, out_dir):
         ("license_id", LICENSE_ID),
         ("attribution", ATTRIBUTION),
         ("source_language", "en"),
-        ("target_language", "en"),
+        ("target_language", ""),  # Monolingual packs have no translation target.
         ("built_at", str(int(time.time()))),
     ])
     c.executemany("INSERT INTO entries VALUES (?,?,?,?,?,?,?,?)", entry_rows)
@@ -216,21 +216,27 @@ def build(json_dir, out_dir):
     size = os.path.getsize(db_path)
 
     manifest = {
-        "id": "oewn-en-2025",
+        "packId": "oewn-en-2025",
         "displayName": "Open English WordNet 2025 (English)",
         "sourceLanguage": "en",
-        "targetLanguage": "en",
-        "version": SOURCE_VERSION,
+        "targetLanguage": None,
+        "sourceVersion": SOURCE_VERSION,
         "formatVersion": int(FORMAT_VERSION),
         "licenseId": LICENSE_ID,
         "attribution": ATTRIBUTION,
         "checksumSha256": digest,
         "sizeBytes": size,
-        "capabilities": ["EN_DEFINITIONS", "EN_SYNONYMS", "EN_ANTONYMS", "EN_EXAMPLES", "EN_IPA"],
+        "capabilities": (
+            (["EN_DEFINITIONS"] if sense_rows else [])
+            + (["EN_SYNONYMS"] if any(r[1] == "SYNONYM" for r in syn_rows) else [])
+            + (["EN_ANTONYMS"] if relation_rows else [])
+            + (["EN_EXAMPLES"] if example_rows else [])
+            + (["EN_IPA"] if any(r[5] for r in entry_rows) else [])
+        ),
         "sourceId": SOURCE_ID,
         "installedAt": None,
     }
-    manifest_path = os.path.join(out_dir, "oewn-en-2025.json")
+    manifest_path = os.path.join(out_dir, "dict_pack.json")
     with open(manifest_path, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2)
 

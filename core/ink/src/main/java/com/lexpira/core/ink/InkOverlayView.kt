@@ -57,6 +57,14 @@ class InkOverlayView @JvmOverloads constructor(
             completedView.darkAppearance = value
         }
 
+    /** Optional listener receiving unconsumed hover motion events before fallthrough. */
+    var onHoverMotionEvent: ((MotionEvent) -> Unit)? = null
+
+    /** When true, single-finger drags in non-READ mode author strokes (2+ fingers still zoom/scroll). */
+    var allowFingerDrawing: Boolean = false
+
+    private var activeFingerPointerId: Int = -1
+
     /** Stable id generator (tests inject deterministic ids). */
     var strokeIdFactory: () -> String = { UUID.randomUUID().toString() }
 
@@ -130,7 +138,27 @@ class InkOverlayView @JvmOverloads constructor(
         lassoPoints.clear()
     }
 
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        onHoverMotionEvent?.invoke(event)
+        // Never consume hover: the reader's hover-to-word pipeline needs it.
+        return false
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER,
+            MotionEvent.ACTION_HOVER_MOVE,
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                onHoverMotionEvent?.invoke(event)
+                return false
+            }
+            MotionEvent.ACTION_SCROLL -> return false
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     override fun onHoverEvent(event: MotionEvent): Boolean {
+        onHoverMotionEvent?.invoke(event)
         // Never consume hover: the reader's hover-to-word pipeline needs it.
         return false
     }
@@ -146,17 +174,40 @@ class InkOverlayView @JvmOverloads constructor(
         val action = event.actionMasked
         val pointerIndex = event.actionIndex
         val pointerId = event.getPointerId(pointerIndex)
-        val tool = toolKindOf(event.getToolType(pointerIndex))
-        val isPenTool = tool == StylusSample.SampleToolType.STYLUS
+        val rawToolType = event.getToolType(pointerIndex)
+        val tool = toolKindOf(rawToolType)
+        val isPenTool = tool == StylusSample.SampleToolType.STYLUS || rawToolType == MotionEvent.TOOL_TYPE_ERASER
+        val isFingerDrawCandidate =
+            allowFingerDrawing &&
+                mode != InkToolStateMachine.InkMode.READ &&
+                !isPenTool &&
+                tool == StylusSample.SampleToolType.TOUCH
 
         return when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                if (!isPenTool) {
-                    // Palm/finger: swallowed while the pen owns the gesture, otherwise
-                    // left to the reader (scroll/zoom).
-                    activeStrokes.isNotEmpty() || erasingPointerId != -1
-                } else {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    activeFingerPointerId = -1
+                }
+                if (isPenTool) {
+                    if (mode == InkToolStateMachine.InkMode.READ && isEraserTip(event, pointerIndex) && currentStrokes.isNotEmpty()) {
+                        erasingPointerId = pointerId
+                        eraseAt(event.getX(pointerIndex), event.getY(pointerIndex))
+                        true
+                    } else {
+                        onPenDown(event, pointerIndex, pointerId, tool)
+                    }
+                } else if (isFingerDrawCandidate && event.pointerCount == 1 && activeStrokes.isEmpty() && erasingPointerId == -1) {
+                    activeFingerPointerId = pointerId
                     onPenDown(event, pointerIndex, pointerId, tool)
+                } else {
+                    if (activeFingerPointerId != -1 && event.pointerCount > 1) {
+                        // Second finger arrived (pinch/two-finger pan): hand gesture back to PdfView.
+                        cancelActiveWork()
+                        activeFingerPointerId = -1
+                    }
+                    // Palm/finger: swallowed while stylus owns the gesture, otherwise
+                    // left to the reader (scroll/zoom/select).
+                    activeStrokes.isNotEmpty() || erasingPointerId != -1
                 }
             }
 
@@ -164,20 +215,24 @@ class InkOverlayView @JvmOverloads constructor(
                 var handled = false
                 for (i in 0 until event.pointerCount) {
                     val t = toolKindOf(event.getToolType(i))
-                    if (t == StylusSample.SampleToolType.STYLUS) {
-                        onPenMove(event, i, event.getPointerId(i), t)
+                    val pid = event.getPointerId(i)
+                    val isStylusPtr = t == StylusSample.SampleToolType.STYLUS ||
+                        event.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER
+                    if (isStylusPtr || (allowFingerDrawing && pid == activeFingerPointerId)) {
+                        onPenMove(event, i, pid, t)
                         handled = true
                     }
                 }
-                handled || activeStrokes.isNotEmpty()
+                handled || activeStrokes.isNotEmpty() || erasingPointerId != -1
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                if (isPenTool) {
+                if (isPenTool || (allowFingerDrawing && pointerId == activeFingerPointerId)) {
+                    if (pointerId == activeFingerPointerId) activeFingerPointerId = -1
                     onPenUp(event, pointerIndex, pointerId)
                     true
                 } else {
-                    activeStrokes.isNotEmpty()
+                    activeStrokes.isNotEmpty() || erasingPointerId != -1
                 }
             }
 
@@ -217,12 +272,20 @@ class InkOverlayView @JvmOverloads constructor(
             }
 
             mode == InkToolStateMachine.InkMode.WRITE -> {
-                val brush = InkBrushFactory.createBrush(brushSpec)
+                val pageIndex = coordinateBridge?.pageIndexAt(event.getX(pointerIndex), event.getY(pointerIndex)) ?: 0
+                val pageScale = pageTransformsProvider(pageIndex)?.scaleX?.takeIf { it.isFinite() && it > 0.1f } ?: 1f
+                val scaledBrush = brushSpec.copy(thickness = (brushSpec.thickness * pageScale).coerceIn(1f, 180f))
+                val wetColorOverride = if (darkAppearance && !isLightInk(scaledBrush.colorArgb)) {
+                    liftDarkWetInkColor(scaledBrush.colorArgb, scaledBrush.opacity)
+                } else {
+                    null
+                }
+                val brush = InkBrushFactory.createBrush(scaledBrush, wetColorOverride)
                 val inkId = wetView.startStroke(event, pointerId, brush, Matrix(), Matrix())
                 val recorder = ActiveStroke(
                     inkStrokeId = inkId,
                     strokeId = strokeIdFactory(),
-                    pageIndex = coordinateBridge?.pageIndexAt(event.getX(pointerIndex), event.getY(pointerIndex)) ?: 0,
+                    pageIndex = pageIndex,
                     startTimeMillis = event.eventTime,
                     spec = brushSpec,
                     samples = ArrayList(128),
@@ -407,7 +470,23 @@ class InkOverlayView @JvmOverloads constructor(
     }
 
     private fun isEraserTip(event: MotionEvent, pointerIndex: Int): Boolean =
-        event.getToolType(pointerIndex) == MotionEvent.TOOL_TYPE_ERASER
+        event.getToolType(pointerIndex) == MotionEvent.TOOL_TYPE_ERASER ||
+            (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+
+    private fun isLightInk(argb: Int): Boolean {
+        val r = ((argb ushr 16) and 0xFF) / 255f
+        val g = ((argb ushr 8) and 0xFF) / 255f
+        val b = (argb and 0xFF) / 255f
+        return (0.299f * r + 0.587f * g + 0.114f * b) >= 0.25f
+    }
+
+    private fun liftDarkWetInkColor(argb: Int, opacity: Float): Int {
+        val a = (opacity.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+        val r = 255 - ((argb ushr 16) and 0xFF)
+        val g = 255 - ((argb ushr 8) and 0xFF)
+        val b = 255 - (argb and 0xFF)
+        return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
 
     /** Monotonic z-order within one document session. */
     private var zOrderCounter = 0

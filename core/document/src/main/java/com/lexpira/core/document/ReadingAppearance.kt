@@ -36,6 +36,8 @@ data class ReadingAppearance(
         const val ID_ICE_BLUE = "ice_blue"
         const val ID_SLATE_DARK = "slate_dark"
         const val ID_OLED_DARK = "oled_dark"
+        const val ID_FOREST_DARK = "forest_dark"
+        const val ID_SAGE_GREEN = "sage_green"
 
         val PRESETS: List<ReadingAppearance> = listOf(
             ReadingAppearance(
@@ -67,6 +69,16 @@ data class ReadingAppearance(
                 id = ID_OLED_DARK, displayName = "OLED Dark",
                 pageTint = 0xFF000000.toInt(), darkContentMode = DarkContentMode.INVERT,
                 darkContentColor = 0xFFE6E6E6.toInt(), imagePolicy = ImagePolicy.SOFTEN, isDark = true,
+            ),
+            ReadingAppearance(
+                id = ID_FOREST_DARK, displayName = "Forest Night",
+                pageTint = 0xFF0F1A14.toInt(), darkContentMode = DarkContentMode.INVERT,
+                darkContentColor = 0xFFD9EAE0.toInt(), imagePolicy = ImagePolicy.SOFTEN, isDark = true,
+            ),
+            ReadingAppearance(
+                id = ID_SAGE_GREEN, displayName = "Eye Care Green",
+                pageTint = 0xFFCDE5D0.toInt(), darkContentMode = DarkContentMode.KEEP,
+                darkContentColor = null, imagePolicy = ImagePolicy.PRESERVE, isDark = false,
             ),
         )
 

@@ -1,6 +1,11 @@
 package com.lexpira.feature.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +45,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenStylusDiagnostics: () -> Unit,
     onOpenAiSettings: () -> Unit,
+    onOpenAbout: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val prefs by viewModel.preferences.collectAsState()
@@ -61,9 +67,11 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
+                .selectableGroup()
                 .padding(horizontal = 20.dp),
         ) {
             SectionTitle("Reading appearance")
+            androidx.compose.material3.TextButton(onClick = onOpenAbout) { Text("Privacy, AI disclosure & third-party licenses") }
             Text(
                 "Default appearance for new documents. Documents can override it individually.",
                 style = MaterialTheme.typography.bodySmall,
@@ -73,13 +81,14 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { viewModel.setGlobalAppearance(appearance.id) }
+                        .selectable(selected = prefs.globalAppearanceId == appearance.id, role = Role.RadioButton,
+                            onClick = { viewModel.setGlobalAppearance(appearance.id) })
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(
                         selected = prefs.globalAppearanceId == appearance.id,
-                        onClick = { viewModel.setGlobalAppearance(appearance.id) },
+                        onClick = null,
                     )
                     Text(appearance.displayName, style = MaterialTheme.typography.bodyLarge)
                 }
@@ -99,6 +108,7 @@ fun SettingsScreen(
                     )
                 }
                 Switch(
+                    modifier = Modifier.semantics { contentDescription = "Copy imported PDFs into Lexpira storage" },
                     checked = prefs.copyImportedDocuments,
                     onCheckedChange = viewModel::setCopyImportedDocuments,
                 )
@@ -119,6 +129,7 @@ fun SettingsScreen(
                 }
                 Switch(
                     checked = prefs.hoverPreviewEnabled,
+                    modifier = Modifier.semantics { contentDescription = "Show S Pen hover word previews" },
                     onCheckedChange = viewModel::setHoverPreviewEnabled,
                 )
             }

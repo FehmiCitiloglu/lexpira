@@ -35,6 +35,7 @@ class HoverWordTargetingResolver(
             sentence = context.sourceSentence,
             anchorX = anchor.x,
             anchorY = anchor.y,
+            pageIndex = word.pageIndex, charStart = word.charStart, charEnd = word.charEnd, bounds = word.bounds,
         )
     }
 }

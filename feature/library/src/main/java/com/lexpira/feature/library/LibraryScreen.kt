@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.MenuBook as MenuBookIcon
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -65,6 +66,7 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     onOpenAiSettings: () -> Unit,
     onOpenResearch: () -> Unit = {},
+    onOpenVocabulary: () -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -75,6 +77,7 @@ fun LibraryScreen(
     ) { uri -> uri?.let { viewModel.importFromUri(it, onImported = onOpenDocument) } }
 
     var searchOpen by remember { mutableStateOf(state.searchQuery.isNotEmpty()) }
+    var actionsOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -96,14 +99,12 @@ fun LibraryScreen(
                         Icon(Icons.Default.Add, contentDescription = "Import PDF")
                     }
                     SortMenu(current = state.sort, onSort = viewModel::setSort)
-                    IconButton(onClick = onOpenResearch) {
-                        Icon(Icons.Default.MenuBookIcon, contentDescription = "Research notebook")
-                    }
-                    IconButton(onClick = onOpenAiSettings) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "AI settings")
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                    IconButton(onClick = { actionsOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Library actions") }
+                    DropdownMenu(actionsOpen, onDismissRequest = { actionsOpen = false }) {
+                        DropdownMenuItem(text = { Text("Research notebook") }, onClick = { actionsOpen = false; onOpenResearch() })
+                        DropdownMenuItem(text = { Text("Vocabulary & language tools") }, onClick = { actionsOpen = false; onOpenVocabulary() })
+                        DropdownMenuItem(text = { Text("AI settings") }, onClick = { actionsOpen = false; onOpenAiSettings() })
+                        DropdownMenuItem(text = { Text("Settings") }, onClick = { actionsOpen = false; onOpenSettings() })
                     }
                 },
             )

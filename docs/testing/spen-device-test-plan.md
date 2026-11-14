@@ -68,3 +68,27 @@ currently marked UNVERIFIED with empty measurement columns.
 - Source PDF bytes unchanged after annotation + export (hash comparison).
 - Airplane mode: drawing, erasing, undo, lasso, persistence all work (no network).
 - EVREN features remain fully functional and independent (Phase 1 regression).
+# Phase 4 physical-device follow-up (2026-11-14)
+
+These checks remain **UNVERIFIED on physical S Pen hardware**. API 37 emulator
+startup/OCR/translation/vocabulary/review checks are recorded in
+`../PHASE_4_COMPLETION.md` and do not replace this checklist.
+
+- First launch: Google language tools disabled; opening a PDF, local dictionary packs,
+  TTS and flashcards do not require Google tool consent. Review/accept the separate
+  SDK privacy dialog, disable it again, and confirm new ML Kit operations are blocked.
+- Hover: stable dwell preview; hand jitter; crossing word/page boundaries; off-page
+  points; scroll/zoom cancellation; selection vs writing mode; pen-down and palm input;
+  opening the expanded card during its dismissal grace period.
+- OCR: request only one page, test scanned/rotated/column layouts, compare word bounds
+  at multiple zoom levels, select recognized words and reopen saved source anchors
+  after process death. Repair a source using native selection and an OCR word.
+- Translation: download/delete Turkish with Wi-Fi preference, disconnect networking,
+  translate English↔Turkish, inspect the machine-source label/badge. Test model absence
+  and interrupted downloads without affecting reading.
+- Speech: installed offline EN/TR voices; missing voice/engine; screen dismissal and
+  app background behavior. No network-only voice should be selected.
+- Cards: reveal before grade, rapid double-taps, Again ten-minute rescheduling,
+  next-day Good review, process death, deleted word cascade and changed device time.
+- EVREN: with a configured user key, inspect the exact bounded preview and selected-
+  text-only setting; test cancelled preview, malformed JSON and provider failure.

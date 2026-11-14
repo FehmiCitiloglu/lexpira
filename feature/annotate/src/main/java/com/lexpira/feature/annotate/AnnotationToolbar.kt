@@ -52,8 +52,13 @@ import com.lexpira.core.ink.InkToolStateMachine
 import com.lexpira.core.pdf.AnnotationExportService
 
 private val SWATCH_COLORS = listOf(
-    0xFF1B2A4A.toInt(), 0xFFB3261E.toInt(), 0xFF1F6F43.toInt(),
-    0xFF274C77.toInt(), 0xFF7A3E9D.toInt(), 0xFF3A3A3A.toInt(), 0xFFFFE066.toInt(),
+    0xFF1B2A4A.toInt(),
+    0xFFE53935.toInt(),
+    0xFF1F6F43.toInt(),
+    0xFF1E88E5.toInt(),
+    0xFF8E24AA.toInt(),
+    0xFFF5F5F5.toInt(),
+    0xFFFFE066.toInt(),
 )
 
 /**
@@ -77,6 +82,9 @@ fun AnnotationToolbar(
     onExport: (android.net.Uri, AnnotationExportService.Mode) -> Unit,
     onSwitchToRead: () -> Unit,
     modifier: Modifier = Modifier,
+    allowFingerDrawing: Boolean = false,
+    onAllowFingerDrawingChange: ((Boolean) -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
 ) {
     var expandedSettings by remember { mutableStateOf(false) }
     var exportMode by remember { mutableStateOf(AnnotationExportService.Mode.VECTOR_PATHS) }
@@ -85,40 +93,89 @@ fun AnnotationToolbar(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
     ) { uri -> uri?.let { onExport(it, exportMode) } }
 
-    Card(modifier = modifier) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ToolButton(
-                    label = "Pen",
-                    selected = state.mode == InkToolStateMachine.InkMode.WRITE &&
-                        state.brushSpec.kind != com.lexpira.core.ink.InkToolKind.HIGHLIGHTER,
+    androidx.compose.material3.Surface(
+        modifier = modifier,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                androidx.compose.material3.FilterChip(
+                    selected = state.mode == InkToolStateMachine.InkMode.READ,
                     onClick = {
-                        onModeChange(InkToolStateMachine.InkMode.WRITE)
-                        onBrushChange(BuiltInBrushPresets.BALLPOINT)
+                        onModeChange(InkToolStateMachine.InkMode.READ)
+                        onSwitchToRead()
                     },
-                ) { Icon(Icons.Default.Edit, contentDescription = null) }
+                    label = { Text("Select / Pan") },
+                )
 
-                ToolButton(
-                    label = "Highlighter",
-                    selected = state.mode == InkToolStateMachine.InkMode.WRITE &&
-                        state.brushSpec.kind == com.lexpira.core.ink.InkToolKind.HIGHLIGHTER,
-                    onClick = {
-                        onModeChange(InkToolStateMachine.InkMode.WRITE)
-                        onBrushChange(BuiltInBrushPresets.HIGHLIGHTER)
-                    },
-                ) { Text("HL", style = MaterialTheme.typography.labelLarge) }
+                BuiltInBrushPresets.ALL.forEach { preset ->
+                    val isSelected =
+                        state.mode == InkToolStateMachine.InkMode.WRITE &&
+                            state.brushSpec.presetId == preset.presetId
+                    val shortLabel = when (preset.presetId) {
+                        BuiltInBrushPresets.BALLPOINT.presetId -> "Ballpoint"
+                        BuiltInBrushPresets.FOUNTAIN.presetId -> "Fountain"
+                        BuiltInBrushPresets.PENCIL.presetId -> "Pencil"
+                        BuiltInBrushPresets.MARKER.presetId -> "Marker"
+                        BuiltInBrushPresets.HIGHLIGHTER.presetId -> "Highlighter"
+                        else -> preset.name
+                    }
+                    androidx.compose.material3.FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            onModeChange(InkToolStateMachine.InkMode.WRITE)
+                            onBrushChange(preset)
+                        },
+                        label = { Text(shortLabel) },
+                    )
+                }
 
-                ToolButton(
-                    label = "Eraser",
+                androidx.compose.material3.FilterChip(
                     selected = state.mode == InkToolStateMachine.InkMode.ERASE,
                     onClick = { onModeChange(InkToolStateMachine.InkMode.ERASE) },
-                ) { Icon(Icons.Default.Delete, contentDescription = null) }
+                    label = { Text("Eraser") },
+                )
 
-                ToolButton(
-                    label = "Lasso",
+                androidx.compose.material3.FilterChip(
                     selected = state.mode == InkToolStateMachine.InkMode.LASSO,
                     onClick = { onModeChange(InkToolStateMachine.InkMode.LASSO) },
-                ) { Icon(Icons.Default.Create, contentDescription = null) }
+                    label = { Text("Lasso") },
+                )
+
+                Spacer(Modifier.width(4.dp))
+
+                SWATCH_COLORS.forEach { argb ->
+                    val isSelected = state.brushSpec.colorArgb == argb
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                else Color.Transparent,
+                                CircleShape,
+                            )
+                            .clickable {
+                                onColorChange(argb)
+                                if (state.mode == InkToolStateMachine.InkMode.READ) {
+                                    onModeChange(InkToolStateMachine.InkMode.WRITE)
+                                }
+                            }
+                            .semantics { contentDescription = "Ink color" },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isSelected) 20.dp else 18.dp)
+                                .background(Color(argb), CircleShape),
+                        )
+                    }
+                }
 
                 Spacer(Modifier.width(4.dp))
 
@@ -127,43 +184,45 @@ fun AnnotationToolbar(
                     selected = false,
                     enabled = state.canUndo,
                     onClick = onUndo,
-                ) { Icon(Icons.Default.Refresh, contentDescription = null) }
+                ) { Icon(Icons.Default.Refresh, contentDescription = "Undo") }
 
                 ToolButton(
                     label = "Redo",
                     selected = false,
                     enabled = state.canRedo,
                     onClick = onRedo,
-                ) { Icon(Icons.Default.Done, contentDescription = null) }
+                ) { Icon(Icons.Default.Done, contentDescription = "Redo") }
 
-                Spacer(Modifier.weight(1f))
+                if (onAllowFingerDrawingChange != null) {
+                    androidx.compose.material3.FilterChip(
+                        selected = allowFingerDrawing,
+                        onClick = { onAllowFingerDrawingChange(!allowFingerDrawing) },
+                        label = { Text(if (allowFingerDrawing) "Finger: Draw" else "Finger: Scroll") },
+                    )
+                }
 
-                ToolButton(
-                    label = "Settings",
-                    selected = expandedSettings,
-                    onClick = { expandedSettings = !expandedSettings },
-                ) { Icon(Icons.Default.Add, contentDescription = null) }
+                TextButton(onClick = { expandedSettings = !expandedSettings }) {
+                    Text("${"%.1f".format(state.brushSpec.thickness)}pt")
+                }
 
-                ToolButton(
-                    label = "Read",
-                    selected = state.mode == InkToolStateMachine.InkMode.READ,
-                    onClick = {
-                        onModeChange(InkToolStateMachine.InkMode.READ)
-                        onSwitchToRead()
-                    },
-                ) { Icon(Icons.Default.Check, contentDescription = null) }
-
-                ToolButton(
-                    label = "Close",
-                    selected = false,
-                    onClick = onSwitchToRead,
-                ) { Icon(Icons.Default.Close, contentDescription = null) }
+                if (onDismiss != null) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.semantics { contentDescription = "Hide S Pen toolbar" },
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Hide S Pen toolbar")
+                    }
+                }
             }
 
             if (state.selection.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
                     Text(
-                        "${state.selection.size} selected",
+                        "${state.selection.size} stroke(s) selected",
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.weight(1f),
                     )
@@ -176,58 +235,34 @@ fun AnnotationToolbar(
             if (expandedSettings) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 4.dp),
                 ) {
-                    // Preset quick-switch
-                    BuiltInBrushPresets.ALL.forEach { preset ->
-                        TextButton(onClick = { onBrushChange(preset) }) {
-                            Text(
-                                preset.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (preset.presetId == state.brushSpec.presetId) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                            )
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Size", style = MaterialTheme.typography.labelMedium)
+                    Text("Tip Size", style = MaterialTheme.typography.labelMedium)
                     Slider(
                         value = state.brushSpec.thickness,
                         onValueChange = onThicknessChange,
                         valueRange = 1f..24f,
-                        modifier = Modifier.width(140.dp),
+                        modifier = Modifier.width(150.dp),
                     )
-                    Text(
-                        "${"%.1f".format(state.brushSpec.thickness)} pt",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SWATCH_COLORS.forEach { argb ->
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 3.dp)
-                                .size(28.dp)
-                                .background(Color(argb), CircleShape)
-                                .semantics { contentDescription = "Ink color" }
-                                .clickable { onColorChange(argb) }
+                    listOf(1.5f, 3f, 6f, 12f).forEach { pt ->
+                        androidx.compose.material3.FilterChip(
+                            selected = kotlin.math.abs(state.brushSpec.thickness - pt) < 0.4f,
+                            onClick = { onThicknessChange(pt) },
+                            label = { Text("${if (pt % 1f == 0f) pt.toInt().toString() else pt.toString()}pt") },
                         )
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Export", style = MaterialTheme.typography.labelMedium)
                     TextButton(onClick = {
                         exportMode = AnnotationExportService.Mode.VECTOR_PATHS
                         exportLauncher.launch("lexpira-annotated.pdf")
-                    }) { Text("Vector copy") }
+                    }) { Text("Export Vector PDF") }
                     TextButton(onClick = {
                         exportMode = AnnotationExportService.Mode.APPEARANCE_STAMPS
                         exportLauncher.launch("lexpira-annotated.pdf")
-                    }) { Text("Appearance copy") }
+                    }) { Text("Export Appearance PDF") }
                 }
             }
         }

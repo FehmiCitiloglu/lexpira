@@ -45,3 +45,7 @@ dependencies {
     testImplementation(libs.room.testing)
     testImplementation(libs.robolectric)
 }
+
+tasks.withType<Test>().configureEach {
+    systemProperty("lexpira.schemas", layout.projectDirectory.dir("schemas").asFile.absolutePath)
+}

@@ -75,9 +75,12 @@ fun HighlightCanvas(
     mapper: PagePointMapper?,
     darkMode: Boolean,
     modifier: Modifier = Modifier,
+    viewportTick: Int = 0,
 ) {
     if (mapper == null || marks.isEmpty()) return
     Canvas(modifier = modifier.fillMaxSize()) {
+        // Read viewportTick in DrawScope so pan/zoom recompositions invalidate the canvas.
+        val tick = viewportTick
         marks.forEach { annotation ->
             val color = annotation.displayColor(darkMode)
             annotation.anchors.forEach { anchor ->
@@ -140,52 +143,55 @@ fun CommentMarkerLayer(
     mapper: PagePointMapper?,
     onIndicatorTap: (Annotation) -> Unit,
     modifier: Modifier = Modifier,
+    viewportTick: Int = 0,
 ) {
-    if (mapper == null) return
+    if (mapper == null || annotations.isEmpty()) return
+    val visibleMarkers = annotations.mapNotNull { annotation ->
+        markerCenterOf(annotation, mapper, viewportTick)?.let { center -> annotation to center }
+    }
+    if (visibleMarkers.isEmpty()) return
+
     val density = LocalDensity.current
-    val markerRadius = with(density) { 7.dp.toPx() }
+    val badgeSizePx = with(density) { 24.dp.roundToPx() }.coerceAtLeast(1)
     val markerColor = MaterialTheme.colorScheme.primary
 
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(annotations) {
-                awaitEachGesture {
-                    val down = awaitPointerEvent(PointerEventPass.Main)
-                    val downChange = down.changes.firstOrNull() ?: return@awaitEachGesture
-                    val hit = annotations.firstOrNull { annotation ->
-                        markerCenterOf(annotation, mapper)?.let { center ->
-                            val dx = center.x - downChange.position.x
-                            val dy = center.y - downChange.position.y
-                            dx * dx + dy * dy <= (markerRadius * 3) * (markerRadius * 3)
-                        } == true
+    // Layout has NO pointerInput modifier so Compose hit-testing passes straight
+    // through to InkOverlayView and PdfReaderView everywhere except each 24.dp badge.
+    androidx.compose.ui.layout.Layout(
+        modifier = modifier.fillMaxSize(),
+        content = {
+            visibleMarkers.forEach { (annotation, _) ->
+                androidx.compose.material3.Surface(
+                    onClick = { onIndicatorTap(annotation) },
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = markerColor.copy(alpha = 0.9f),
+                    shadowElevation = 2.dp,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(color = Color.White, radius = size.minDimension * 0.23f)
                     }
-                    if (hit == null) {
-                        // No marker hit: this gesture is never consumed here, so it
-                        // falls through to the ink layer and the reader untouched
-                        // (critical: pen strokes must not lose their UP event).
-                        return@awaitEachGesture
-                    }
-                    // Marker tap wins the whole gesture: consume from DOWN to UP so
-                    // no ink stroke can start underneath.
-                    downChange.consume()
-                    do {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        event.changes.forEach { it.consume() }
-                    } while (event.changes.any { it.pressed })
-                    onIndicatorTap(hit)
                 }
-            },
-    ) {
-        annotations.forEach { annotation ->
-            val center = markerCenterOf(annotation, mapper) ?: return@forEach
-            drawCircle(color = markerColor.copy(alpha = 0.85f), radius = markerRadius, center = center)
-            drawCircle(color = Color.White, radius = markerRadius * 0.45f, center = center)
+            }
+        },
+    ) { measurables, constraints ->
+        val childConstraints = androidx.compose.ui.unit.Constraints.fixed(badgeSizePx, badgeSizePx)
+        val placeables = measurables.map { it.measure(childConstraints) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            placeables.forEachIndexed { index, placeable ->
+                val center = visibleMarkers.getOrNull(index)?.second ?: return@forEachIndexed
+                val x = kotlin.math.round(center.x - badgeSizePx / 2f).toInt()
+                val y = kotlin.math.round(center.y - badgeSizePx / 2f).toInt()
+                placeable.placeRelative(x, y)
+            }
         }
     }
 }
 
-private fun markerCenterOf(annotation: Annotation, mapper: PagePointMapper): Offset? {
+private fun markerCenterOf(
+    annotation: Annotation,
+    mapper: PagePointMapper,
+    @Suppress("UNUSED_PARAMETER") viewportTick: Int,
+): Offset? {
     val anchor = annotation.anchors.firstOrNull() ?: return null
     val page = anchor.pageGeometry.firstOrNull() ?: return null
     val quad = page.quads.firstOrNull() ?: return null

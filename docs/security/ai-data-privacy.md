@@ -1,10 +1,67 @@
-# Lexpira — AI Data Privacy (Phase 1)
+# Lexpira — AI and Language Tool Privacy
 
 ## Baseline
 
 Reading is fully local. Importing, rendering, text selection, search, appearance
-processing, S Pen input and the hover-to-word preview make no network requests and
-function offline. Remote AI is opt-in, per-action, and user-controlled.
+processing, S Pen input and dictionary pack lookups function offline. Remote AI is
+opt-in, per-action, and user-controlled. Optional Google language tools are separately
+opted in and have the SDK diagnostic behavior described below.
+
+## Optional Google language tools (Phase 4)
+
+Approved product decision, 2026-11-14: permit ML Kit only with explicit information
+and an application-level user opt-in. The default is **disabled**. The automatic
+`MlKitInitProvider` is removed from the merged manifest; clients initialize manually
+only when an enabled ML Kit operation is invoked. Plain reading, dictionary packs,
+Android offline speech and flashcards do not require this opt-in.
+
+The Vocabulary screen explains that ML Kit processes OCR images, language detection
+and translation text on-device. Google states that input/output content is not sent
+to Google by these APIs, but that the SDK sends usage/performance metrics and may
+contact Google for updates. The dialog links to [Google's privacy documentation](https://developers.google.com/ml-kit/terms#privacy).
+Disabling tools blocks new operations; diagnostics from an already initialized SDK
+may continue independently. This control does not claim to disable Google's internal
+diagnostic transport. Google's [Android data disclosure guide](https://developers.google.com/ml-kit/android-data-disclosure)
+must be reflected in the Phase 5 Play Data Safety declaration.
+
+Translation model downloads are explicit, default to Wi-Fi only, and can be deleted.
+English is the built-in pivot; Turkish is the downloadable model. A bounded private
+cache holds up to 48 translation/OCR records and has an explicit clear action.
+Speech selects only Android TTS voices marked as not requiring network access.
+
+On-device translations are identified as machine-generated and carry the official
+Google Translate attribution badge. See [ML Kit translation guidelines](https://developers.google.com/ml-kit/language/translation/translation-terms).
+
+## Optional AICore summaries (Phase 5)
+
+The public ML Kit GenAI summarization API uses the same default-off Google tools
+consent and centralized manual SDK initialization. Every summary starts with a
+local-processing/model-download preview. Lexpira currently configures English
+articles and three-bullet output; selected input is limited to 401–12,000 characters,
+with additional SDK token/content limits enforced by AICore. Runtime feature status
+determines support; device names do not imply compatibility. No cloud fallback is
+used. Results are labeled AI-generated and are only saved when the user chooses
+to create a research note with Google AICore / Gemini Nano provenance.
+
+The SDK/model terms remain applicable; see the official [summary API guide](https://developers.google.com/ml-kit/genai/summarization/android)
+and [GenAI terms](https://developers.google.com/ml-kit/genai/terms). Model download,
+device capability and real inference require acceptance testing on supported hardware.
+
+The bundled policy in `app/src/main/assets/legal/privacy.txt` also documents scoped
+PDF sharing, local deletion, optional SDK diagnostics and EVREN BYOK charges. Backup
+and transfer exclusions protect app storage; the publisher must still supply a real
+developer contact and public policy URL before distribution.
+
+## Structured EVREN translations (Phase 4)
+
+The dictionary's AI translation action always displays its bounded JSON payload for
+confirmation. It sends at most 300 word characters, 1200 sentence characters (omitted
+when selected-text-only is enabled), source/target language and up to 12 supplied
+dictionary sense ids/glosses (240 chars per gloss). Document ids, filenames and whole
+PDFs are not included. Returned JSON is validated against the supplied sense ids and
+certainty labels; malformed output is rejected. Results remain labeled as AI
+interpretations, separate from published dictionary facts, and are cached only with
+remembered consent using document-scoped keys.
 
 ## What may be transmitted (and when)
 
@@ -33,8 +90,8 @@ sentence`).
 | Clear AI cache | Deletes all cached answers |
 | Provider = Disabled | Full no-AI mode |
 
-No automatic cloud fallback exists anywhere: when offline-only is selected, nothing
-leaves the device.
+No automatic cloud inference fallback exists. Disabled cloud processing blocks
+remote inference; optional ML Kit diagnostics are controlled separately as above.
 
 ## Local AI cache
 
@@ -62,7 +119,7 @@ content is not logged at all.
 
 The explanation card shows provider + model (and "cached" when applicable); the consent
 preview names EVREN explicitly and states that no other pages are transmitted. The
-hover preview card states "Local preview — no network request".
+hover preview card states "On-device lookup · no cloud AI".
 
 ## Provider-side notes
 

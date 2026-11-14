@@ -8,10 +8,10 @@ import org.junit.Test
 class ReadingAppearanceTest {
 
     @Test
-    fun `six documented presets exist`() {
+    fun `eight documented presets exist`() {
         val ids = ReadingAppearance.PRESETS.map { it.id }
         assertEquals(
-            listOf("original", "ivory", "sepia", "ice_blue", "slate_dark", "oled_dark"),
+            listOf("original", "ivory", "sepia", "ice_blue", "slate_dark", "oled_dark", "forest_dark", "sage_green"),
             ids,
         )
     }
@@ -33,8 +33,12 @@ class ReadingAppearanceTest {
     fun `dark presets are marked dark and preserve or soften images`() {
         assertTrue(ReadingAppearance.byId("slate_dark").isDark)
         assertTrue(ReadingAppearance.byId("oled_dark").isDark)
+        assertTrue(ReadingAppearance.byId("forest_dark").isDark)
         assertFalse(ReadingAppearance.byId("sepia").isDark)
+        assertFalse(ReadingAppearance.byId("sage_green").isDark)
         assertEquals(ReadingAppearance.ImagePolicy.SOFTEN, ReadingAppearance.byId("oled_dark").imagePolicy)
+        assertEquals(ReadingAppearance.ImagePolicy.SOFTEN, ReadingAppearance.byId("forest_dark").imagePolicy)
         assertEquals(ReadingAppearance.ImagePolicy.PRESERVE, ReadingAppearance.byId("sepia").imagePolicy)
+        assertEquals(ReadingAppearance.ImagePolicy.PRESERVE, ReadingAppearance.byId("sage_green").imagePolicy)
     }
 }

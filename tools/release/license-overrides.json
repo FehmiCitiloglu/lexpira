@@ -1,0 +1,8 @@
+{
+  "javax.inject:javax.inject:1": {
+    "license": "Apache License, Version 2.0",
+    "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "evidence_url": "https://github.com/javax-inject/javax-inject/blob/master/src/javax/inject/Inject.java",
+    "checked_on": "2026-11-14"
+  }
+}

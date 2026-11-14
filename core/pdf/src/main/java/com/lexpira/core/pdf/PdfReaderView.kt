@@ -32,6 +32,10 @@ class PdfReaderView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     private val pdfView = PdfView(context)
+    private var contentLoaded = false
+    private var pendingPage: Int? = null
+    private var pendingZoom: Float? = null
+    private var pendingPassage: PdfPoint? = null
     private var navigation: MutablePageNavigationController? = null
 
     private val viewportListener = object : PdfView.OnViewportChangedListener {
@@ -41,14 +45,15 @@ class PdfReaderView @JvmOverloads constructor(
             pageBounds: android.util.SparseArray<android.graphics.RectF>,
             zoom: Float,
         ) {
-            navigation?.onViewportPageChanged(firstVisiblePage)
-            val bounds = pageBounds.get(firstVisiblePage)
+            val activePage = dominantVisiblePage(pageBounds, pdfView.width, pdfView.height, firstVisiblePage)
+            navigation?.onViewportPageChanged(activePage)
+            val bounds = pageBounds.get(activePage)
             val fraction = if (bounds != null && bounds.height() > 0f) {
                 (-bounds.top / bounds.height()).coerceIn(0f, 1f)
             } else {
                 0f
             }
-            onViewportChanged?.invoke(firstVisiblePage, fraction, zoom)
+            onViewportChanged?.invoke(activePage, fraction, zoom)
         }
     }
 
@@ -64,13 +69,67 @@ class PdfReaderView @JvmOverloads constructor(
     /** Text selection changes (TextSelection or null) for the contextual action card. */
     var onSelectionChanged: ((TextSelection?) -> Unit)? = null
 
+    private var lastForwardedHoverTime = Long.MIN_VALUE
+    private var lastForwardedHoverAction = -1
+    private var lastForwardedHoverX = Float.NaN
+    private var lastForwardedHoverY = Float.NaN
+
+    /** Allows an overlay view above the reader to forward unconsumed hover motion events. */
+    fun handleExternalHoverEvent(event: android.view.MotionEvent) {
+        forwardHoverIfNeeded(event)
+    }
+
+    private fun forwardHoverIfNeeded(event: android.view.MotionEvent) {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_HOVER_ENTER,
+            android.view.MotionEvent.ACTION_HOVER_MOVE,
+            android.view.MotionEvent.ACTION_HOVER_EXIT -> {
+                if (
+                    event.eventTime != lastForwardedHoverTime ||
+                    event.actionMasked != lastForwardedHoverAction ||
+                    event.x != lastForwardedHoverX ||
+                    event.y != lastForwardedHoverY
+                ) {
+                    lastForwardedHoverTime = event.eventTime
+                    lastForwardedHoverAction = event.actionMasked
+                    lastForwardedHoverX = event.x
+                    lastForwardedHoverY = event.y
+                    onHoverEvent?.invoke(event)
+                }
+            }
+        }
+    }
+
     override fun dispatchHoverEvent(event: android.view.MotionEvent): Boolean {
-        onHoverEvent?.invoke(event)
+        forwardHoverIfNeeded(event)
         return super.dispatchHoverEvent(event)
+    }
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        forwardHoverIfNeeded(event)
+        if (event.action == android.view.MotionEvent.ACTION_SCROLL && event.metaState and android.view.KeyEvent.META_CTRL_ON != 0) {
+            val delta = event.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
+            if (delta.isFinite() && delta != 0f) {
+                pdfView.zoom = (pdfView.zoom * kotlin.math.exp(delta.coerceIn(-10f, 10f) * 0.12f)).coerceIn(0.25f, 8f)
+                return true
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
     }
 
     init {
+        pdfView.id = R.id.pdf_reader_content
         addView(pdfView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        pdfView.addOnFirstContentLoadListener(object : PdfView.OnFirstContentLoadListener {
+            override fun onFirstContentLoad() {
+                contentLoaded = true
+                pendingPage?.let { pdfView.scrollToPage(it) }
+                pendingZoom?.let { pdfView.zoom = it }
+                pendingPassage?.let { pdfView.scrollToPosition(it) }
+                pendingPage = null
+                pendingZoom = null
+                pendingPassage = null
+            }
+        })
     }
 
     private val selectionListener = object : PdfView.OnSelectionChangedListener {
@@ -80,17 +139,22 @@ class PdfReaderView @JvmOverloads constructor(
     }
 
     fun bind(session: AndroidxPdfSession, navigation: MutablePageNavigationController) {
+        contentLoaded = false
         this.navigation = navigation
         pdfView.pdfDocument = session.engineDocument
         pdfView.addOnViewportChangedListener(viewportListener)
         pdfView.addOnSelectionChangedListener(selectionListener)
         navigation.onGoToPage = { index ->
-            pdfView.scrollToPage(index)
+            scrollToPage(index)
             true
         }
     }
 
     fun unbind() {
+        contentLoaded = false
+        pendingPage = null
+        pendingZoom = null
+        pendingPassage = null
         runCatching { pdfView.removeOnViewportChangedListener(viewportListener) }
         runCatching { pdfView.removeOnSelectionChangedListener(selectionListener) }
         navigation?.onGoToPage = null
@@ -98,28 +162,47 @@ class PdfReaderView @JvmOverloads constructor(
         pdfView.pdfDocument = null
     }
 
+    /** AndroidX owns the viewport state format, including scroll and zoom. Keep it
+     * with the pane's session while adaptive layouts temporarily remove its View. */
+    fun saveViewportState() = android.util.SparseArray<android.os.Parcelable>().also {
+        pdfView.saveHierarchyState(it)
+    }
+
+    fun restoreViewportState(state: android.util.SparseArray<android.os.Parcelable>) {
+        pdfView.restoreHierarchyState(state)
+    }
+
     /** Applies the reading appearance to the live rendered layer. */
     fun setAppearance(appearance: ReadingAppearance) {
+        val gutterColor = appearance.pageTint ?: 0xFFF2F4F8.toInt()
+        setBackgroundColor(gutterColor)
+        setLayerType(LAYER_TYPE_NONE, null)
         val matrix = appearance.toColorMatrix()
         if (matrix == null) {
-            setLayerType(LAYER_TYPE_NONE, null)
+            pdfView.setLayerType(LAYER_TYPE_NONE, null)
         } else {
             val paint = android.graphics.Paint().apply {
                 colorFilter = ColorMatrixColorFilter(matrix)
             }
-            setLayerType(LAYER_TYPE_HARDWARE, paint)
+            pdfView.setLayerType(LAYER_TYPE_HARDWARE, paint)
         }
     }
 
-    fun scrollToPage(pageIndex: Int) = pdfView.scrollToPage(pageIndex)
+    fun scrollToPage(pageIndex: Int) {
+        if (contentLoaded) pdfView.scrollToPage(pageIndex) else pendingPage = pageIndex
+    }
+    fun scrollToPassage(pageIndex: Int, x: Float, y: Float) {
+        val point = PdfPoint(pageIndex, x, y)
+        if (contentLoaded) pdfView.scrollToPosition(point) else pendingPassage = point
+    }
 
     fun setZoom(zoom: Float) {
-        pdfView.zoom = zoom
+        if (contentLoaded) pdfView.zoom = zoom else pendingZoom = zoom
     }
 
     val zoom: Float get() = pdfView.zoom
 
-    val firstVisiblePage: Int get() = pdfView.firstVisiblePage
+    val currentPageIndex: Int get() = navigation?.currentPageIndex?.value ?: pdfView.firstVisiblePage
 
     /** Viewport coordinates → PDF point (page + coordinates), or null off-content. */
     fun viewToPdf(x: Float, y: Float): PdfPoint? = pdfView.viewToPdfPoint(x, y)

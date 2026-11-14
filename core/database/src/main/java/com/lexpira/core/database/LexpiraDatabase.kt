@@ -68,8 +68,9 @@ import com.lexpira.core.database.entity.WordLookupHistoryEntity
         ResearchFtsEntity::class,
         VocabularyCaptureEntity::class,
         WordLookupHistoryEntity::class,
+        com.lexpira.core.database.entity.VocabularyReviewEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class LexpiraDatabase : RoomDatabase() {
@@ -88,6 +89,7 @@ abstract class LexpiraDatabase : RoomDatabase() {
     abstract fun researchFtsDao(): ResearchFtsDao
     abstract fun vocabularyDao(): VocabularyDao
     abstract fun lookupHistoryDao(): LookupHistoryDao
+    abstract fun vocabularyReviewDao(): com.lexpira.core.database.dao.VocabularyReviewDao
 
     companion object {
         const val NAME = "lexpira.db"

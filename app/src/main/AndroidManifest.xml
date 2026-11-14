@@ -1,20 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Only permission used by Lexpira: optional remote AI (EVREN). Reading works offline. -->
+    <!-- Network: optional remote AI, explicit model downloads and opted-in ML Kit SDK diagnostics. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
 
     <application
         android:name=".LexpiraApplication"
         android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Lexpira">
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.shared-pdfs" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_pdf_paths" />
+        </provider>
+        <!-- Manifest-merger removal only: this provider must not initialize before consent. -->
+        <provider android:name="com.google.mlkit.common.internal.MlKitInitProvider" tools:ignore="MissingClass"
+            android:authorities="${applicationId}.mlkitinitprovider" tools:node="remove" />
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

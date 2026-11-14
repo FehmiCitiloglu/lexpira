@@ -58,6 +58,7 @@ class DefaultDictionaryRepository(
     private val formNormalizer: FormNormalizer = FormNormalizer { form, language -> defaultNormalize(form, language) },
     private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
     maxOpenProviders: Int = DEFAULT_MAX_OPEN_PROVIDERS,
+    private val builtInProviders: List<DictionaryDataProvider> = emptyList(),
 ) : DictionaryRepository {
 
     /** Access-ordered LRU of open providers; eldest entry is closed on overflow. */
@@ -94,13 +95,20 @@ class DefaultDictionaryRepository(
                         }
                     }
                 }
+                for (provider in builtInProvidersFor(language)) {
+                    for (candidate in candidates) {
+                        for (entry in provider.entriesFor(candidate)) {
+                            mergeEntry(merged, provider.pack.sourceId, entry)
+                        }
+                    }
+                }
                 AppResult.ok(
                     DictionaryLookup(
                         surfaceForm = surfaceForm,
                         normalizedForm = normalized,
                         lemmas = candidates,
                         entries = merged.values.toList(),
-                        packMissing = packs.isEmpty(),
+                        packMissing = packs.isEmpty() && merged.isEmpty(),
                     ),
                 )
             } catch (e: Exception) {
@@ -120,6 +128,13 @@ class DefaultDictionaryRepository(
                     for (entry in provider.search(query, limit)) {
                         if (out.size >= limit) break
                         if (seen.add(MergeKey(pack.sourceId, entry.id.value))) out += entry
+                    }
+                }
+                for (provider in builtInProvidersFor(language)) {
+                    if (out.size >= limit) break
+                    for (entry in provider.search(query, limit)) {
+                        if (out.size >= limit) break
+                        if (seen.add(MergeKey(provider.pack.sourceId, entry.id.value))) out += entry
                     }
                 }
                 AppResult.ok(out)
@@ -142,6 +157,14 @@ class DefaultDictionaryRepository(
                         }
                     }
                 }
+                for (provider in builtInProvidersFor(language)) {
+                    for (entry in provider.entriesFor(normalizedLemma)) {
+                        for (sense in provider.sensesFor(entry.id)) {
+                            val key = SenseKey(provider.pack.sourceId, sense.sourceSenseId ?: sense.id.value)
+                            if (seen.add(key)) out += sense
+                        }
+                    }
+                }
                 out
             } catch (e: Exception) {
                 // sensesFor has no AppResult channel; an exhausted/corrupt pack must
@@ -151,6 +174,12 @@ class DefaultDictionaryRepository(
         }
 
     // ---- pack selection & provider pooling --------------------------------
+
+    private fun builtInProvidersFor(language: String): List<DictionaryDataProvider> =
+        builtInProviders.filter { provider ->
+            provider.pack.sourceLanguage.equals(language, ignoreCase = true) ||
+                provider.pack.targetLanguage?.equals(language, ignoreCase = true) == true
+        }
 
     /** Installed packs whose source OR target language matches [language]. */
     private suspend fun packsFor(language: String): List<DictionaryPack> {

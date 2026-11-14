@@ -1,3 +1,5 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -13,19 +15,41 @@ android {
         applicationId = "com.lexpira"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0-phase1"
+        versionCode = 5
+        versionName = "0.5.0-beta1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+        create("smoke") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".smoke"
+            versionNameSuffix = "-smoke"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+
+    val uploadVariables = listOf("LEXPIRA_UPLOAD_KEYSTORE", "LEXPIRA_UPLOAD_STORE_PASSWORD", "LEXPIRA_UPLOAD_KEY_ALIAS", "LEXPIRA_UPLOAD_KEY_PASSWORD")
+    val configuredUploadVariables = uploadVariables.count { providers.environmentVariable(it).isPresent }
+    require(configuredUploadVariables == 0 || configuredUploadVariables == uploadVariables.size) { "Configure all LEXPIRA_UPLOAD signing variables together." }
+    val uploadStore = providers.environmentVariable("LEXPIRA_UPLOAD_KEYSTORE").orNull
+    if (uploadStore != null) {
+        val upload = signingConfigs.create("upload") {
+            storeFile = file(uploadStore)
+            storePassword = providers.environmentVariable("LEXPIRA_UPLOAD_STORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("LEXPIRA_UPLOAD_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("LEXPIRA_UPLOAD_KEY_PASSWORD").get()
+        }
+        buildTypes.getByName("release").signingConfig = upload
     }
 
     compileOptions {
@@ -40,6 +64,35 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+}
+
+// Inventory is regenerated from the resolved graph. The release gate prevents a
+// newly added SDK from being omitted from the bundled third-party notice report.
+val releaseInventory = layout.buildDirectory.file("reports/dependencies/release-runtime.txt")
+val exportReleaseDependencyInventory = tasks.register("exportReleaseDependencyInventory") {
+    outputs.file(releaseInventory)
+    outputs.upToDateWhen { false }
+    doLast {
+        val modules = configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.allComponents
+            .mapNotNull { it.id as? ModuleComponentIdentifier }.map { "${it.group}:${it.module}:${it.version}" }.sorted()
+        releaseInventory.get().asFile.apply { parentFile.mkdirs(); writeText(modules.joinToString("\n", postfix = "\n")) }
+    }
+}
+val verifyReleaseNotices = tasks.register("verifyReleaseNotices") {
+    dependsOn(exportReleaseDependencyInventory)
+    doLast {
+        val notice = file("src/main/assets/legal/third-party.txt")
+        check(notice.isFile) { "Generate notices with tools/release/build_notices.py before release." }
+        val declared = notice.readLines().filter { it.startsWith("Coordinate: ") }.map { it.removePrefix("Coordinate: ") }.toSet()
+        check(declared == releaseInventory.get().asFile.readLines().filter { it.isNotBlank() }.toSet()) {
+            "Dependency notices are stale. Regenerate tools/release/build_notices.py from the release inventory."
+        }
+        check("Unresolved license metadata: 0" in notice.readText()) { "Resolve missing license metadata before release." }
+        check("Copyleft metadata flags: 0" in notice.readText()) { "Review flagged license terms before release." }
+    }
+}
+tasks.configureEach {
+    if (name == "mergeReleaseAssets" || name == "mergeSmokeAssets") dependsOn(verifyReleaseNotices)
 }
 kotlin {
     compilerOptions {
@@ -61,6 +114,8 @@ dependencies {
     implementation(project(":feature:library"))
     implementation(project(":feature:reader"))
     implementation(project(":feature:research"))
+    implementation(project(":feature:dictionary"))
+    implementation(project(":core:dictionary"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:ai-settings"))
 
@@ -68,6 +123,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.activity.compose)

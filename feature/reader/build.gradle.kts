@@ -23,6 +23,7 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 kotlin {
@@ -33,7 +34,10 @@ kotlin {
 
 dependencies {
     implementation(project(":core:common"))
+    implementation(libs.androidx.core.ktx)
     implementation(project(":core:annotation"))
+    implementation(project(":core:dictionary"))
+    implementation(project(":feature:dictionary"))
     implementation(project(":core:designsystem"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -52,8 +56,12 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.compose.ui.test.manifest)
     implementation(project(":core:document"))
     implementation(project(":core:database"))
+    implementation(libs.room.runtime)
     implementation(project(":core:pdf"))
     implementation(project(":core:input"))
     implementation(project(":core:ai:api"))
