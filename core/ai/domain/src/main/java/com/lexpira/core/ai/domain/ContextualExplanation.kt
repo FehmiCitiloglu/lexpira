@@ -25,6 +25,43 @@ data class ContextualExplanation(
     val responseLanguage: String?,
 )
 
+data class TextSummaryRequest(
+    val selectedText: String,
+    val targetLanguage: String?,
+    val providerId: String,
+    val modelId: String?,
+)
+
+data class TextSummaryResult(
+    val summaryText: String,
+    val modelId: String,
+    val fromCache: Boolean,
+    val usage: AIUsageRecord?,
+    val responseLanguage: String?,
+)
+
+object SummaryPromptBuilder {
+
+    val SYSTEM_PROMPT: String = """
+You are a concise academic reading assistant. Summarize the provided excerpt clearly and accurately.
+
+Rules:
+1. Capture the main thesis, core mechanism, and key findings in the excerpt.
+2. Never invent citations, statistics, or claims absent from the excerpt.
+3. Keep the summary short (3-5 crisp sentences or bullet lines).
+4. Respond only with plain summary text, without HTML or markdown code blocks.
+""".trimIndent()
+
+    fun buildUserPrompt(request: TextSummaryRequest): String {
+        val target = request.targetLanguage ?: "the same language as the excerpt"
+        return buildString {
+            append("Answer language: ").appendLine(target)
+            appendLine("Excerpt:")
+            appendLine(request.selectedText.trim())
+        }
+    }
+}
+
 /**
  * Builds the prompt for a contextual explanation. The model is instructed to:
  * - explain the meaning of the word in the given sentence first,

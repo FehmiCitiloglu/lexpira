@@ -1,4 +1,5 @@
 <resources>
     <color name="lexpira_window_background">#FFFBFE</color>
     <color name="ic_launcher_background">#1B2A4A</color>
+    <color name="lexpira_selection_handle">#5E9BFF</color>
 </resources>

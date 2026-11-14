@@ -133,6 +133,69 @@ class HoverWordPipelineTest {
         // No crash, no output after disposal.
     }
 
+    @Test
+    fun `pinned popup survives hover move and hover exit until unpinned or stroke starts`() = runTest {
+        var resolveCalls = 0
+        val pipeline = pipeline(this) { x, _ ->
+            resolveCalls++
+            HoverWordResult.Candidate("founding", "Every founding team learns.", x, 100f)
+        }
+        pipeline.outputs.test {
+            pipeline.onEvent(hoverEnter(time = 0L))
+            advanceTimeBy(350L)
+            runCurrent()
+            assertEquals(1, resolveCalls)
+            assertTrue(awaitItem() is HoverWordPipeline.Output.PopupRequested)
+
+            pipeline.setPopupPinned(true)
+            assertTrue(pipeline.isPopupPinned)
+
+            // Moving stylus down toward the popup card or briefly exiting hover must NOT dismiss or re-lookup.
+            pipeline.onEvent(hoverMove(time = 400L, x = 250f, y = 320f))
+            advanceTimeBy(350L)
+            runCurrent()
+            pipeline.onEvent(
+                StylusEvent(
+                    type = StylusEvent.Type.HOVER_EXIT,
+                    x = 250f,
+                    y = 320f,
+                    eventTimeMillis = 800L,
+                    toolKind = StylusToolKind.STYLUS,
+                )
+            )
+            advanceTimeBy(350L)
+            runCurrent()
+            assertEquals(1, resolveCalls)
+            expectNoEvents()
+
+            // Explicit dismissPopup unpins and emits PopupDismissed.
+            pipeline.dismissPopup()
+            org.junit.Assert.assertFalse(pipeline.isPopupPinned)
+            assertTrue(awaitItem() is HoverWordPipeline.Output.PopupDismissed)
+
+            // Re-hover, pin, then start a stylus stroke -> must unpin and dismiss immediately.
+            pipeline.onEvent(hoverEnter(time = 1200L))
+            advanceTimeBy(350L)
+            runCurrent()
+            assertTrue(awaitItem() is HoverWordPipeline.Output.PopupRequested)
+            pipeline.setPopupPinned(true)
+            pipeline.onEvent(
+                StylusEvent(
+                    type = StylusEvent.Type.DOWN,
+                    x = 50f,
+                    y = 50f,
+                    eventTimeMillis = 1250L,
+                    toolKind = StylusToolKind.STYLUS,
+                    pressure = 0.5f,
+                )
+            )
+            org.junit.Assert.assertFalse(pipeline.isPopupPinned)
+            assertTrue(awaitItem() is HoverWordPipeline.Output.PopupDismissed)
+            cancelAndIgnoreRemainingEvents()
+        }
+        pipeline.dispose()
+    }
+
     private fun pipeline(
         scope: TestScope,
         resolver: suspend (Float, Float) -> HoverWordResult,

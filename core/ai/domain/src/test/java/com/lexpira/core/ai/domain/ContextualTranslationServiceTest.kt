@@ -57,9 +57,31 @@ class ContextualTranslationServiceTest {
         assertTrue(TranslationPrompt.payload(bounded).contains("\\\""))
         assertTrue(TranslationPrompt.SYSTEM.contains("untrusted"))
     }
-    @Test fun `malformed and oversized model output cannot enter vocabulary`() {
+    @Test
+    fun `malformed and oversized model output cannot enter vocabulary`() {
         listOf("not json", valid + " extra", "x".repeat(9000), valid.replace("banka", "")).forEach {
             assertTrue(runCatching { TranslationPrompt.parse(it, request) }.isFailure)
         }
+    }
+
+    @Test
+    fun `live llm output with think tags markdown fence extra keys and lowercase certainty is parsed`() = runTest {
+        val noisy = """
+            <think>Analyzing academic context</think>
+            ```json
+            {
+              "wordMeaning": "banka kurumu",
+              "sentenceTranslation": "Banka borc verdi.",
+              "selectedSenseId": "",
+              "certainty": "likely",
+              "notes": "ignored extra key"
+            }
+            ```
+        """.trimIndent()
+        val (service, _, _) = setup(text = noisy)
+        val ok = (service.translate(request, "doc", true) as AppResult.Ok).value
+        assertEquals("banka kurumu", ok.interpretation.wordMeaning)
+        assertEquals("LIKELY", ok.interpretation.certainty)
+        assertNull(ok.interpretation.selectedSenseId)
     }
 }

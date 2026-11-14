@@ -1,10 +1,14 @@
 package com.lexpira.core.pdf
 
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import com.lexpira.core.document.ReadingAppearance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -96,5 +100,23 @@ class PdfHoverDispatchTest {
 
         view.setAppearance(ReadingAppearance.byId(ReadingAppearance.ID_ORIGINAL))
         assertEquals(View.LAYER_TYPE_NONE, pdfChild.layerType)
+    }
+
+    @Test
+    fun `startActionModeForChild suppresses native floating selection menu when enabled`() {
+        val view = PdfReaderView(RuntimeEnvironment.getApplication())
+        val child = view.getChildAt(0)
+        assertNotNull(child)
+
+        val callback = object : ActionMode.Callback {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = true
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = false
+            override fun onDestroyActionMode(mode: ActionMode) = Unit
+        }
+
+        view.suppressNativeSelectionMenu = true
+        assertNull(view.startActionModeForChild(child, callback, ActionMode.TYPE_FLOATING))
+        assertNull(view.startActionModeForChild(child, callback))
     }
 }

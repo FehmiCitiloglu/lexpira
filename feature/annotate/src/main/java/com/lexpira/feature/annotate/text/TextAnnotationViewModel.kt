@@ -82,6 +82,7 @@ class TextAnnotationViewModel @Inject constructor(
         val threads: List<CommentThread> = emptyList(),
         val tags: List<Tag> = emptyList(),
         val selection: SelectionSnapshot? = null,
+        val isExpandingSelection: Boolean = false,
         val activeThreadId: String? = null,
         val message: String? = null,
         val canUndo: Boolean = false,
@@ -119,12 +120,22 @@ class TextAnnotationViewModel @Inject constructor(
     private var documentId: String? = null
     private var documentRevision: Int = 0
     private var observeJob: Job? = null
+    private var captureJob: Job? = null
+    private var expandJob: Job? = null
+    private var rangeDragJob: Job? = null
+    @Volatile
+    private var latestRangeDragRequest: Pair<suspend () -> Pair<String, List<SelectionRegion>>?, suspend (Int) -> String?>? = null
+    private var selectionGeneration: Long = 0L
 
     fun onDocumentOpened(documentId: String, documentRevision: Int = 0) {
         if (this.documentId == documentId) return
         this.documentId = documentId
         this.documentRevision = documentRevision
         history.clear()
+        captureJob?.cancel()
+        expandJob?.cancel()
+        rangeDragJob?.cancel()
+        latestRangeDragRequest = null
         observeJob?.cancel()
         observeJob = viewModelScope.launch {
             val id = DocumentId(documentId)
@@ -159,63 +170,141 @@ class TextAnnotationViewModel @Inject constructor(
         pageTextProvider: suspend (Int) -> String?,
     ) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || regions.isEmpty()) {
-            _uiState.update { it.copy(selection = null) }
+        val sortedRegions = regions.sortedBy { it.pageIndex }
+        if (trimmed.isEmpty() || sortedRegions.isEmpty()) {
+            clearSelection()
             return
         }
-        viewModelScope.launch {
-            val segments = withContext(Dispatchers.Default) {
-                regions.mapNotNull { region ->
-                    val pageText = pageTextProvider(region.pageIndex) ?: trimmed
-                    val start = pageText.indexOf(trimmed)
-                    if (start >= 0) {
-                        SelectedPageSegment(
-                            pageIndex = region.pageIndex,
-                            pageText = pageText,
-                            startOffset = start,
-                            endOffset = start + trimmed.length,
-                            quads = region.quads,
-                            prefixText = pageText.substring(
-                                (start - DocumentTextAnchor.CONTEXT_CHARS).coerceAtLeast(0),
-                                start,
-                            ),
-                            suffixText = pageText.substring(
-                                start + trimmed.length,
-                                (start + trimmed.length + DocumentTextAnchor.CONTEXT_CHARS)
-                                    .coerceAtMost(pageText.length),
-                            ),
-                        )
-                    } else {
-                        // Offsets unknown (engine tokenization differs): anchor on the
-                        // selection text itself; resolution re-binds it by quote.
-                        SelectedPageSegment(
-                            pageIndex = region.pageIndex,
-                            pageText = trimmed,
-                            startOffset = 0,
-                            endOffset = trimmed.length,
-                            quads = region.quads,
-                            prefixText = "",
-                            suffixText = "",
-                        )
+        val token = ++selectionGeneration
+        captureJob?.cancel()
+        captureJob = viewModelScope.launch {
+            val snapshot = buildSelectionSnapshot(trimmed, sortedRegions, pageTextProvider)
+            if (token != selectionGeneration) return@launch
+            _uiState.update { it.copy(selection = snapshot, isExpandingSelection = false) }
+        }
+    }
+
+    /**
+     * Coalesced latest-wins selection range update for live teardrop-handle or
+     * stylus range dragging so 120Hz input never queues stale IPC selection requests.
+     */
+    fun updateSelectionRangeCoalesced(
+        resolver: suspend () -> Pair<String, List<SelectionRegion>>?,
+        pageTextProvider: suspend (Int) -> String?,
+    ) {
+        val token = selectionGeneration
+        latestRangeDragRequest = resolver to pageTextProvider
+        if (rangeDragJob?.isActive == true) return
+        rangeDragJob = viewModelScope.launch {
+            while (token == selectionGeneration) {
+                val req = latestRangeDragRequest ?: break
+                latestRangeDragRequest = null
+                val resolved = req.first.invoke()
+                if (token != selectionGeneration) break
+                if (resolved != null) {
+                    val trimmed = resolved.first.trim()
+                    val sorted = resolved.second.sortedBy { it.pageIndex }
+                    if (trimmed.isNotEmpty() && sorted.isNotEmpty()) {
+                        val snapshot = buildSelectionSnapshot(trimmed, sorted, req.second)
+                        if (token == selectionGeneration) {
+                            _uiState.update { it.copy(selection = snapshot) }
+                        }
                     }
                 }
-            }
-            val anchor = runCatching {
-                anchorBuilder.build(
-                    documentId = DocumentId(documentId ?: return@runCatching null),
-                    documentRevision = documentRevision,
-                    segments = segments,
-                    extractionMethod = ExtractionMethod.EMBEDDED_PDF_TEXT,
-                )
-            }.getOrNull()
-            _uiState.update {
-                it.copy(selection = SelectionSnapshot(trimmed, regions, anchor))
             }
         }
     }
 
+    /**
+     * Expands the current selection asynchronously (next word / sentence / paragraph)
+     * without losing existing geometry if expansion cannot resolve.
+     */
+    fun expandSelection(
+        expandBlock: suspend (SelectionSnapshot) -> Pair<String, List<SelectionRegion>>?,
+        pageTextProvider: suspend (Int) -> String?,
+    ) {
+        val current = _uiState.value.selection ?: return
+        val token = ++selectionGeneration
+        captureJob?.cancel()
+        expandJob?.cancel()
+        _uiState.update { it.copy(isExpandingSelection = true) }
+        expandJob = viewModelScope.launch {
+            try {
+                val expanded = expandBlock(current)
+                if (token != selectionGeneration || expanded == null) return@launch
+                val trimmed = expanded.first.trim()
+                val sorted = expanded.second.sortedBy { it.pageIndex }
+                if (trimmed.isEmpty() || sorted.isEmpty()) return@launch
+                val snapshot = buildSelectionSnapshot(trimmed, sorted, pageTextProvider)
+                if (token != selectionGeneration) return@launch
+                _uiState.update { it.copy(selection = snapshot) }
+            } finally {
+                if (token == selectionGeneration) {
+                    _uiState.update { it.copy(isExpandingSelection = false) }
+                }
+            }
+        }
+    }
+
+    private suspend fun buildSelectionSnapshot(
+        trimmed: String,
+        regions: List<SelectionRegion>,
+        pageTextProvider: suspend (Int) -> String?,
+    ): SelectionSnapshot {
+        val segments = withContext(Dispatchers.Default) {
+            regions.map { region ->
+                val pageText = pageTextProvider(region.pageIndex) ?: trimmed
+                val start = pageText.indexOf(trimmed)
+                if (start >= 0) {
+                    SelectedPageSegment(
+                        pageIndex = region.pageIndex,
+                        pageText = pageText,
+                        startOffset = start,
+                        endOffset = start + trimmed.length,
+                        quads = region.quads,
+                        prefixText = pageText.substring(
+                            (start - DocumentTextAnchor.CONTEXT_CHARS).coerceAtLeast(0),
+                            start,
+                        ),
+                        suffixText = pageText.substring(
+                            start + trimmed.length,
+                            (start + trimmed.length + DocumentTextAnchor.CONTEXT_CHARS)
+                                .coerceAtMost(pageText.length),
+                        ),
+                    )
+                } else {
+                    // Offsets unknown (engine tokenization differs): anchor on the
+                    // selection text itself; resolution re-binds it by quote.
+                    SelectedPageSegment(
+                        pageIndex = region.pageIndex,
+                        pageText = trimmed,
+                        startOffset = 0,
+                        endOffset = trimmed.length,
+                        quads = region.quads,
+                        prefixText = "",
+                        suffixText = "",
+                    )
+                }
+            }
+        }
+        val anchor = runCatching {
+            anchorBuilder.build(
+                documentId = DocumentId(documentId ?: return@runCatching null),
+                documentRevision = documentRevision,
+                segments = segments,
+                extractionMethod = ExtractionMethod.EMBEDDED_PDF_TEXT,
+            )
+        }.getOrNull()
+        return SelectionSnapshot(trimmed, regions, anchor)
+    }
+
     fun clearSelection() {
-        _uiState.update { it.copy(selection = null) }
+        ++selectionGeneration
+        captureJob?.cancel()
+        expandJob?.cancel()
+        rangeDragJob?.cancel()
+        latestRangeDragRequest = null
+        _uiState.update { it.copy(selection = null, isExpandingSelection = false) }
     }
 
     // ---- create operations -----------------------------------------------------

@@ -30,6 +30,31 @@ object EvrenConfig {
     const val HEADER_RATELIMIT_REMAINING_REQUESTS = "X-RateLimit-Remaining-Requests"
     const val HEADER_RATELIMIT_REMAINING_TOKENS = "X-RateLimit-Remaining-Tokens"
     const val HEADER_DAILY_REMAINING_TOKENS = "X-Evren-Daily-Remaining-Tokens"
+
+    /** Models discontinued by EVREN that should automatically route to `auto`. */
+    val RETIRED_MODEL_IDS = setOf(
+        "mimo-v2.6-pro",
+        "xiaomi/mimo-v2.6-pro",
+        "deepseek-v4-flash",
+        "deepseek-ai/deepseek-v4-flash",
+    )
+
+    val CHAT_TASKS = setOf("chat", "vision_chat", "completion", "instruct")
+    val NON_CHAT_TASKS = setOf(
+        "ocr",
+        "embedding",
+        "embeddings",
+        "rerank",
+        "reranking",
+        "stt",
+        "asr",
+        "transcription",
+        "audio_transcription",
+        "speech",
+        "tts",
+        "guard",
+        "decision",
+    )
 }
 
 @Serializable
@@ -47,6 +72,8 @@ data class EvrenModelEntry(
     val task: String? = null,
     val modalities: List<String>? = null,
     val pricing: EvrenPricing? = null,
+    @SerialName("context_length") val contextLength: Int? = null,
+    @SerialName("max_output_tokens") val maxOutputTokens: Int? = null,
 )
 
 @Serializable
@@ -64,6 +91,8 @@ data class EvrenChatRequest(
     @SerialName("max_tokens") val maxTokens: Int? = null,
     val temperature: Double? = null,
     val stream: Boolean = false,
+    /** Disables chain-of-thought reasoning budget on thinking-capable chat models by default. */
+    val thinking: Boolean = false,
 )
 
 @Serializable
@@ -87,7 +116,12 @@ data class EvrenChoice(
 )
 
 @Serializable
-data class EvrenResponseMessage(val role: String? = null, val content: String? = null)
+data class EvrenResponseMessage(
+    val role: String? = null,
+    val content: String? = null,
+    val reasoning: String? = null,
+    @SerialName("reasoning_content") val reasoningContent: String? = null,
+)
 
 @Serializable
 data class EvrenUsage(
@@ -106,6 +140,16 @@ data class EvrenError(
     val type: String? = null,
     val param: String? = null,
     val code: String? = null,
+    val evren: EvrenErrorExtension? = null,
+)
+
+@Serializable
+data class EvrenErrorExtension(
+    @SerialName("alternative_model") val alternativeModel: String? = null,
+    @SerialName("suggested_models") val suggestedModels: List<String> = emptyList(),
+    @SerialName("resets_at") val resetsAt: String? = null,
+    @SerialName("concurrency_limit") val concurrencyLimit: Int? = null,
+    @SerialName("terms_version") val termsVersion: Int? = null,
 )
 
 @Serializable
@@ -142,5 +186,6 @@ object EvrenErrorCodes {
     const val TERMS_NOT_ACCEPTED = "terms_not_accepted"
     const val ENDPOINT_MISMATCH = "endpoint_mismatch"
     const val MODEL_CAPACITY_EXHAUSTED = "model_capacity_exhausted"
+    const val MODEL_NOT_FOUND = "model_not_found"
     const val UNAUTHORIZED = "unauthorized"
 }

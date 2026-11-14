@@ -20,6 +20,7 @@ class PdfViewInkBridge(
     }
 
     override fun pageToViewport(pageIndex: Int, pageX: Float, pageY: Float): InkPagePoint {
+        if (!readerView.isPageVisible(pageIndex)) return InkPagePoint(pageX, pageY)
         val point = readerView.pdfToView(PdfPoint(pageIndex, pageX, pageY))
             ?: return InkPagePoint(pageX, pageY)
         return InkPagePoint(point.x, point.y)
@@ -33,6 +34,9 @@ class PdfViewInkBridge(
      * exact for the engine's per-page scale+translate layout.
      */
     fun pageTransform(pageIndex: Int): InkAffineTransform? {
+        // Off-screen pages can still report uninitialized pageTops=0 in SinglePageLayoutStrategy,
+        // so only emit transforms for pages currently laid out in the visible window.
+        if (!readerView.isPageVisible(pageIndex)) return null
         val a = readerView.pdfToView(PdfPoint(pageIndex, 0f, 0f)) ?: return null
         val b = readerView.pdfToView(PdfPoint(pageIndex, 100f, 100f)) ?: return null
         return InkAffineTransform.fromAnchors(

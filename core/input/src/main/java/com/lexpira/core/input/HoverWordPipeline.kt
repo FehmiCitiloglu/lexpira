@@ -58,21 +58,45 @@ class HoverWordPipeline(
     private var lookupJob: Job? = null
     private var target: Pair<Float, Float>? = null
     private var generation = 0L
+    @Volatile
+    private var popupPinned = false
+
+    val isPopupPinned: Boolean get() = popupPinned
+
+    /** Pins or unpins the active hover popup while the stylus/pointer is over the popup card. */
+    fun setPopupPinned(pinned: Boolean) {
+        popupPinned = pinned
+        if (pinned) {
+            ++generation
+            lookupJob?.cancel()
+            lookupJob = null
+        }
+    }
 
     fun onEvent(event: StylusEvent) {
         val effects = gestureController.onEvent(event)
         for (effect in effects) {
             when (effect) {
-                is StylusGestureController.Effect.HoverSessionStarted -> { dismiss(); scheduleLookup(effect.x, effect.y) }
-                is StylusGestureController.Effect.HoverMoved -> {
-                    val previous = target
-                    if (previous == null || kotlin.math.hypot(effect.x - previous.first, effect.y - previous.second) > movementTolerancePx) {
-                        dismiss()
+                is StylusGestureController.Effect.HoverSessionStarted -> {
+                    if (!popupPinned) {
                         scheduleLookup(effect.x, effect.y)
                     }
                 }
-                is StylusGestureController.Effect.HoverSessionEnded -> dismiss()
-                is StylusGestureController.Effect.StrokeStarted -> dismiss()
+                is StylusGestureController.Effect.HoverMoved -> {
+                    if (!popupPinned) {
+                        val previous = target
+                        if (previous == null || kotlin.math.hypot(effect.x - previous.first, effect.y - previous.second) > movementTolerancePx) {
+                            scheduleLookup(effect.x, effect.y)
+                        }
+                    }
+                }
+                is StylusGestureController.Effect.HoverSessionEnded -> {
+                    if (!popupPinned) dismiss()
+                }
+                is StylusGestureController.Effect.StrokeStarted -> {
+                    popupPinned = false
+                    dismiss()
+                }
                 is StylusGestureController.Effect.StrokeEnded -> Unit
                 is StylusGestureController.Effect.StrokeProgress -> Unit
                 is StylusGestureController.Effect.InputRejected -> Unit
@@ -81,7 +105,10 @@ class HoverWordPipeline(
     }
 
     /** Explicit user dismissal (e.g. tapping outside the popup). */
-    fun dismissPopup() = dismiss()
+    fun dismissPopup() {
+        popupPinned = false
+        dismiss()
+    }
 
     /** Cancels in-flight work; call on lifecycle teardown or document close. */
     fun dispose() {

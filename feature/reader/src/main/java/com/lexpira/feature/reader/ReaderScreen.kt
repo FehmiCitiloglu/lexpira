@@ -1,9 +1,11 @@
 package com.lexpira.feature.reader
 
 import android.view.MotionEvent
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.verticalScroll
@@ -12,7 +14,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.material.icons.filled.MoreVert
@@ -41,11 +49,14 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.List as ListIcon
 import androidx.compose.material.icons.filled.MenuBook as MenuBookIcon
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +91,7 @@ import com.lexpira.core.ink.InkToolStateMachine
 import com.lexpira.core.pdf.PdfViewInkBridge
 import com.lexpira.feature.annotate.AnnotationToolbar
 import com.lexpira.feature.annotate.AnnotationViewModel
+import com.lexpira.feature.annotate.text.ActiveSelectionOverlay
 import com.lexpira.feature.annotate.text.CommentComposerSheet
 import com.lexpira.feature.annotate.text.CommentThreadCard
 import com.lexpira.feature.annotate.text.CommentMarkerLayer
@@ -94,6 +106,8 @@ import com.lexpira.core.input.HoverWordResult
 import com.lexpira.core.input.StylusEvent
 import com.lexpira.core.pdf.AndroidxPdfSession
 import com.lexpira.core.pdf.PdfReaderView
+import com.lexpira.core.pdf.ResolvedSelectionResult
+import com.lexpira.core.pdf.SelectionExpandMode
 import com.lexpira.feature.dictionary.DictionaryViewModel
 import com.lexpira.feature.dictionary.DictionarySheet
 import com.lexpira.feature.dictionary.DictionaryLanguageActions
@@ -119,6 +133,7 @@ fun ReaderScreen(
     onOpenSplit: () -> Unit = {},
     paneFocusRequester: FocusRequester? = null,
     onActivatePane: () -> Unit = {},
+    onOpenAiSettings: () -> Unit = onOpenSettings,
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -136,18 +151,21 @@ fun ReaderScreen(
     var showShortcuts by remember { mutableStateOf(false) }
     var shareConfirmation by remember { mutableStateOf(false) }
     var paneSize by remember { mutableStateOf(IntSize.Zero) }
+    var readerBoxSize by remember { mutableStateOf(IntSize.Zero) }
+    var hoverCardSize by remember { mutableStateOf(IntSize.Zero) }
+    var hoverCardBounds by remember { mutableStateOf<Rect?>(null) }
+    var isPointerInHoverCard by remember { mutableStateOf(false) }
+    var sawHoverExitWhilePopupOpen by remember { mutableStateOf(false) }
+    var hoverHoldUntilMs by remember { mutableStateOf(0L) }
     var showOcr by remember { mutableStateOf(false) }
     var hoverPreview by remember { mutableStateOf<ReaderViewModel.HoverLexicalPreview?>(null) }
     var hoverSaved by remember { mutableStateOf(false) }
     val hoverAllowed by viewModel.hoverPreference.collectAsState()
     val screen = androidx.compose.ui.platform.LocalConfiguration.current
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val hoverMaxX = with(density) { ((if (paneSize.width > 0) paneSize.width.toDp() else screen.screenWidthDp.dp) - 360.dp).toPx().toInt().coerceAtLeast(8) }
-    val hoverMaxY = with(density) { ((if (paneSize.height > 0) paneSize.height.toDp() else screen.screenHeightDp.dp) - 420.dp).toPx().toInt().coerceAtLeast(8) }
     val scope = rememberCoroutineScope()
     val annotationViewModel: AnnotationViewModel = hiltViewModel()
     val annotationState by annotationViewModel.uiState.collectAsState()
-    val latestStrokes by rememberUpdatedState(annotationState.strokes)
     val textAnnotationViewModel: TextAnnotationViewModel = hiltViewModel()
     val textState by textAnnotationViewModel.uiState.collectAsState()
     var inkOverlay by remember { mutableStateOf<InkOverlayView?>(null) }
@@ -157,6 +175,8 @@ fun ReaderScreen(
     var showCommentComposer by remember { mutableStateOf(false) }
     var showMarginPanel by remember { mutableStateOf(false) }
     var viewportTick by remember { mutableStateOf(0) }
+    var isDraggingSelection by remember { mutableStateOf(false) }
+    var selectionToolbarSize by remember { mutableStateOf(IntSize.Zero) }
 
     var readerView by remember { mutableStateOf<PdfReaderView?>(null) }
     var sessionRef by remember { mutableStateOf<AndroidxPdfSession?>(null) }
@@ -178,13 +198,21 @@ fun ReaderScreen(
             },
         )
     }
+    fun clearHoverState() {
+        pipeline.dismissPopup()
+        hoverPopup = null
+        hoverPreview = null
+        hoverSaved = false
+        hoverCardBounds = null
+        isPointerInHoverCard = false
+        sawHoverExitWhilePopupOpen = false
+    }
     fun setReaderMode(mode: ReaderMode) {
         viewModel.setReaderMode(mode)
         if (mode == ReaderMode.READ) {
             annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
             textAnnotationViewModel.clearSelection(); dictionaryViewModel.dismiss()
-            showMarginPanel = false; showCommentComposer = false; pipeline.dismissPopup()
-            hoverPopup = null; hoverPreview = null; hoverSaved = false
+            showMarginPanel = false; showCommentComposer = false; clearHoverState()
         } else if (showPenDock) {
             annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
         }
@@ -197,13 +225,37 @@ fun ReaderScreen(
             ReaderCommand.ZOOM_IN -> readerView?.let { it.setZoom((it.zoom * 1.2f).coerceAtMost(8f)) }
             ReaderCommand.ZOOM_OUT -> readerView?.let { it.setZoom((it.zoom / 1.2f).coerceAtLeast(0.25f)) }
             ReaderCommand.FIT_PAGE -> readerView?.setZoom(1f)
-            ReaderCommand.UNDO -> if (readerMode == ReaderMode.STUDY) { if (annotationState.mode == InkToolStateMachine.InkMode.WRITE) annotationViewModel.undo() else textAnnotationViewModel.undo() }
-            ReaderCommand.REDO -> if (readerMode == ReaderMode.STUDY) { if (annotationState.mode == InkToolStateMachine.InkMode.WRITE) annotationViewModel.redo() else textAnnotationViewModel.redo() }
+            ReaderCommand.UNDO -> if (readerMode == ReaderMode.STUDY) {
+                if (annotationState.mode != InkToolStateMachine.InkMode.READ) {
+                    when {
+                        annotationState.canUndo -> annotationViewModel.undo()
+                        textState.canUndo -> textAnnotationViewModel.undo()
+                    }
+                } else {
+                    when {
+                        textState.canUndo -> textAnnotationViewModel.undo()
+                        annotationState.canUndo -> annotationViewModel.undo()
+                    }
+                }
+            }
+            ReaderCommand.REDO -> if (readerMode == ReaderMode.STUDY) {
+                if (annotationState.mode != InkToolStateMachine.InkMode.READ) {
+                    when {
+                        annotationState.canRedo -> annotationViewModel.redo()
+                        textState.canRedo -> textAnnotationViewModel.redo()
+                    }
+                } else {
+                    when {
+                        textState.canRedo -> textAnnotationViewModel.redo()
+                        annotationState.canRedo -> annotationViewModel.redo()
+                    }
+                }
+            }
             ReaderCommand.STUDY -> setReaderMode(if (readerMode == ReaderMode.READ) ReaderMode.STUDY else ReaderMode.READ)
             ReaderCommand.SHORTCUTS -> showShortcuts = true
             ReaderCommand.ESCAPE -> {
                 showSearch = false; showMarginPanel = false; dictionaryViewModel.dismiss(); viewModel.dismissExplanation()
-                textAnnotationViewModel.clearSelection(); pipeline.dismissPopup(); hoverPopup = null
+                textAnnotationViewModel.clearSelection(); clearHoverState()
                 annotationViewModel.setMode(InkToolStateMachine.InkMode.READ); inkOverlay?.cancelActiveWork()
             }
         }
@@ -236,7 +288,12 @@ fun ReaderScreen(
         if (annotationState.mode == InkToolStateMachine.InkMode.ERASE ||
             annotationState.mode == InkToolStateMachine.InkMode.LASSO
         ) {
-            pipeline.dismissPopup(); hoverPopup = null; hoverPreview = null; hoverSaved = false
+            clearHoverState()
+        }
+    }
+    LaunchedEffect(hoverAllowed) {
+        if (!hoverAllowed) {
+            clearHoverState()
         }
     }
 
@@ -252,6 +309,7 @@ fun ReaderScreen(
         pipeline.outputs.collectLatest { output ->
             when (output) {
                 is HoverWordPipeline.Output.PopupRequested -> {
+                    sawHoverExitWhilePopupOpen = false
                     hoverPopup = output.result
                     hoverPreview = null
                     hoverSaved = false
@@ -260,11 +318,24 @@ fun ReaderScreen(
                     catch (_: Exception) { hoverPreview = null }
                 }
                 HoverWordPipeline.Output.PopupDismissed -> {
-                    kotlinx.coroutines.delay(450)
-                    hoverPopup = null
-                    hoverPreview = null
-                    hoverSaved = false
+                    sawHoverExitWhilePopupOpen = true
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(hoverPopup, isPointerInHoverCard, sawHoverExitWhilePopupOpen, hoverHoldUntilMs) {
+        val active = hoverPopup ?: return@LaunchedEffect
+        pipeline.setPopupPinned(isPointerInHoverCard)
+        if (!isPointerInHoverCard && sawHoverExitWhilePopupOpen) {
+            val remainingHold = (hoverHoldUntilMs - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+            kotlinx.coroutines.delay(maxOf(1400L, remainingHold))
+            if (hoverPopup == active && !isPointerInHoverCard && SystemClock.uptimeMillis() >= hoverHoldUntilMs) {
+                hoverPopup = null
+                hoverPreview = null
+                hoverSaved = false
+                hoverCardBounds = null
+                sawHoverExitWhilePopupOpen = false
             }
         }
     }
@@ -305,6 +376,13 @@ fun ReaderScreen(
                 },
                 actions = {
                     val readyAppearance = (state as? ReaderViewModel.UiState.Ready)?.appearance
+                    HoverTranslateChip(
+                        enabled = hoverAllowed,
+                        onToggle = { next ->
+                            viewModel.setHoverPreviewEnabled(next)
+                            if (!next) clearHoverState()
+                        },
+                    )
                     TextButton(onClick = { command(ReaderCommand.STUDY) }) {
                         Text(if (readerMode == ReaderMode.STUDY) "Study" else "Read")
                     }
@@ -356,6 +434,16 @@ fun ReaderScreen(
                             onClick = { action { showPenDock = true; annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE) } })
                         DropdownMenuItem(text = { Text("Margin notes") }, enabled = readerMode == ReaderMode.STUDY,
                             onClick = { action { showMarginPanel = !showMarginPanel } })
+                        DropdownMenuItem(
+                            text = { Text(if (hoverAllowed) "Hover translate: Açık (Kapat)" else "Hover translate: Kapalı (Aç)") },
+                            onClick = {
+                                action {
+                                    val next = !hoverAllowed
+                                    viewModel.setHoverPreviewEnabled(next)
+                                    if (!next) clearHoverState()
+                                }
+                            },
+                        )
                         DropdownMenuItem(text = { Text("Research notebook") }, onClick = { action(onOpenResearch) })
                         DropdownMenuItem(text = { Text("Vocabulary & language tools") }, onClick = { action(onOpenVocabulary) })
                         DropdownMenuItem(text = { Text("Share original PDF…") }, onClick = { action { viewModel.prepareShare(false) } })
@@ -368,7 +456,7 @@ fun ReaderScreen(
             )
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding).onSizeChanged { readerBoxSize = it }) {
             when (val current = state) {
                 ReaderViewModel.UiState.Loading -> {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
@@ -400,46 +488,77 @@ fun ReaderScreen(
                             PdfReaderView(context).apply {
                                 readerView = this
                                 setOnTouchListener { _, event ->
-                                    if (event.actionMasked == MotionEvent.ACTION_DOWN) { focus.requestFocus(); onActivatePane() }; false
+                                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                                        focus.requestFocus()
+                                        onActivatePane()
+                                        if (hoverPopup != null) {
+                                            clearHoverState()
+                                        }
+                                    }
+                                    false
                                 }
                                 onHoverEvent = { event ->
                                     val drawingActive = inkOverlay?.hasUnfinishedStrokes() == true
+                                    val activePopup = hoverPopup
+                                    val corridorPadPx = with(density) { 28.dp.toPx() }
+                                    val inHoverCorridor = activePopup != null && isPointInHoverCorridor(
+                                        x = event.x,
+                                        y = event.y,
+                                        anchorX = activePopup.anchorX,
+                                        anchorY = activePopup.anchorY,
+                                        cardBounds = hoverCardBounds,
+                                        corridorPadPx = corridorPadPx,
+                                    )
+                                    val interactingWithCard = isPointerInHoverCard ||
+                                        inHoverCorridor ||
+                                        SystemClock.uptimeMillis() < hoverHoldUntilMs
                                     val hoverReady = hoverAllowed &&
-                                        readerMode == ReaderMode.STUDY &&
                                         !drawingActive &&
                                         annotationMode != InkToolStateMachine.InkMode.ERASE &&
                                         annotationMode != InkToolStateMachine.InkMode.LASSO
                                     if (hoverReady) {
                                         val stylusEvent = hoverDecoder.decode(event)
-                                        if (stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
-                                            stylusEvent.type == StylusEvent.Type.HOVER_ENTER ||
-                                            stylusEvent.type == StylusEvent.Type.HOVER_EXIT
+                                        val suppressForCard = interactingWithCard && (
+                                            stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
+                                                stylusEvent.type == StylusEvent.Type.HOVER_ENTER
+                                            )
+                                        if (!suppressForCard && (
+                                                stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
+                                                    stylusEvent.type == StylusEvent.Type.HOVER_ENTER ||
+                                                    stylusEvent.type == StylusEvent.Type.HOVER_EXIT
+                                                )
                                         ) {
                                             pipeline.onEvent(stylusEvent)
                                         }
                                     }
                                 }
                                 onViewportChanged = { pageIndex, fraction, zoom ->
-                                    pipeline.dismissPopup(); hoverPopup = null; hoverPreview = null; hoverSaved = false
+                                    clearHoverState()
                                     viewModel.onViewportChanged(pageIndex, fraction, zoom)
                                     pageLabel = "Page ${pageIndex + 1} / ${current.pageCount}"
                                     viewportTick = viewportTick + 1
-                                    val strokes = latestStrokes
-                                    if (strokes.isNotEmpty()) {
-                                        val bridge = PdfViewInkBridge(this)
-                                        val transforms = strokes
+                                    val strokes = annotationViewModel.uiState.value.strokes
+                                    val bridge = PdfViewInkBridge(this)
+                                    val transforms = if (strokes.isEmpty()) {
+                                        emptyMap()
+                                    } else {
+                                        strokes
                                             .map { it.pageIndex }
                                             .distinct()
                                             .mapNotNull { p -> bridge.pageTransform(p)?.let { p to it } }
                                             .toMap()
-                                        inkOverlay?.submitStrokes(strokes, transforms)
                                     }
+                                    inkOverlay?.submitStrokes(strokes, transforms)
                                 }
                                 onSelectionChanged = { selection ->
                                     if (selection != null && selection.text.isNotBlank()) {
+                                        if (hoverPopup != null) {
+                                            clearHoverState()
+                                        }
                                         // Phase 3: capture the selection as a semantic
-                                        // anchor and show the contextual toolbar. AI
-                                        // explanation is an EXPLICIT action only.
+                                        // anchor and hand visual overlay & drag handles
+                                        // over to Lexpira so Dark/OLED themes never invert
+                                        // handles and only one menu appears.
                                         val regions = selection.bounds
                                             .groupBy { it.pageNum }
                                             .map { (page, rects) ->
@@ -460,14 +579,39 @@ fun ReaderScreen(
                                             regions = regions,
                                             pageTextProvider = { page -> viewModel.pageTextFor(page) },
                                         )
+                                        clearNativeSelectionVisual()
                                     } else {
                                         textAnnotationViewModel.clearSelection()
                                     }
+                                }
+                                onSingleTapDismissSelection = {
+                                    isDraggingSelection = false
+                                    textAnnotationViewModel.clearSelection()
+                                }
+                                onRangeSelectionDrag = { anchorPage, anchorPt, focusPage, focusPt ->
+                                    isDraggingSelection = true
+                                    if (hoverPopup != null) {
+                                        clearHoverState()
+                                    }
+                                    clearNativeSelectionVisual()
+                                    textAnnotationViewModel.updateSelectionRangeCoalesced(
+                                        resolver = {
+                                            selectTextRange(anchorPage, anchorPt, focusPage, focusPt)
+                                                ?.toTextRegionsPair()
+                                        },
+                                        pageTextProvider = { page -> viewModel.pageTextFor(page) },
+                                    )
+                                }
+                                onRangeSelectionDragEnded = {
+                                    isDraggingSelection = false
+                                    clearNativeSelectionVisual()
                                 }
                             }
                         },
                         update = { view ->
                             val ready = state as? ReaderViewModel.UiState.Ready ?: return@AndroidView
+                            view.hasActiveSelection = textState.selection != null
+                            view.suppressNativeSelectionMenu = true
                             if (sessionRef == null) {
                                 // Session is created by the ViewModel; fetch it via engine binding.
                                 viewModel.sessionFor(ready)?.let { session ->
@@ -492,16 +636,45 @@ fun ReaderScreen(
                     // reading-appearance transforms never recolor stored marks and
                     // handwriting still draws over highlights.
                     val mapper = rememberPagePointMapper(readerView)
+                    val isDarkAppearance = (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true
                     val textMarks = textState.annotations.filter { it.type.isTextMark }
                     HighlightCanvas(
                         marks = textMarks,
                         mapper = mapper,
-                        darkMode = (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true,
+                        darkMode = isDarkAppearance,
                         modifier = Modifier.fillMaxSize(),
                         viewportTick = viewportTick,
                     )
 
+                    // ---- active selection quads & non-inverted handles ------------
+                    // Painted above highlights and below InkOverlayView so S Pen ink
+                    // strokes stay higher priority while finger/Select drags on handles
+                    // are crisp even in Dark/OLED reading themes.
+                    ActiveSelectionOverlay(
+                        selection = textState.selection,
+                        mapper = mapper,
+                        readerView = readerView,
+                        darkMode = isDarkAppearance,
+                        viewportTick = viewportTick,
+                        onDragStateChanged = { dragging -> isDraggingSelection = dragging },
+                        onHandleDrag = { anchorPage, anchorPt, focusPage, focusPt ->
+                            if (hoverPopup != null) {
+                                clearHoverState()
+                            }
+                            readerView?.clearNativeSelectionVisual()
+                            textAnnotationViewModel.updateSelectionRangeCoalesced(
+                                resolver = {
+                                    readerView?.selectTextRange(anchorPage, anchorPt, focusPage, focusPt)
+                                        ?.toTextRegionsPair()
+                                },
+                                pageTextProvider = { page -> viewModel.pageTextFor(page) },
+                            )
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
                     // ---- annotation layer (Phase 2) -----------------------------
+                    val inkBridge = remember(readerView) { readerView?.let { PdfViewInkBridge(it) } }
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { context ->
@@ -510,7 +683,7 @@ fun ReaderScreen(
                                 listener = object : InkOverlayView.Listener {
                                     override fun onStrokeCommitted(
                                         stroke: com.lexpira.core.ink.InkStroke,
-                                        inkRender: androidx.ink.strokes.Stroke,
+                                        inkRender: androidx.ink.strokes.Stroke?,
                                     ) {
                                         annotationViewModel.onStrokeCommitted(stroke)
                                     }
@@ -530,21 +703,31 @@ fun ReaderScreen(
                         },
                         update = { overlay ->
                             val tickSnapshot = viewportTick
+                            @Suppress("UNUSED_VARIABLE")
+                            val ignoredRevision = annotationState.revision
                             annotationMode = annotationState.mode
                             overlay.documentId = annotationViewModel.documentId
                             overlay.documentRevision = 0
                             overlay.brushSpec = annotationState.brushSpec
                             overlay.allowFingerDrawing = allowFingerDrawing
                             overlay.setMode(annotationState.mode)
-                            overlay.darkAppearance =
-                                (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true
+                            overlay.darkAppearance = isDarkAppearance
                             overlay.onHoverMotionEvent = { event ->
                                 readerView?.handleExternalHoverEvent(event)
                             }
-                            readerView?.let { rv ->
+                            overlay.onTouchStrokeStarted = {
+                                if (hoverPopup != null) {
+                                    clearHoverState()
+                                }
+                                if (textState.selection != null || isDraggingSelection) {
+                                    isDraggingSelection = false
+                                    textAnnotationViewModel.clearSelection()
+                                    readerView?.clearNativeSelectionVisual()
+                                }
+                            }
+                            inkBridge?.let { bridge ->
                                 @Suppress("UNUSED_VARIABLE")
                                 val ignoredTick = tickSnapshot
-                                val bridge = PdfViewInkBridge(rv)
                                 overlay.coordinateBridge = bridge
                                 overlay.pageTransformsProvider = { page -> bridge.pageTransform(page) }
                                 val transforms = annotationState.strokes
@@ -574,22 +757,76 @@ fun ReaderScreen(
                     )
 
                     // ---- contextual annotation toolbar (Phase 3) -----------------
-                    textState.selection?.takeIf { readerMode == ReaderMode.STUDY }?.let { selection ->
+                    // Shown in BOTH Read and Study modes while a selection exists (and
+                    // hidden during active handle dragging so fingers/stylus stay clear).
+                    // System ActionMode is suppressed, so this is the single clean menu.
+                    textState.selection?.takeIf { !isDraggingSelection }?.let { selection ->
                         val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
-                        val firstQuad = selection.regions.firstOrNull()?.quads?.firstOrNull()
-                        val anchorOffset = if (firstQuad != null && mapper != null) {
-                            mapper.toViewport(selection.regions.first().pageIndex, firstQuad.left, firstQuad.top)
+                        val unionRect = computeSelectionUnionRect(selection, mapper)
+                        val containerW = if (readerBoxSize.width > 0) {
+                            readerBoxSize.width
                         } else {
-                            null
+                            with(density) { screen.screenWidthDp.dp.toPx() }.toInt()
+                        }
+                        val containerH = if (readerBoxSize.height > 0) {
+                            readerBoxSize.height
+                        } else {
+                            with(density) { screen.screenHeightDp.dp.toPx() }.toInt()
+                        }
+                        val marginPx = with(density) { 8.dp.toPx() }.toInt()
+                        val maxToolbarWidthDp = with(density) {
+                            ((containerW - marginPx * 2).coerceAtLeast(240)).toDp()
+                        }
+                        val bottomReservedPx = with(density) {
+                            (if (readerMode == ReaderMode.STUDY && showPenDock) 92.dp else 16.dp).toPx()
+                        }.toInt()
+                        val fallbackWidthPx = with(density) { 460.dp.toPx() }.toInt()
+                        val fallbackHeightPx = with(density) { 104.dp.toPx() }.toInt()
+                        val handleClearancePx = with(density) { 38.dp.toPx() }.toInt()
+                        val gapPx = with(density) { 12.dp.toPx() }.toInt()
+                        val placement = computeSelectionToolbarPlacement(
+                            selectionBounds = unionRect,
+                            containerWidth = containerW,
+                            containerHeight = containerH,
+                            toolbarWidth = if (selectionToolbarSize.width > 0) selectionToolbarSize.width else fallbackWidthPx,
+                            toolbarHeight = if (selectionToolbarSize.height > 0) selectionToolbarSize.height else fallbackHeightPx,
+                            bottomReservedPx = bottomReservedPx,
+                            marginPx = marginPx,
+                            gapPx = gapPx,
+                            handleClearancePx = handleClearancePx,
+                        )
+                        fun expandBy(mode: SelectionExpandMode) {
+                            val view = readerView ?: return
+                            textAnnotationViewModel.expandSelection(
+                                expandBlock = { snap ->
+                                    val region = if (mode == SelectionExpandMode.NEXT_WORD) {
+                                        snap.regions.lastOrNull { it.quads.isNotEmpty() }
+                                    } else {
+                                        snap.regions.firstOrNull { it.quads.isNotEmpty() }
+                                    } ?: return@expandSelection null
+                                    val quads = region.quads.map { q ->
+                                        com.lexpira.core.document.PageRect(q.left, q.top, q.right, q.bottom)
+                                    }
+                                    view.expandTextSelection(
+                                        currentText = snap.text,
+                                        currentPageIndex = region.pageIndex,
+                                        currentQuads = quads,
+                                        mode = mode,
+                                    )?.toTextRegionsPair()
+                                },
+                                pageTextProvider = { page -> viewModel.pageTextFor(page) },
+                            )
                         }
                         ContextualAnnotationToolbar(
                             onLocalSummary = { viewModel.previewSummary(selection.text) },
                             onDictionary = {
                                 scope.launch {
                                     val page = selection.regions.firstOrNull()?.pageIndex ?: 0
-                                    dictionaryViewModel.lookup(selectionDictionaryRequest(
-                                        documentId, page, selection.text, viewModel.pageTextFor(page), selection.anchor,
-                                    ))
+                                    dictionaryViewModel.lookup(
+                                        selectionDictionaryRequest(
+                                            documentId, page, selection.text, viewModel.pageTextFor(page), selection.anchor,
+                                        ),
+                                    )
                                 }
                             },
                             onHighlight = { semantic -> textAnnotationViewModel.highlightSelection(semantic) },
@@ -597,6 +834,7 @@ fun ReaderScreen(
                             onCopy = {
                                 clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(selection.text))
                                 textAnnotationViewModel.clearSelection()
+                                readerView?.clearNativeSelectionVisual()
                             },
                             onAddTag = { showCommentComposer = true },
                             onUnderline = textAnnotationViewModel::underlineSelection,
@@ -608,16 +846,22 @@ fun ReaderScreen(
                                 val page = selection.regions.firstOrNull()?.pageIndex ?: 0
                                 viewModel.onExplainSelection(selection.text, page)
                             },
-                            onDismiss = textAnnotationViewModel::clearSelection,
+                            onDismiss = {
+                                textAnnotationViewModel.clearSelection()
+                                readerView?.clearNativeSelectionVisual()
+                            },
                             selectedText = selection.text,
+                            isStudyMode = readerMode == ReaderMode.STUDY,
+                            isExpandingSelection = textState.isExpandingSelection,
+                            onExpandNextWord = { expandBy(SelectionExpandMode.NEXT_WORD) },
+                            onSelectSentence = { expandBy(SelectionExpandMode.SENTENCE) },
+                            onSelectParagraph = { expandBy(SelectionExpandMode.PARAGRAPH) },
                             modifier = Modifier
                                 .align(Alignment.TopStart)
+                                .widthIn(max = maxToolbarWidthDp)
+                                .onSizeChanged { selectionToolbarSize = it }
                                 .offset {
-                                    // Near the selection, never over it: above the first
-                                    // quad when space allows, clamped to the viewport.
-                                    val x = ((anchorOffset?.x ?: 16f) - 120f).coerceAtLeast(8f)
-                                    val y = ((anchorOffset?.y ?: 80f) - 76f).coerceAtLeast(8f)
-                                    androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt())
+                                    androidx.compose.ui.unit.IntOffset(placement.x, placement.y)
                                 },
                         )
                     }
@@ -661,27 +905,59 @@ fun ReaderScreen(
                     }
 
                     hoverPopup?.let { candidate ->
+                        val fallbackWidthPx = with(density) { 360.dp.toPx() }.toInt()
+                        val fallbackHeightPx = with(density) { 260.dp.toPx() }.toInt()
+                        val containerW = if (readerBoxSize.width > 0) readerBoxSize.width else with(density) { screen.screenWidthDp.dp.toPx() }.toInt()
+                        val containerH = if (readerBoxSize.height > 0) readerBoxSize.height else with(density) { screen.screenHeightDp.dp.toPx() }.toInt()
+                        val bottomReserved = with(density) { (if (showPenDock) 92.dp else 16.dp).toPx() }.toInt()
+                        val marginPx = with(density) { 8.dp.toPx() }.toInt()
+                        val gapPx = with(density) { 22.dp.toPx() }.toInt()
+                        val placement = computeHoverPopupPlacement(
+                            anchorX = candidate.anchorX,
+                            anchorY = candidate.anchorY,
+                            containerWidth = containerW,
+                            containerHeight = containerH,
+                            cardWidth = if (hoverCardSize.width > 0) hoverCardSize.width else fallbackWidthPx,
+                            cardHeight = if (hoverCardSize.height > 0) hoverCardSize.height else fallbackHeightPx,
+                            bottomReservedPx = bottomReserved,
+                            marginPx = marginPx,
+                            gapPx = gapPx,
+                        )
                         HoverWordCard(
                             candidate = candidate,
                             preview = hoverPreview,
                             savedToCards = hoverSaved,
+                            onCardHoverChange = { inside ->
+                                isPointerInHoverCard = inside
+                                if (inside) {
+                                    hoverHoldUntilMs = SystemClock.uptimeMillis() + 1800L
+                                }
+                            },
+                            onCardInteract = {
+                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 3000L
+                            },
                             onQuickSaveCard = { preview ->
+                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 3000L
                                 viewModel.quickSaveHoverWord(candidate, preview) { ok ->
                                     if (ok) hoverSaved = true
                                 }
                             },
                             onAiExplain = {
-                                viewModel.onExplainSelection(candidate.word, candidate.pageIndex)
-                                hoverPopup = null; pipeline.dismissPopup()
+                                viewModel.onExplainSelection(candidate.word, candidate.pageIndex, candidate.sentence)
+                                clearHoverState()
                             },
                             onOpenDictionary = {
                                 viewModel.hoverRequest(candidate)?.let(dictionaryViewModel::lookup)
-                                hoverPopup = null; pipeline.dismissPopup()
+                                clearHoverState()
                             },
-                            onDismiss = { hoverPopup = null; pipeline.dismissPopup() },
+                            onDismiss = {
+                                clearHoverState()
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .offset { androidx.compose.ui.unit.IntOffset(candidate.anchorX.toInt().coerceIn(8, hoverMaxX), (candidate.anchorY + 24f).toInt().coerceIn(8, hoverMaxY)) },
+                                .offset { androidx.compose.ui.unit.IntOffset(placement.x, placement.y) }
+                                .onSizeChanged { hoverCardSize = it }
+                                .onGloballyPositioned { coords -> hoverCardBounds = coords.boundsInParent() },
                         )
                     }
                     sourceTarget?.let { target ->
@@ -699,6 +975,8 @@ fun ReaderScreen(
                     ExplanationCard(
                         state = explanation,
                         onConfirm = viewModel::confirmExplain,
+                        onRetry = viewModel::retryExplain,
+                        onOpenAiSettings = onOpenAiSettings,
                         onDismiss = viewModel::dismissExplanation,
                         onSaveAsResearchNote = { explanationText, word ->
                             textAnnotationViewModel.researchNoteSelection(
@@ -793,26 +1071,53 @@ fun ReaderScreen(
         }
     }
     if (summaryState !is ReaderViewModel.SummaryUi.Hidden) AlertDialog(onDismissRequest = viewModel::dismissSummary,
-        title = { Text("On-device AI summary") }, text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+        title = { Text("Academic AI summary") }, text = {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 when (val result = summaryState) {
                     is ReaderViewModel.SummaryUi.Preview -> {
-                        Text("English article selection only. Runs on supported AICore devices after Google tools consent. Continuing may download a model using your connection. No cloud fallback is used.")
+                        if (result.localEligible) {
+                            Text("On-device (AICore / Gemini Nano) requires Google tools opt-in; or summarize directly with EVREN.")
+                        } else {
+                            Text(
+                                "On-device AICore is limited to English 401-12000 char selections (${result.localUnavailableReason ?: "not eligible"}). You can summarize directly with EVREN.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         Text(result.text)
                     }
-                    ReaderViewModel.SummaryUi.Working -> { Text("Checking device / preparing on-device summary…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    is ReaderViewModel.SummaryUi.Result -> { Text("AI-generated · Google AICore / Gemini Nano"); Text(result.text) }
-                    is ReaderViewModel.SummaryUi.Error -> Text(result.message)
+                    ReaderViewModel.SummaryUi.Working -> { Text("Preparing AI summary…"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    is ReaderViewModel.SummaryUi.Result -> { Text("AI-generated · ${result.provenance}", style = MaterialTheme.typography.labelMedium); Text(result.text) }
+                    is ReaderViewModel.SummaryUi.Error -> {
+                        Text(result.message, color = MaterialTheme.colorScheme.error)
+                        if (result.canOpenAiSettings) {
+                            TextButton(onClick = { viewModel.dismissSummary(); onOpenAiSettings() }) {
+                                Text("Open AI Settings")
+                            }
+                        }
+                    }
                     else -> Unit
                 }
             }
         }, confirmButton = {
-            if (summaryState is ReaderViewModel.SummaryUi.Preview) TextButton(onClick = viewModel::runLocalSummary) { Text("Continue on device") }
-            else if (summaryState is ReaderViewModel.SummaryUi.Result) TextButton(onClick = {
-                val result = summaryState as ReaderViewModel.SummaryUi.Result
-                textAnnotationViewModel.researchNoteSelection(result.text, "On-device AI summary", true, "Google AICore / Gemini Nano")
-                viewModel.dismissSummary()
-            }) { Text("Save as AI research note") }
+            when (val current = summaryState) {
+                is ReaderViewModel.SummaryUi.Preview -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (current.localEligible) {
+                        TextButton(onClick = viewModel::runLocalSummary) { Text("On device") }
+                    }
+                    Button(onClick = { viewModel.runCloudSummary(current.text) }) { Text("EVREN ile Özetle") }
+                }
+                is ReaderViewModel.SummaryUi.Error -> if (current.originalText != null) {
+                    Button(onClick = { viewModel.runCloudSummary(current.originalText) }) { Text("EVREN ile Özetle") }
+                }
+                is ReaderViewModel.SummaryUi.Result -> TextButton(onClick = {
+                    textAnnotationViewModel.researchNoteSelection(current.text, "AI summary", true, current.provenance)
+                    viewModel.dismissSummary()
+                }) { Text("Save as AI research note") }
+                else -> Unit
+            }
         }, dismissButton = { TextButton(onClick = viewModel::dismissSummary) { Text("Close") } })
     if (showShortcuts) AlertDialog(onDismissRequest = { showShortcuts = false }, title = { Text("Keyboard shortcuts") },
         text = { Text("Ctrl+F  Search\nPgUp / PgDn  Page navigation\nCtrl++ / Ctrl+-  Zoom\nCtrl+0  Fit page\nCtrl+Z / Ctrl+Shift+Z  Undo / redo\nCtrl+D  Read / Study\nCtrl+Tab  Switch split document\nEsc  Close tools / cancel writing\nTab / Shift+Tab  Move keyboard focus") },
@@ -832,7 +1137,16 @@ fun ReaderScreen(
         onSave = dictionaryViewModel::save,
         onOpenVocabulary = { dictionaryViewModel.dismiss(); onOpenVocabulary() },
         onDismiss = dictionaryViewModel::dismiss,
-        languageContent = { DictionaryLanguageActions(dictionaryState, dictionaryViewModel) },
+        languageContent = {
+            DictionaryLanguageActions(
+                state = dictionaryState,
+                dictionary = dictionaryViewModel,
+                onOpenAiSettings = {
+                    dictionaryViewModel.dismiss()
+                    onOpenAiSettings()
+                },
+            )
+        },
         onSaveCustom = { meaning, synonyms, alternatives ->
             dictionaryViewModel.saveCustom(meaning, synonyms, alternatives)
         },
@@ -912,7 +1226,168 @@ private fun SearchPanel(
 }
 
 @Composable
-private fun HoverWordCard(
+internal fun HoverTranslateChip(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilterChip(
+        selected = enabled,
+        onClick = { onToggle(!enabled) },
+        leadingIcon = {
+            Icon(
+                Icons.Default.Translate,
+                contentDescription = if (enabled) "Hover translate enabled" else "Hover translate disabled",
+            )
+        },
+        label = { Text(if (enabled) "Hover: Açık" else "Hover") },
+        modifier = modifier.padding(end = 4.dp),
+    )
+}
+
+internal data class HoverPopupPlacement(
+    val x: Int,
+    val y: Int,
+)
+
+private fun ResolvedSelectionResult.toTextRegionsPair(): Pair<String, List<TextAnnotationViewModel.SelectionRegion>> {
+    val regions = pages.map { page ->
+        TextAnnotationViewModel.SelectionRegion(
+            pageIndex = page.pageIndex,
+            quads = page.quads.map { q ->
+                com.lexpira.core.annotation.model.TextQuad(
+                    left = q.left,
+                    top = q.top,
+                    right = q.right,
+                    bottom = q.bottom,
+                )
+            },
+        )
+    }
+    return text to regions
+}
+
+private fun computeSelectionUnionRect(
+    selection: TextAnnotationViewModel.SelectionSnapshot,
+    mapper: com.lexpira.feature.annotate.text.PagePointMapper?,
+): Rect? {
+    if (mapper == null) return null
+    var minX = Float.POSITIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    for (region in selection.regions) {
+        for (quad in region.quads) {
+            val tl = mapper.toViewport(region.pageIndex, quad.left, quad.top)
+            val br = mapper.toViewport(region.pageIndex, quad.right, quad.bottom)
+            if (tl == androidx.compose.ui.geometry.Offset.Unspecified ||
+                br == androidx.compose.ui.geometry.Offset.Unspecified
+            ) {
+                continue
+            }
+            if (!tl.x.isFinite() || !tl.y.isFinite() || !br.x.isFinite() || !br.y.isFinite()) continue
+            minX = minOf(minX, tl.x, br.x)
+            minY = minOf(minY, tl.y, br.y)
+            maxX = maxOf(maxX, tl.x, br.x)
+            maxY = maxOf(maxY, tl.y, br.y)
+        }
+    }
+    if (!minX.isFinite() || !minY.isFinite() || !maxX.isFinite() || !maxY.isFinite()) {
+        return null
+    }
+    return Rect(minX, minY, maxX, maxY)
+}
+
+internal fun computeSelectionToolbarPlacement(
+    selectionBounds: Rect?,
+    containerWidth: Int,
+    containerHeight: Int,
+    toolbarWidth: Int,
+    toolbarHeight: Int,
+    bottomReservedPx: Int,
+    marginPx: Int,
+    gapPx: Int,
+    handleClearancePx: Int,
+): HoverPopupPlacement {
+    val safeW = containerWidth.coerceAtLeast(marginPx * 2 + 64)
+    val safeH = containerHeight.coerceAtLeast(marginPx * 2 + 64)
+    val clampedToolbarW = toolbarWidth.coerceIn(1, (safeW - marginPx * 2).coerceAtLeast(1))
+    val usableBottom = (safeH - bottomReservedPx - marginPx).coerceAtLeast(marginPx + 64)
+    val maxX = (safeW - clampedToolbarW - marginPx).coerceAtLeast(marginPx)
+    val maxY = (usableBottom - toolbarHeight).coerceAtLeast(marginPx)
+
+    if (selectionBounds == null || selectionBounds == Rect.Zero) {
+        return HoverPopupPlacement(
+            x = ((safeW - clampedToolbarW) / 2).coerceIn(marginPx, maxX),
+            y = marginPx.coerceAtMost(maxY),
+        )
+    }
+
+    val aboveY = (selectionBounds.top - gapPx - toolbarHeight).toInt()
+    val belowY = (selectionBounds.bottom + handleClearancePx).toInt()
+    val chosenY = when {
+        aboveY >= marginPx -> aboveY
+        belowY + toolbarHeight <= usableBottom -> belowY
+        else -> marginPx
+    }.coerceIn(marginPx, maxY)
+
+    val centeredX = (selectionBounds.center.x - clampedToolbarW / 2f).toInt()
+    return HoverPopupPlacement(
+        x = centeredX.coerceIn(marginPx, maxX),
+        y = chosenY,
+    )
+}
+
+internal fun computeHoverPopupPlacement(
+    anchorX: Float,
+    anchorY: Float,
+    containerWidth: Int,
+    containerHeight: Int,
+    cardWidth: Int,
+    cardHeight: Int,
+    bottomReservedPx: Int,
+    marginPx: Int,
+    gapPx: Int,
+): HoverPopupPlacement {
+    val safeWidth = containerWidth.coerceAtLeast(marginPx * 2 + 64)
+    val safeHeight = containerHeight.coerceAtLeast(marginPx * 2 + 64)
+    val usableBottom = (safeHeight - bottomReservedPx - marginPx).coerceAtLeast(marginPx + 64)
+    val maxX = (safeWidth - cardWidth - marginPx).coerceAtLeast(marginPx)
+    val maxY = (usableBottom - cardHeight).coerceAtLeast(marginPx)
+
+    val placeBelow = anchorY + gapPx + cardHeight <= usableBottom || anchorY < usableBottom * 0.45f
+    val rawY = if (placeBelow) {
+        (anchorY + gapPx).toInt()
+    } else {
+        (anchorY - gapPx - cardHeight).toInt()
+    }
+    return HoverPopupPlacement(
+        x = (anchorX - cardWidth * 0.25f).toInt().coerceIn(marginPx, maxX),
+        y = rawY.coerceIn(marginPx, maxY),
+    )
+}
+
+internal fun isPointInHoverCorridor(
+    x: Float,
+    y: Float,
+    anchorX: Float,
+    anchorY: Float,
+    cardBounds: Rect?,
+    corridorPadPx: Float,
+): Boolean {
+    if (cardBounds == null) return false
+    if (cardBounds.inflate(corridorPadPx).contains(androidx.compose.ui.geometry.Offset(x, y))) {
+        return true
+    }
+    val left = minOf(anchorX - corridorPadPx * 2f, cardBounds.left - corridorPadPx)
+    val right = maxOf(anchorX + corridorPadPx * 2f, cardBounds.right + corridorPadPx)
+    val top = minOf(anchorY - corridorPadPx, cardBounds.top - corridorPadPx)
+    val bottom = maxOf(anchorY + corridorPadPx, cardBounds.bottom + corridorPadPx)
+    return x in left..right && y in top..bottom
+}
+
+@Composable
+internal fun HoverWordCard(
     candidate: HoverWordResult.Candidate,
     preview: ReaderViewModel.HoverLexicalPreview?,
     savedToCards: Boolean,
@@ -921,9 +1396,37 @@ private fun HoverWordCard(
     onOpenDictionary: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onCardHoverChange: (Boolean) -> Unit = {},
+    onCardInteract: () -> Unit = {},
 ) {
+    val cardInteraction = remember { MutableInteractionSource() }
     androidx.compose.material3.Surface(
-        modifier = modifier.widthIn(min = 260.dp, max = 380.dp),
+        modifier = modifier
+            .widthIn(min = 260.dp, max = 380.dp)
+            .pointerInput(candidate.word, candidate.anchorX, candidate.anchorY) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        when (event.type) {
+                            PointerEventType.Enter, PointerEventType.Move -> {
+                                onCardHoverChange(true)
+                            }
+                            PointerEventType.Exit -> {
+                                onCardHoverChange(false)
+                            }
+                            PointerEventType.Press, PointerEventType.Release -> {
+                                onCardHoverChange(true)
+                                onCardInteract()
+                            }
+                        }
+                    }
+                }
+            }
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = null,
+                onClick = onCardInteract,
+            ),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
         tonalElevation = 8.dp,
         shadowElevation = 8.dp,
@@ -1033,7 +1536,7 @@ private fun HoverWordCard(
                     } ?: run {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Çevrimdışı anlam için sözlüğü açın veya kelime kartı oluşturun.",
+                            "Çevrimdışı sözlükte bulunamadı — 'AI Bağlam' ile bağlama özel çeviri alın veya Sözlüğü açın.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1067,15 +1570,27 @@ private fun HoverWordCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             ) {
-                if (preview != null) {
+                if (preview != null && (preview.senses.isNotEmpty() || !preview.translatedWord.isNullOrBlank())) {
                     androidx.compose.material3.FilledTonalButton(
                         onClick = { onQuickSaveCard(preview) },
                         enabled = !savedToCards,
                     ) {
                         Text(if (savedToCards) "Kaydedildi ✓" else "+ Kelime Kartı")
                     }
+                    TextButton(onClick = onAiExplain) { Text("AI Bağlam") }
+                } else {
+                    androidx.compose.material3.FilledTonalButton(onClick = onAiExplain) {
+                        Text("AI Bağlam")
+                    }
+                    if (preview != null) {
+                        TextButton(
+                            onClick = { onQuickSaveCard(preview) },
+                            enabled = !savedToCards,
+                        ) {
+                            Text(if (savedToCards) "Kaydedildi ✓" else "+ Kelime Kartı")
+                        }
+                    }
                 }
-                TextButton(onClick = onAiExplain) { Text("AI Bağlam") }
                 TextButton(onClick = onOpenDictionary) { Text("Sözlük") }
             }
         }
@@ -1086,6 +1601,8 @@ private fun HoverWordCard(
 private fun ExplanationCard(
     state: ReaderViewModel.ExplanationUi,
     onConfirm: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenAiSettings: () -> Unit,
     onDismiss: () -> Unit,
     onSaveAsResearchNote: (explanationText: String, word: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
@@ -1155,7 +1672,20 @@ private fun ExplanationCard(
                     }
                 }
                 is ReaderViewModel.ExplanationUi.Error -> {
-                    Text(state.message, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.retryRequest != null) {
+                            OutlinedButton(onClick = onRetry) { Text("Tekrar Dene") }
+                        }
+                        if (state.canOpenAiSettings) {
+                            Button(onClick = { onDismiss(); onOpenAiSettings() }) { Text("AI Ayarlarını Aç") }
+                        }
+                    }
                 }
                 ReaderViewModel.ExplanationUi.Hidden -> Unit
             }

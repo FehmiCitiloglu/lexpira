@@ -2,14 +2,18 @@ package com.lexpira.feature.aisettings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lexpira.core.ai.api.AICapability
+import com.lexpira.core.ai.api.AIInferenceRequest
 import com.lexpira.core.ai.api.AIModel
 import com.lexpira.core.ai.api.AIProviderHealth
 import com.lexpira.core.ai.api.AIProviderRegistry
+import com.lexpira.core.ai.api.AIRequestType
 import com.lexpira.core.ai.api.NoAiProvider
 import com.lexpira.core.ai.api.ProviderState
 import com.lexpira.core.ai.api.TermsStatus
 import com.lexpira.core.ai.domain.AiResponseCache
 import com.lexpira.core.ai.domain.AiUsageRecorder
+import com.lexpira.core.ai.domain.RequestHasher
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.preferences.AiPreferences
@@ -50,8 +54,8 @@ class AiSettingsViewModel @Inject constructor(
         val sendSelectedOnly: Boolean = true,
         val showDataPreview: Boolean = true,
         val rememberConsent: Boolean = false,
-        val timeoutMs: Long = 30_000L,
-        val maxOutputTokens: Int = 512,
+        val timeoutMs: Long = 60_000L,
+        val maxOutputTokens: Int = 1024,
         val responseLanguage: String? = null,
         val contextLengthChars: Int = 600,
         val message: String? = null,
@@ -158,17 +162,64 @@ class AiSettingsViewModel @Inject constructor(
             }
             _uiState.value = _uiState.value.copy(message = "Checking connection…")
             val health = provider.health()
+            val terms = if (health.state == ProviderState.READY || health.state == ProviderState.NEEDS_TERMS_ACCEPTANCE) {
+                (provider.termsStatus() as? AppResult.Ok)?.value
+            } else null
+            val refreshedModels = if (health.state == ProviderState.READY) {
+                (provider.modelDiscovery.refresh() as? AppResult.Ok)?.value
+            } else null
             _uiState.value = _uiState.value.copy(
                 health = health,
+                terms = terms ?: _uiState.value.terms,
+                models = refreshedModels?.models ?: _uiState.value.models,
+                modelsRefreshedAt = refreshedModels?.refreshedAtMillis ?: _uiState.value.modelsRefreshedAt,
                 message = when (health.state) {
-                    ProviderState.READY -> "Connection OK"
+                    ProviderState.READY -> buildString {
+                        append("Connection OK")
+                        if (terms != null && !terms.accepted) append(" — please accept terms below.")
+                        else if (!_uiState.value.cloudEnabled) append(" — enable Cloud Processing below to start.")
+                    }
                     ProviderState.NOT_CONFIGURED -> "No API key configured"
-                    ProviderState.UNAUTHENTICATED -> "The API key was rejected"
+                    ProviderState.UNAUTHENTICATED -> health.detail ?: "The API key was rejected"
                     ProviderState.NEEDS_TERMS_ACCEPTANCE -> "Terms must be accepted before use"
-                    ProviderState.UNAVAILABLE -> "Provider unavailable"
+                    ProviderState.UNAVAILABLE -> health.detail ?: "Provider unavailable"
                     ProviderState.DISABLED -> "Provider disabled"
                 },
             )
+        }
+    }
+
+    fun testChatCompletion() {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val provider = registry.provider(state.providerId)
+            if (provider == null || provider is NoAiProvider) {
+                _uiState.value = state.copy(message = "Select EVREN as provider first")
+                return@launch
+            }
+            _uiState.value = state.copy(message = "Sending test prompt to ${state.selectedModelId ?: "auto"}…")
+            val testModel = state.selectedModelId
+            val reqHash = RequestHasher.hash("settings-probe", provider.providerId, testModel, System.currentTimeMillis().toString())
+            val res = provider.complete(
+                AIInferenceRequest(
+                    requestType = AIRequestType.GENERIC_CHAT,
+                    providerId = provider.providerId,
+                    modelId = testModel,
+                    systemPrompt = "Reply in one short sentence.",
+                    userContent = "Say EVREN OK.",
+                    maxOutputTokens = maxOf(state.maxOutputTokens, 512),
+                    requestHash = reqHash,
+                    contextHash = reqHash,
+                )
+            )
+            _uiState.value = when (res) {
+                is AppResult.Ok -> _uiState.value.copy(
+                    message = "Chat test OK (${res.value.modelId}, ${res.value.latencyMillis}ms): ${res.value.text.take(80)}",
+                )
+                is AppResult.Err -> _uiState.value.copy(
+                    message = res.error.toUserMessage(),
+                )
+            }
         }
     }
 
@@ -233,6 +284,15 @@ class AiSettingsViewModel @Inject constructor(
 
     // ---- privacy & advanced ------------------------------------------------------
 
+    fun enableCloudAndRecommendedDefaults() = updateAi { prefs ->
+        prefs.copy(
+            cloudProcessingEnabled = true,
+            sendSelectedTextOnly = false,
+            requestTimeoutMs = maxOf(prefs.requestTimeoutMs, 60_000L),
+            maxOutputTokens = maxOf(prefs.maxOutputTokens, 1024),
+        )
+    }
+
     fun setCloudEnabled(enabled: Boolean) = updateAi { it.copy(cloudProcessingEnabled = enabled) }
     fun setSendSelectedOnly(value: Boolean) = updateAi { it.copy(sendSelectedTextOnly = value) }
     fun setShowDataPreview(value: Boolean) = updateAi { it.copy(showDataPreview = value) }
@@ -285,14 +345,17 @@ class AiSettingsViewModel @Inject constructor(
 
     private fun AppError.toUserMessage(): String = when (this) {
         is AppError.Authentication -> "Authentication failed: $message"
-        is AppError.TermsNotAccepted -> "Provider terms are not accepted"
-        is AppError.RateLimited -> "Rate limited by the provider"
-        is AppError.QuotaExceeded -> "Provider quota exceeded"
-        is AppError.Timeout -> "The request timed out"
-        is AppError.Network -> "Cannot reach the provider"
+        is AppError.TermsNotAccepted -> "Terms not accepted yet — tap Show terms & Accept terms: $message"
+        is AppError.RateLimited -> "Rate limited by EVREN" + (retryAfterMillis?.let { " (retry in ${(it / 1000).coerceAtLeast(1)}s)" } ?: "")
+        is AppError.QuotaExceeded -> "EVREN quota exceeded: $message"
+        is AppError.Timeout -> "Request timed out — increase timeout >= 60s or select auto / qwen3-vl-30b"
+        is AppError.Network -> "Cannot reach EVREN: $message"
         is AppError.Security -> message
         is AppError.NotFound -> message
-        is AppError.Http -> "Provider error ($code)"
+        is AppError.InvalidResponse -> message
+        is AppError.FeatureUnavailable -> message
+        is AppError.Http -> "EVREN error ($code): $message"
+        is AppError.Unknown -> message
         else -> "Operation failed"
     }
 }

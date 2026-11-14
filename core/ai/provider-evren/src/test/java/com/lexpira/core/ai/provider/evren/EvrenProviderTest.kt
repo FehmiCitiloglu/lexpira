@@ -269,4 +269,79 @@ class EvrenProviderTest {
         val health = provider("key").health()
         assertEquals(ProviderState.NEEDS_TERMS_ACCEPTANCE, health.state)
     }
+
+    @Test
+    fun `chat request sends thinking false and omits null temperature`() = runTest {
+        server.enqueue(chatResponse())
+        provider("key").complete(request(modelId = "gemma-4-31b"))
+        val body = server.takeRequest().body?.utf8().orEmpty()
+        assertTrue(body.contains("\"thinking\":false"))
+        assertFalse(body.contains("\"temperature\":null"))
+    }
+
+    @Test
+    fun `retired mimo model automatically routes to auto`() = runTest {
+        server.enqueue(chatResponse(model = "qwen3-vl-30b"))
+        val result = provider("key").complete(request(modelId = "mimo-v2.6-pro"))
+        assertTrue(result is AppResult.Ok)
+        val body = server.takeRequest().body?.utf8().orEmpty()
+        assertTrue(body.contains("\"model\":\"auto\""))
+    }
+
+    @Test
+    fun `explicit model 404 or reasoning length failure falls back once to auto`() = runTest {
+        server.enqueue(
+            MockResponse.Builder().code(404)
+                .body("""{"error":{"message":"model yok","code":"model_not_found"}}""")
+                .build()
+        )
+        server.enqueue(chatResponse(content = "Yedek aciklama.", model = "qwen3-vl-30b"))
+        val result = provider("key").complete(request(modelId = "glm-5.3"))
+        val ok = (result as AppResult.Ok).value
+        assertEquals("Yedek aciklama.", ok.text)
+        assertEquals(2, server.requestCount)
+        server.takeRequest()
+        assertTrue(server.takeRequest().body?.utf8().orEmpty().contains("\"model\":\"auto\""))
+    }
+
+    @Test
+    fun `vision_chat claims chat and vision while ocr and guard never claim text generation`() = runTest {
+        server.enqueue(
+            MockResponse.Builder().code(200).body(
+                """
+                {"object":"list","data":[
+                  {"id":"dots-ocr","object":"model","task":"ocr","modalities":["text","image"]},
+                  {"id":"qwen3-guard-4b","object":"model","task":"guard","modalities":["text"]},
+                  {"id":"qwen3-vl-30b","object":"model","task":"vision_chat","modalities":["text","image"]}
+                ]}
+                """.trimIndent()
+            ).build()
+        )
+        val models = (provider("key").modelDiscovery.refresh() as AppResult.Ok).value.models
+        val ocr = models.first { it.id == "dots-ocr" }
+        val guard = models.first { it.id == "qwen3-guard-4b" }
+        val vl = models.first { it.id == "qwen3-vl-30b" }
+
+        assertFalse(ocr.supports(AICapability.TEXT_GENERATION))
+        assertFalse(ocr.supports(AICapability.VISION))
+        assertEquals(CapabilityEvidence.CONFIRMED_BY_API, ocr.evidenceFor(AICapability.OCR))
+        assertFalse(guard.supports(AICapability.TEXT_GENERATION))
+        assertEquals(CapabilityEvidence.CONFIRMED_BY_API, vl.evidenceFor(AICapability.CONTEXT_EXPLANATION))
+        assertEquals(CapabilityEvidence.CONFIRMED_BY_API, vl.evidenceFor(AICapability.VISION))
+    }
+
+    @Test
+    fun `think block before completion is stripped and reasoning budget exhaustion reports clear error`() = runTest {
+        server.enqueue(chatResponse(content = "<think>ic analiz</think>\nNet aciklama."))
+        val ok = (provider("key").complete(request()) as AppResult.Ok).value
+        assertEquals("Net aciklama.", ok.text)
+
+        server.enqueue(
+            MockResponse.Builder().code(200).body(
+                """{"id":"c2","model":"glm-5.3","choices":[{"index":0,"message":{"role":"assistant","content":"","reasoning":"long..."},"finish_reason":"length"}]}"""
+            ).build()
+        )
+        val err = (provider("key").complete(request()) as AppResult.Err).error as AppError.InvalidResponse
+        assertTrue(err.message.contains("finish_reason=length"))
+    }
 }

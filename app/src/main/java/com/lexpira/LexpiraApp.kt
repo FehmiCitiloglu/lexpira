@@ -73,6 +73,7 @@ fun LexpiraApp(navigateToRoute: String? = null) {
                     sourceCaptureId = entry.arguments?.getString("captureId")?.takeIf { it.isNotEmpty() },
                     onBack = { navController.popBackStack() },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenAiSettings = { navController.navigate(Routes.AI_SETTINGS) },
                     onOpenResearch = { navController.navigate(Routes.RESEARCH_NOTEBOOK) },
                     onOpenVocabulary = { navController.navigate(Routes.VOCABULARY) },
                 )

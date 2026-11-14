@@ -3,8 +3,10 @@ package com.lexpira.core.ink
 import androidx.ink.brush.Brush
 import androidx.ink.brush.BrushBehavior
 import androidx.ink.brush.BrushFamily
+import androidx.ink.brush.BrushPaint
 import androidx.ink.brush.BrushTip
 import androidx.ink.brush.InputToolType
+import androidx.ink.brush.SelfOverlap
 
 /**
  * Brush specifications and the factory that maps them onto verified androidx.ink
@@ -83,7 +85,12 @@ object InkBrushFactory {
             rotationDegrees = 0f,
             behaviors = behaviors,
         )
-        val family = BrushFamily(tip)
+        val selfOverlap = if (spec.kind == InkToolKind.HIGHLIGHTER) {
+            SelfOverlap.DISCARD
+        } else {
+            SelfOverlap.ANY
+        }
+        val family = BrushFamily(tip = tip, paint = BrushPaint(selfOverlap = selfOverlap))
         val argb = colorArgbOverride ?: withOpacity(spec.colorArgb, spec.opacity)
         val brush = Brush(family, size = spec.thickness, epsilon = epsilonFor(spec.thickness))
         return brush.copyWithColorIntArgb(argb)
@@ -192,12 +199,13 @@ object BuiltInBrushPresets {
         name = "Highlighter",
         kind = InkToolKind.HIGHLIGHTER,
         colorArgb = 0xFFFFE066.toInt(),
-        thickness = 13f,
-        opacity = 0.38f,
+        thickness = 10.5f,
+        opacity = 0.28f,
         pressureSensitivity = 0f,
-        tipScaleX = 2.2f,
+        slantDegrees = 15f,
+        tipScaleX = 0.42f,
         tipScaleY = 1.0f,
-        cornerRounding = 1f,
+        cornerRounding = 0.35f,
     )
 
     val ALL: List<BrushSpec> = listOf(BALLPOINT, FOUNTAIN, PENCIL, MARKER, HIGHLIGHTER)

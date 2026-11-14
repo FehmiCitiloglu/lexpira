@@ -1,4 +1,4 @@
-# Lexpira · Samsung Galaxy Tab S10 Ultra İçin Phase-by-Phase Hermes & Mimo Geliştirme Rehberi
+# Lexpira · Samsung Galaxy Tab S10 Ultra İçin Phase-by-Phase Hermes & EVREN Geliştirme Rehberi
 
 Bu doküman, **Lexpira** Android/Jetpack Compose PDF okuyucu ve akademik dil öğrenme uygulamasını **Samsung Galaxy Tab S10 Ultra (`SM-X920`)** üzerinde:
 - **Samsung Notes** kalem & katman deneyimi,
@@ -6,7 +6,13 @@ Bu doküman, **Lexpira** Android/Jetpack Compose PDF okuyucu ve akademik dil ö�
 - **Medium / Foxit Reader** paragraf/kenar notları ve göz yormayan karanlık okuma modları,
 - **Samsung Galaxy AI / Native Android** sistem entegrasyonu
 
-vizyonuyla faz faz geliştirmek veya ileride yeni modüller eklemek üzere **Hermes Agent + Mimo** iş akışına uygun, doğrudan kopyalayıp yapıştırılabilir mühendislik prompt'ları içerir.
+vizyonuyla faz faz geliştirmek veya ileride yeni modüller eklemek üzere **Hermes Agent + Güncel EVREN Modelleri** iş akışına uygun, doğrudan kopyalayıp yapıştırılabilir mühendislik prompt'ları içerir.
+
+> **Güncel EVREN Model Politikası (`mimo-v2.6-pro` Kaldırıldı)**: EVREN sağlayıcısı `mimo-v2.6-pro` modelini kaldırmıştır. Güncel canlı modeller:
+> - **Hızlı Varsayılan / Yönlendirici**: `auto` (`chat`, `load: "bos"`) ve `qwen3-vl-30b` (`vision_chat`, `thinking: false`, `load: "hafif"`)
+> - **Çok Dilli / Akademik Sohbet**: `gemma-4-31b` (`chat`, `262K` ctx), `qwen3.8-flash-next` (`chat`, `262K` ctx), `glm-5.3` (`chat`, `524K` ctx), `deepseek-v4.1-flash` (`chat`, `1M` ctx)
+> - **Özel Endpoint Modelleri (Chat routing'e DAHİL ETME)**: `dots-ocr`, `deepseek-ocr-2` (`/v1/ocr`), `qwen3-embedding-8b` (`/v1/embeddings`), `qwen3-reranker-8b` (`/v1/rerank`), `qwen3-asr-1.7b` (`/v1/audio/transcriptions`), `voxcpm2` (`/v1/audio/speech`), `qwen3-guard-4b`, `laya`, `clef`.
+> - **AI Güvenilirlik Kuralı**: Reasoning modelleri için satır içi çeviri/açıklama isteklerinde `thinking: false` gönder, zaman aşımını `>= 60_000 ms` ve `max_tokens >= 1024` tut, `<think>` blokları ve Markdown çitlerini temizleyen dayanıklı JSON ayrıştırma kullan, emekli edilmiş/meşgul modellerde `"auto"` yedeklemesi yap.
 
 > **Önemli SDK Kuralı ([docs/research/galaxy-ai-public-api-matrix.md](../research/galaxy-ai-public-api-matrix.md) & [docs/research/spen-capabilities.md](../research/spen-capabilities.md))**:
 > Galaxy AI / Samsung Notes için üçüncü parti uygulamalara açık özel bir SDK yoktur; tüm sistem entegrasyonu **resmi Android API'leri** (`ACTION_PROCESS_TEXT`, `ACTION_SEND`, `MotionEvent.TOOL_TYPE_STYLUS`, `TOOL_TYPE_ERASER`, `BUTTON_STYLUS_PRIMARY`, `ACTION_HOVER_*`, `androidx.ink`, `androidx.pdf`, Google ML Kit On-Device Translation/OCR) ile kurulmalıdır. Hidden/reflection tabanlı Samsung API çağrıları kesinlikle yasaktır.
@@ -26,7 +32,7 @@ vizyonuyla faz faz geliştirmek veya ileride yeni modüller eklemek üzere **Her
 
 ---
 
-## Hermes + Mimo İçin Global Sistem Bağlamı (Her Fazın Başına Ekleyin)
+## Hermes + EVREN İçin Global Sistem Bağlamı (Her Fazın Başına Ekleyin)
 
 ```text
 Sen Samsung Galaxy Tab S10 Ultra (2960x1848 AMOLED, 120Hz, S Pen destekli) odaklı kıdemli Android / Jetpack Compose / Kotlin mühendisisin.

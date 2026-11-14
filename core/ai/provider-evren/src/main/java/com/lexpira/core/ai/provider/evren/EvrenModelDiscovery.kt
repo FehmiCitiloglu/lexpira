@@ -49,7 +49,10 @@ class EvrenModelDiscovery internal constructor(
                 when (val decoded = http.decode(response.value.body, EvrenModelsResponse.serializer())) {
                     is AppResult.Err -> decoded
                     is AppResult.Ok -> {
-                        val models = decoded.value.data.map { it.toAiModel() }
+                        val models = decoded.value.data
+                            .filterNot { it.id.trim().lowercase() in EvrenConfig.RETIRED_MODEL_IDS }
+                            .map { it.toAiModel() }
+                            .sortedBy(::modelSortPriority)
                         val result = ModelRefreshResult(
                             models = models,
                             refreshedAtMillis = System.currentTimeMillis(),
@@ -67,33 +70,45 @@ class EvrenModelDiscovery internal constructor(
 
     private fun EvrenModelEntry.toAiModel(): AIModel {
         val claims = ArrayList<CapabilityClaim>()
+        val normalizedTask = task?.trim()?.lowercase()
+        val isChatTask = normalizedTask in EvrenConfig.CHAT_TASKS
+        val isExplicitNonChatTask = normalizedTask in EvrenConfig.NON_CHAT_TASKS
 
-        when (task?.lowercase()) {
+        when (normalizedTask) {
             "chat", "completion", "instruct" -> {
                 claims += CapabilityClaim(AICapability.TEXT_GENERATION, CapabilityEvidence.CONFIRMED_BY_API)
                 claims += CapabilityClaim(AICapability.CONTEXT_EXPLANATION, CapabilityEvidence.CONFIRMED_BY_API)
+            }
+            "vision_chat" -> {
+                claims += CapabilityClaim(AICapability.TEXT_GENERATION, CapabilityEvidence.CONFIRMED_BY_API)
+                claims += CapabilityClaim(AICapability.CONTEXT_EXPLANATION, CapabilityEvidence.CONFIRMED_BY_API)
+                claims += CapabilityClaim(AICapability.VISION, CapabilityEvidence.CONFIRMED_BY_API)
             }
             "ocr" -> claims += CapabilityClaim(AICapability.OCR, CapabilityEvidence.CONFIRMED_BY_API)
             "embedding", "embeddings" ->
                 claims += CapabilityClaim(AICapability.EMBEDDING, CapabilityEvidence.CONFIRMED_BY_API)
             "rerank", "reranking" ->
                 claims += CapabilityClaim(AICapability.RERANKING, CapabilityEvidence.CONFIRMED_BY_API)
-            "stt", "asr", "transcription", "speech" ->
+            "stt", "asr", "transcription", "audio_transcription", "speech" ->
                 claims += CapabilityClaim(AICapability.SPEECH_RECOGNITION, CapabilityEvidence.CONFIRMED_BY_API)
         }
 
-        modalities?.forEach { modality ->
-            when (modality.lowercase()) {
-                "text" -> claims += CapabilityClaim(AICapability.TEXT_GENERATION, CapabilityEvidence.CONFIRMED_BY_API)
-                "image", "vision", "video" ->
-                    claims += CapabilityClaim(AICapability.VISION, CapabilityEvidence.CONFIRMED_BY_API)
-                "audio" ->
-                    claims += CapabilityClaim(AICapability.SPEECH_RECOGNITION, CapabilityEvidence.CONFIRMED_BY_API)
+        // Only treat raw modalities as general chat/vision capabilities for chat-capable
+        // or untyped entries; never let OCR/guard/decision models leak into chat routing.
+        if (!isExplicitNonChatTask && (isChatTask || normalizedTask == null)) {
+            modalities?.forEach { modality ->
+                when (modality.lowercase()) {
+                    "text" -> claims += CapabilityClaim(AICapability.TEXT_GENERATION, CapabilityEvidence.CONFIRMED_BY_API)
+                    "image", "vision", "video" ->
+                        claims += CapabilityClaim(AICapability.VISION, CapabilityEvidence.CONFIRMED_BY_API)
+                    "audio" ->
+                        claims += CapabilityClaim(AICapability.SPEECH_RECOGNITION, CapabilityEvidence.CONFIRMED_BY_API)
+                }
             }
         }
 
         // Name-based guesses are explicitly unverified and never equal to confirmed claims.
-        if (id.contains("translate", ignoreCase = true)) {
+        if (!isExplicitNonChatTask && id.contains("translate", ignoreCase = true)) {
             claims += CapabilityClaim(AICapability.TEXT_TRANSLATION, CapabilityEvidence.INFERRED_FROM_NAME)
         }
 
@@ -101,8 +116,30 @@ class EvrenModelDiscovery internal constructor(
         return AIModel(
             id = id,
             providerId = EvrenConfig.PROVIDER_ID,
-            displayName = if (id.equals("auto", ignoreCase = true)) "Auto (EVREN routing)" else id,
+            displayName = formatDisplayName(id, normalizedTask),
             capabilities = unique,
+            maxContextTokens = contextLength,
+            maxOutputTokens = maxOutputTokens,
         )
+    }
+
+    private fun formatDisplayName(id: String, normalizedTask: String?): String = when {
+        id.equals("auto", ignoreCase = true) -> "Auto (EVREN routing)"
+        normalizedTask == "vision_chat" -> "$id (Hızlı + Görsel)"
+        else -> id
+    }
+
+    private fun modelSortPriority(model: AIModel): Int = when (model.id.lowercase()) {
+        "auto" -> 0
+        "qwen3-vl-30b" -> 1
+        "gemma-4-31b" -> 2
+        "qwen3.8-flash-next" -> 3
+        "glm-5.3" -> 4
+        "deepseek-v4.1-flash" -> 5
+        else -> if (model.supports(AICapability.CONTEXT_EXPLANATION) || model.supports(AICapability.TEXT_GENERATION)) {
+            10
+        } else {
+            50
+        }
     }
 }

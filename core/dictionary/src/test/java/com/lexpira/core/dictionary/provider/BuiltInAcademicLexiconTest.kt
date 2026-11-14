@@ -63,6 +63,43 @@ class BuiltInAcademicLexiconTest {
     }
 
     @Test
+    fun `common startup book and inflected words resolve with Turkish glosses and synonyms`() = runBlocking {
+        val repo = repositoryWithBuiltIn(listOf(BuiltInAcademicLexicon.provider()))
+        val expectedBaseLemmas = mapOf(
+            "team" to "team",
+            "founding" to "found",
+            "every" to "every",
+            "happens" to "happen",
+            "relentlessly" to "relentless",
+            "stopping" to "stop",
+            "venture" to "venture",
+        )
+        for ((surface, expectedLemma) in expectedBaseLemmas) {
+            val lookup = repo.lookup(surface, "en").getOrNull()!!
+            assertFalse("Pack should not be missing for $surface", lookup.packMissing)
+            assertTrue("Expected entries for $surface", lookup.entries.isNotEmpty())
+            assertTrue(
+                "Expected lemma $expectedLemma for $surface but got ${lookup.entries.map { it.lemma }}",
+                lookup.entries.any { it.lemma == expectedLemma },
+            )
+            assertTrue(
+                "Expected Turkish gloss for $surface",
+                lookup.entries.first().senses.any { s ->
+                    s.translatedGlosses.any { it.targetLanguage == "tr" && it.text.isNotBlank() }
+                },
+            )
+        }
+
+        val foundingLookup = repo.lookup("founding", "en").getOrNull()!!
+        val ranked = ContextualSenseRanker.rank(
+            foundingLookup,
+            "Every founding team should stop and learn from the startup venture.",
+        )
+        assertTrue(ranked.isNotEmpty())
+        assertTrue(ranked.first().sense.translatedGlosses.any { it.targetLanguage == "tr" })
+    }
+
+    @Test
     fun `repository without built-in fallback still reports missing pack when no packs exist`() = runBlocking {
         val repo = repositoryWithBuiltIn(emptyList())
         val lookup = repo.lookup("model", "en").getOrNull()!!

@@ -27,16 +27,18 @@ import kotlin.coroutines.resume
  * - coroutine-cancellation maps to OkHttp call cancellation,
  * - Retry-After honored where present.
  */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 class EvrenHttpClient(
     private val baseUrl: String = EvrenConfig.DEFAULT_BASE_URL,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(65, TimeUnit.SECONDS)
         .build(),
     private val json: Json = Json {
         ignoreUnknownKeys = true
         isLenient = true
         encodeDefaults = true
+        explicitNulls = false
     },
 ) {
 
@@ -93,8 +95,19 @@ class EvrenHttpClient(
         val parsed = runCatching {
             json.decodeFromString(EvrenErrorBody.serializer(), result.body)
         }.getOrNull()
-        val code = parsed?.error?.code
-        val message = parsed?.error?.message ?: "HTTP ${result.code}"
+        val errorObj = parsed?.error
+        val code = errorObj?.code
+        val baseMessage = errorObj?.message?.takeIf { it.isNotBlank() } ?: "HTTP ${result.code}"
+        val evren = errorObj?.evren
+        val hintParts = buildList {
+            evren?.alternativeModel?.takeIf { it.isNotBlank() }?.let { add("Alternatif: $it") }
+            if (evren?.suggestedModels?.isNotEmpty() == true) {
+                add("Öneri: ${evren.suggestedModels.take(3).joinToString(", ")}")
+            }
+            evren?.concurrencyLimit?.let { add("Eşzamanlılık: $it") }
+            evren?.resetsAt?.takeIf { it.isNotBlank() }?.let { add("Sıfırlanma: $it") }
+        }
+        val message = if (hintParts.isEmpty()) baseMessage else "$baseMessage (${hintParts.joinToString(" · ")})"
         val retryAfter = parseRetryAfter(result.headers[EvrenConfig.HEADER_RETRY_AFTER])
 
         return when {
@@ -136,9 +149,11 @@ class EvrenHttpClient(
                     val retryable = if (idempotent) {
                         result.code in RETRYABLE_STATUS
                     } else {
-                        result.code == 429 &&
+                        ((result.code == 429 &&
                             retryAfter != null &&
-                            retryAfter <= SHORT_RETRY_AFTER_MILLIS &&
+                            retryAfter <= SHORT_RETRY_AFTER_MILLIS) ||
+                            (result.code == 503 &&
+                                (retryAfter == null || retryAfter <= SHORT_RETRY_AFTER_MILLIS))) &&
                             maxRetries >= POST_MAX_RETRIES
                     }
                     val canRetry = attempt < maxRetries &&

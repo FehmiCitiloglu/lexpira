@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
 /**
@@ -58,6 +60,7 @@ class AnnotationViewModel @Inject constructor(
         val canRedo: Boolean = false,
         val exportState: ExportState = ExportState.Idle,
         val message: String? = null,
+        val revision: Long = 0L,
     )
 
     sealed interface ExportState {
@@ -69,6 +72,9 @@ class AnnotationViewModel @Inject constructor(
 
     private val store: InkStrokeStore = InMemoryInkStrokeStore()
     private val history = InkHistoryManager()
+    private val syncMutex = Mutex()
+    private var hasBackfilled = false
+    private val touchedIds = HashSet<String>()
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -76,11 +82,19 @@ class AnnotationViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             inkRepository.strokesForDocument(documentId).collect { strokes ->
-                // Backfill the in-memory store with persisted strokes (session start).
-                if (_uiState.value.strokes.isEmpty() && strokes.isNotEmpty()) {
-                    strokes.forEach { store.add(it) }
+                // Backfill once from initial persisted snapshot; subsequent Room emissions
+                // from local saves/deletes must never resurrect undone or erased strokes.
+                if (!hasBackfilled) {
+                    hasBackfilled = true
+                    var added = false
+                    for (stroke in strokes) {
+                        if (stroke.id !in touchedIds && store.stroke(stroke.id) == null) {
+                            store.add(stroke)
+                            added = true
+                        }
+                    }
+                    if (added) publish()
                 }
-                publish()
             }
         }
     }
@@ -167,12 +181,14 @@ class AnnotationViewModel @Inject constructor(
 
     fun undo() {
         val affected = history.undo(store) ?: return
+        touchedIds.addAll(affected)
         sync(affected)
         publish()
     }
 
     fun redo() {
         val affected = history.redo(store) ?: return
+        touchedIds.addAll(affected)
         sync(affected)
         publish()
     }
@@ -220,26 +236,39 @@ class AnnotationViewModel @Inject constructor(
 
     private fun execute(command: InkCommand) {
         val affected = history.execute(command, store)
+        touchedIds.addAll(affected)
         sync(affected)
         publish()
     }
 
-    /** Persists only the strokes touched by the last command. */
+    /** Persists only the strokes touched by the last command in causal order. */
     private fun sync(affectedIds: Set<String>) {
+        if (affectedIds.isEmpty()) return
+        val toSave = affectedIds.mapNotNull { store.stroke(it) }
+        val presentIds = toSave.mapTo(HashSet(toSave.size)) { it.id }
+        val toDelete = (affectedIds - presentIds).toList()
         viewModelScope.launch {
-            val existing = affectedIds.mapNotNull { store.stroke(it) }
-            if (existing.isNotEmpty()) inkRepository.saveStrokes(existing)
-            val removed = affectedIds - existing.map { it.id }.toSet()
-            if (removed.isNotEmpty()) inkRepository.deleteStrokes(documentId, removed.toList())
+            syncMutex.withLock {
+                if (toSave.isNotEmpty()) inkRepository.saveStrokes(toSave)
+                if (toDelete.isNotEmpty()) inkRepository.deleteStrokes(documentId, toDelete)
+            }
         }
     }
 
     private fun publish() {
+        val liveStrokes = store.allStrokes()
+        val liveIds = liveStrokes.mapTo(HashSet(liveStrokes.size)) { it.id }
         _uiState.update {
             it.copy(
-                strokes = store.allStrokes(),
+                strokes = liveStrokes,
+                selection = if (it.selection.isEmpty()) {
+                    it.selection
+                } else {
+                    it.selection.filterTo(HashSet()) { id -> id in liveIds }
+                },
                 canUndo = history.canUndo,
                 canRedo = history.canRedo,
+                revision = it.revision + 1L,
             )
         }
     }

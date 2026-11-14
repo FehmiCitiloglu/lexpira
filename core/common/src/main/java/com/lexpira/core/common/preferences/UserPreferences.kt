@@ -10,7 +10,7 @@ package com.lexpira.core.common.preferences
 data class UserPreferences(
     val globalAppearanceId: String = "original",
     val librarySort: LibrarySort = LibrarySort.RECENTLY_OPENED,
-    val hoverPreviewEnabled: Boolean = true,
+    val hoverPreviewEnabled: Boolean = false,
     val copyImportedDocuments: Boolean = true,
     val ai: AiPreferences = AiPreferences(),
 )
@@ -31,8 +31,8 @@ data class AiPreferences(
     val sendSelectedTextOnly: Boolean = true,
     val showDataPreview: Boolean = true,
     val rememberConsent: Boolean = false,
-    val requestTimeoutMs: Long = 30_000L,
-    val maxOutputTokens: Int = 512,
+    val requestTimeoutMs: Long = 60_000L,
+    val maxOutputTokens: Int = 1024,
     /** BCP-47 tag; null = follow the app/document language. */
     val responseLanguage: String? = null,
     /** Preferred context budget (characters) sent along with a selection. */

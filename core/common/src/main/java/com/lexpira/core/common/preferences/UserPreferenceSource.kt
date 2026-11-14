@@ -9,5 +9,7 @@ import kotlinx.coroutines.flow.Flow
 interface UserPreferenceSource {
     val preferences: Flow<UserPreferences>
 
+    suspend fun setHoverPreviewEnabled(enabled: Boolean) {}
+
     suspend fun updateAi(transform: (AiPreferences) -> AiPreferences)
 }

@@ -1,6 +1,9 @@
 package com.lexpira.feature.aisettings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.ai.api.AICapability
 import com.lexpira.core.ai.api.ProviderState
 import java.text.DateFormat
 import java.util.Date
@@ -107,13 +111,38 @@ fun AiSettingsScreen(
                         Text("Stored with Android Keystore encryption. Never logged, never backed up.")
                     },
                 )
-                Row {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Button(onClick = viewModel::saveApiKey) { Text("Save key") }
-                    Spacer(Modifier.padding(horizontal = 4.dp))
                     OutlinedButton(onClick = viewModel::validateConnection) { Text("Validate connection") }
-                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    OutlinedButton(onClick = viewModel::testChatCompletion) { Text("Test chat") }
                     if (state.hasApiKey) {
                         TextButton(onClick = viewModel::removeApiKey) { Text("Remove key") }
+                    }
+                }
+                if (!state.cloudEnabled || state.timeoutMs < 45_000L || state.maxOutputTokens < 1024) {
+                    Card(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "EVREN Hızlı Kurulum Kontrolü",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                buildString {
+                                    if (!state.cloudEnabled) appendLine("• Bulut işleme şu an KAPALI — Reader/Sözlük AI istekleri gönderilemez.")
+                                    if (state.sendSelectedOnly) appendLine("• 'Yalnızca seçili metin' açık — cümle bağlamı gönderilmiyor.")
+                                    if (state.timeoutMs < 45_000L) appendLine("• Zaman aşımı ${state.timeoutMs / 1000}s (EVREN için >=60s önerilir).")
+                                    if (state.maxOutputTokens < 1024) appendLine("• Çıktı bütçesi ${state.maxOutputTokens} token (>=1024 önerilir).")
+                                }.trim(),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Button(onClick = viewModel::enableCloudAndRecommendedDefaults) {
+                                Text("Bulut AI + Önerilen Ayarları Aç")
+                            }
+                        }
                     }
                 }
                 Text(
@@ -175,6 +204,11 @@ fun AiSettingsScreen(
                 }
 
                 Section("Models")
+                Text(
+                    "EVREN `mimo-v2.6-pro` modelini kaldırdı. Hızlı yanıtlar için `auto`, `qwen3-vl-30b`, `gemma-4-31b` veya `qwen3.8-flash-next` seçin; derin analiz için `glm-5.3` / `deepseek-v4.1-flash` kullanılabilir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
                 Row {
                     OutlinedButton(onClick = viewModel::refreshModels) { Text("Refresh models") }
                     Spacer(Modifier.padding(horizontal = 4.dp))
@@ -188,6 +222,9 @@ fun AiSettingsScreen(
                     style = MaterialTheme.typography.labelMedium,
                 )
                 state.models.forEach { model ->
+                    val isChatCapable = model.id.equals("auto", ignoreCase = true) ||
+                        model.supports(AICapability.CONTEXT_EXPLANATION) ||
+                        model.supports(AICapability.TEXT_GENERATION)
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -195,12 +232,16 @@ fun AiSettingsScreen(
                         androidx.compose.material3.RadioButton(
                             selected = state.selectedModelId == model.id,
                             onClick = { viewModel.selectModel(model.id) },
+                            enabled = isChatCapable,
                         )
                         Column {
-                            Text(model.displayNameOrUnknown(), style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                model.displayNameOrUnknown() + if (!isChatCapable) " (Özel endpoint · Chat değil)" else "",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                             Text(
                                 model.capabilities.joinToString { "${it.capability}:${it.evidence}" }
-                                    .ifEmpty { "no capability claims" },
+                                    .ifEmpty { "no chat capability claims" },
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }

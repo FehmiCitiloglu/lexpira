@@ -7,9 +7,11 @@ import androidx.pdf.PdfPoint
 import com.lexpira.core.ai.domain.ContextualExplanation
 import com.lexpira.core.ai.domain.ContextualExplanationRequest
 import com.lexpira.core.ai.domain.ExplainWordService
+import com.lexpira.core.ai.domain.TextSummaryRequest
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.preferences.AiPreferences
 import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.document.DocumentEngine
 import com.lexpira.core.document.DocumentId
@@ -72,7 +74,11 @@ class ReaderViewModel @Inject constructor(
 
         data object Loading : ExplanationUi
         data class Result(val explanation: ContextualExplanation) : ExplanationUi
-        data class Error(val message: String) : ExplanationUi
+        data class Error(
+            val message: String,
+            val canOpenAiSettings: Boolean = false,
+            val retryRequest: ContextualExplanationRequest? = null,
+        ) : ExplanationUi
     }
 
     private val _uiState = MutableStateFlow<UiState>(UiState.Loading)
@@ -125,26 +131,100 @@ class ReaderViewModel @Inject constructor(
     fun shareUnavailable() { _shareState.value = ShareUi.Error("No installed application accepts PDF sharing.") }
     sealed interface SummaryUi {
         data object Hidden : SummaryUi
-        data class Preview(val text: String) : SummaryUi
+        data class Preview(
+            val text: String,
+            val localEligible: Boolean,
+            val localUnavailableReason: String? = null,
+        ) : SummaryUi
         data object Working : SummaryUi
-        data class Result(val text: String) : SummaryUi
-        data class Error(val message: String) : SummaryUi
+        data class Result(
+            val text: String,
+            val provenance: String,
+            val isCloud: Boolean = false,
+        ) : SummaryUi
+        data class Error(
+            val message: String,
+            val originalText: String? = null,
+            val canOpenAiSettings: Boolean = false,
+        ) : SummaryUi
     }
     private val _summary = MutableStateFlow<SummaryUi>(SummaryUi.Hidden)
     val summary = _summary.asStateFlow()
     private var summaryJob: Job? = null
     fun previewSummary(text: String) {
-        _summary.value = try { com.lexpira.core.dictionary.language.SummaryInputPolicy.validate(text); SummaryUi.Preview(text) }
-        catch (e: Exception) { SummaryUi.Error(e.message ?: "Invalid summary selection") }
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            _summary.value = SummaryUi.Error("No text selected for summary")
+            return
+        }
+        val localValidation = runCatching { com.lexpira.core.dictionary.language.SummaryInputPolicy.validate(trimmed) }
+        _summary.value = SummaryUi.Preview(
+            text = trimmed,
+            localEligible = localValidation.isSuccess,
+            localUnavailableReason = localValidation.exceptionOrNull()?.message,
+        )
     }
     fun runLocalSummary() {
-        val text = (_summary.value as? SummaryUi.Preview)?.text ?: return
+        val preview = _summary.value as? SummaryUi.Preview ?: return
+        val text = preview.text
         _summary.value = SummaryUi.Working
         summaryJob = viewModelScope.launch {
-            try { _summary.value = SummaryUi.Result(localSummary.summarize(text, true)) }
-            catch (_: kotlinx.coroutines.TimeoutCancellationException) { _summary.value = SummaryUi.Error("On-device summarization timed out. Retry when AICore is ready.") }
+            try {
+                _summary.value = SummaryUi.Result(
+                    text = localSummary.summarize(text, true),
+                    provenance = "Google AICore / Gemini Nano",
+                    isCloud = false,
+                )
+            }
+            catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                _summary.value = SummaryUi.Error(
+                    "On-device summarization timed out. Retry when AICore is ready, or summarize with EVREN.",
+                    originalText = text,
+                )
+            }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { _summary.value = SummaryUi.Error("On-device summarization is unavailable or could not finish. Enable Google tools in Vocabulary; a supported AICore device and an English passage are required.") }
+            catch (_: Exception) {
+                _summary.value = SummaryUi.Error(
+                    "On-device AICore is unavailable on this device or requires English 401-12000 chars + Google tools opt-in. You can summarize directly with EVREN instead.",
+                    originalText = text,
+                )
+            }
+        }
+    }
+    fun runCloudSummary(overrideText: String? = null) {
+        val text = overrideText
+            ?: (_summary.value as? SummaryUi.Preview)?.text
+            ?: (_summary.value as? SummaryUi.Error)?.originalText
+            ?: return
+        _summary.value = SummaryUi.Working
+        summaryJob = viewModelScope.launch {
+            val prefs = preferencesStore.preferences.first().ai
+            if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
+                _summary.value = SummaryUi.Error(
+                    message = "AI is disabled. Select EVREN and enable Cloud processing in AI Settings.",
+                    originalText = text,
+                    canOpenAiSettings = true,
+                )
+                return@launch
+            }
+            val request = TextSummaryRequest(
+                selectedText = text,
+                targetLanguage = prefs.responseLanguage,
+                providerId = prefs.providerId,
+                modelId = prefs.modelId,
+            )
+            when (val res = explainWordService.summarize(request, documentId = documentId, explicitConsent = true)) {
+                is AppResult.Ok -> _summary.value = SummaryUi.Result(
+                    text = res.value.summaryText,
+                    provenance = "EVREN · ${res.value.modelId}",
+                    isCloud = true,
+                )
+                is AppResult.Err -> _summary.value = SummaryUi.Error(
+                    message = res.error.toUserMessage(),
+                    originalText = text,
+                    canOpenAiSettings = res.error.canOpenSettings(),
+                )
+            }
         }
     }
     fun dismissSummary() { summaryJob?.cancel(); _summary.value = SummaryUi.Hidden }
@@ -346,7 +426,11 @@ class ReaderViewModel @Inject constructor(
 
     suspend fun hoverEnabled() = preferencesStore.preferences.first().hoverPreviewEnabled
     val hoverPreference = preferencesStore.preferences.map { it.hoverPreviewEnabled }
-        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), true)
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), false)
+
+    fun setHoverPreviewEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesStore.setHoverPreviewEnabled(enabled) }
+    }
     fun hoverRequest(candidate: HoverWordResult.Candidate): com.lexpira.feature.dictionary.DictionaryRequest? {
         val id = documentId ?: return null
         if (candidate.pageIndex < 0) return null
@@ -568,14 +652,15 @@ class ReaderViewModel @Inject constructor(
 
     // ---- EVREN explanation ----------------------------------------------------
 
-    fun onExplainSelection(selectedText: String, pageIndex: Int) {
+    fun onExplainSelection(selectedText: String, pageIndex: Int, sentenceHint: String? = null) {
         val word = selectedText.trim()
         if (word.isEmpty()) return
         viewModelScope.launch {
             val prefs = preferencesStore.preferences.first().ai
-            if (prefs.providerId == com.lexpira.core.common.preferences.AiPreferences.PROVIDER_DISABLED) {
+            if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
                 _explanation.value = ExplanationUi.Error(
-                    "AI is disabled. Enable EVREN in Settings → AI to explain selections."
+                    message = "AI is disabled. Select EVREN and enable Cloud processing in AI Settings.",
+                    canOpenAiSettings = true,
                 )
                 return@launch
             }
@@ -583,12 +668,12 @@ class ReaderViewModel @Inject constructor(
             val sentence = if (prefs.sendSelectedTextOnly) {
                 null
             } else {
-                extractSentence(word, pageIndex)
+                sentenceHint?.takeIf { it.isNotBlank() } ?: extractSentence(word, pageIndex)
             }
 
             val request = ContextualExplanationRequest(
                 selectedWord = word.take(MAX_SELECTION_CHARS),
-                sourceSentence = sentence?.take(MAX_SENTENCE_CHARS),
+                sourceSentence = sentence?.take(maxOf(prefs.contextLengthChars, MAX_SENTENCE_CHARS)),
                 sourceLanguage = null,
                 targetLanguage = prefs.responseLanguage,
                 domainHint = null,
@@ -613,6 +698,11 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch { runExplain(pending) }
     }
 
+    fun retryExplain() {
+        val retry = (_explanation.value as? ExplanationUi.Error)?.retryRequest ?: return
+        viewModelScope.launch { runExplain(retry) }
+    }
+
     fun dismissExplanation() {
         _explanation.value = ExplanationUi.Hidden
     }
@@ -622,16 +712,29 @@ class ReaderViewModel @Inject constructor(
         val id = documentId
         when (val result = explainWordService.explain(request, documentId = id, explicitConsent = true)) {
             is AppResult.Ok -> _explanation.value = ExplanationUi.Result(result.value)
-            is AppResult.Err -> _explanation.value = ExplanationUi.Error(result.error.toUserMessage())
+            is AppResult.Err -> _explanation.value = ExplanationUi.Error(
+                message = result.error.toUserMessage(),
+                canOpenAiSettings = result.error.canOpenSettings(),
+                retryRequest = request,
+            )
         }
     }
 
     private suspend fun extractSentence(word: String, pageIndex: Int): String? {
         val current = session ?: return null
-        val text = (current.textSelection().pageText(pageIndex) as? AppResult.Ok)?.value ?: return null
-        val index = text.indexOf(word, ignoreCase = false)
-        if (index < 0) return null
-        return current.textSelection().sentenceContaining(pageIndex, index).getOrNull()
+        val text = (current.textSelection().pageText(pageIndex) as? AppResult.Ok)?.value
+        if (!text.isNullOrBlank()) {
+            val exact = text.indexOf(word, ignoreCase = false)
+            val idx = if (exact >= 0) exact else text.indexOf(word, ignoreCase = true)
+            if (idx >= 0) {
+                return current.textSelection().sentenceContaining(pageIndex, idx).getOrNull()
+                    ?: com.lexpira.core.dictionary.extraction.TextWindows.sentenceAt(text, idx, idx + word.length)
+            }
+        }
+        val ocr = ocrPages[pageIndex]?.text ?: return null
+        val ocrIdx = ocr.indexOf(word, ignoreCase = true)
+        if (ocrIdx < 0) return null
+        return com.lexpira.core.dictionary.extraction.TextWindows.sentenceAt(ocr, ocrIdx, ocrIdx + word.length)
     }
 
     private fun buildPayloadPreview(request: ContextualExplanationRequest): String = buildString {
@@ -659,20 +762,32 @@ class ReaderViewModel @Inject constructor(
     }
 
     private fun AppError.toUserMessage(): String = when (this) {
-        is AppError.TermsNotAccepted -> "EVREN terms are not accepted yet. Review and accept them in Settings → AI."
-        is AppError.Authentication -> "EVREN rejected the API key. Check it in Settings → AI."
-        is AppError.RateLimited -> "EVREN rate limit reached. Try again in a moment."
-        is AppError.QuotaExceeded -> "EVREN quota is exhausted for now."
-        is AppError.Timeout -> "The EVREN request timed out."
-        is AppError.Network -> "Cannot reach EVREN. Reading keeps working offline."
+        is AppError.TermsNotAccepted -> "EVREN terms are not accepted yet. Accept them in AI Settings. ($message)"
+        is AppError.Authentication -> "EVREN API key is missing or rejected. Check it in AI Settings. ($message)"
+        is AppError.RateLimited -> "EVREN rate limit reached" + (retryAfterMillis?.let { " — retry in ${(it / 1000).coerceAtLeast(1)}s." } ?: ". Try again shortly.")
+        is AppError.QuotaExceeded -> "EVREN quota exhausted: $message"
+        is AppError.Timeout -> "The EVREN request timed out. Raise timeout (>=60s) in AI Settings or use auto / qwen3-vl-30b."
+        is AppError.Network -> "Cannot reach EVREN: $message"
         is AppError.FeatureUnavailable -> message
-        is AppError.Http -> "EVREN error ($code)."
+        is AppError.InvalidResponse -> message
+        is AppError.Http -> "EVREN error ($code): $message"
+        is AppError.Unknown -> message
         else -> "The explanation could not be produced."
+    }
+
+    private fun AppError.canOpenSettings(): Boolean = when (this) {
+        is AppError.TermsNotAccepted,
+        is AppError.Authentication,
+        is AppError.FeatureUnavailable,
+        is AppError.Timeout,
+        is AppError.InvalidResponse -> true
+        is AppError.Http -> code in setOf(400, 401, 403, 404)
+        else -> false
     }
 
     companion object {
         private const val POSITION_SAVE_DEBOUNCE_MS = 800L
-        const val MAX_SELECTION_CHARS = 300
-        const val MAX_SENTENCE_CHARS = 600
+        const val MAX_SELECTION_CHARS = 1200
+        const val MAX_SENTENCE_CHARS = 1200
     }
 }

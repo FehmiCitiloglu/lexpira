@@ -80,4 +80,24 @@ class AiRoutingTest {
         assertEquals(2, registry.providers().size)
         assertEquals(NoAi.PROVIDER_ID, registry.providers().first().providerId)
     }
+
+    @Test
+    fun `translation falls back to auto or confirmed chat instead of non-chat ocr model`() = runTest {
+        val ocrModel = AIModel(
+            id = "dots-ocr",
+            providerId = "fake",
+            capabilities = listOf(CapabilityClaim(AICapability.OCR, CapabilityEvidence.CONFIRMED_BY_API)),
+        )
+        val chatModel = AIModel(
+            id = "qwen3-vl-30b",
+            providerId = "fake",
+            capabilities = listOf(
+                CapabilityClaim(AICapability.TEXT_GENERATION, CapabilityEvidence.CONFIRMED_BY_API),
+                CapabilityClaim(AICapability.CONTEXT_EXPLANATION, CapabilityEvidence.CONFIRMED_BY_API),
+            ),
+        )
+        val autoModel = AIModel(id = "auto", providerId = "fake")
+        assertEquals("auto", (routerWith(listOf(ocrModel, chatModel, autoModel)).resolve(AICapability.TEXT_TRANSLATION, null) as AppResult.Ok).value.id)
+        assertEquals("qwen3-vl-30b", (routerWith(listOf(ocrModel, chatModel)).resolve(AICapability.TEXT_TRANSLATION, null) as AppResult.Ok).value.id)
+    }
 }

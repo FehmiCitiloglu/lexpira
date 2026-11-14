@@ -12,8 +12,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.lexpira.core.dictionary.domain.LexicalProvenance
 
 @Composable
-fun DictionaryLanguageActions(state: DictionaryUiState, dictionary: DictionaryViewModel,
-    viewModel: TranslationViewModel = hiltViewModel()) {
+fun DictionaryLanguageActions(
+    state: DictionaryUiState,
+    dictionary: DictionaryViewModel,
+    onOpenAiSettings: (() -> Unit)? = null,
+    viewModel: TranslationViewModel = hiltViewModel(),
+) {
     val request = state.request ?: return
     val translation by viewModel.state.collectAsState()
     val context = LocalContext.current
@@ -29,7 +33,14 @@ fun DictionaryLanguageActions(state: DictionaryUiState, dictionary: DictionaryVi
         }
         speechMessage?.let { Text(it) }
         if (translation.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        translation.message?.let { Text(it) }
+        translation.message?.let { message ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                if (onOpenAiSettings != null) {
+                    TextButton(onClick = onOpenAiSettings) { Text("Open AI Settings") }
+                }
+            }
+        }
         translation.offlineText?.let { text ->
             GoogleTranslateAttribution()
             translation.offlineMeaning?.let { Text(it) }; Text(text)

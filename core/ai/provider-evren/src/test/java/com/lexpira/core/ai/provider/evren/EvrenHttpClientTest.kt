@@ -173,4 +173,33 @@ class EvrenHttpClientTest {
         assertEquals("evren_llm_super_secret", recorded.headers[EvrenConfig.HEADER_API_KEY])
         assertTrue(!recorded.url.toString().contains("super_secret"))
     }
+
+    @Test
+    fun `post inference retries once on transient 503 capacity exhaustion`() = runTest {
+        server.enqueue(
+            jsonResponse(
+                503,
+                """{"error":{"message":"yogun","code":"model_capacity_exhausted","evren":{"alternative_model":"qwen3-vl-30b"}}}""",
+                "Retry-After" to "1",
+            )
+        )
+        server.enqueue(jsonResponse(200, """{"id":"ok","choices":[{"message":{"content":"hazir"}}]}"""))
+        val result = client().postJson("/chat/completions", apiKey = "k", bodyJson = "{}", timeoutMillis = 5_000)
+        assertTrue(result is AppResult.Ok)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `error evren extension metadata is preserved in error message`() = runTest {
+        server.enqueue(
+            jsonResponse(
+                429,
+                """{"error":{"message":"gunluk limit","code":"daily_token_limit_exceeded","evren":{"resets_at":"2026-12-01T03:00:00+03:00","suggested_models":["qwen3-vl-30b"]}}}""",
+            )
+        )
+        val result = client().get("/models", apiKey = "k", timeoutMillis = 5_000, maxRetries = 0)
+        val error = (result as AppResult.Err).error as AppError.QuotaExceeded
+        assertTrue(error.message.contains("2026-12-01T03:00:00+03:00"))
+        assertTrue(error.message.contains("qwen3-vl-30b"))
+    }
 }

@@ -24,15 +24,26 @@ class CompletedStrokesView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
-    private val renderer: CanvasStrokeRenderer = CanvasStrokeRenderer.create()
+    private val renderer: CanvasStrokeRenderer by lazy(LazyThreadSafetyMode.NONE) {
+        CanvasStrokeRenderer.create()
+    }
     private val inkCache = HashMap<String, Pair<Long, Stroke>>()
+    private val drawMatrix = Matrix()
+    private val matrixValues = FloatArray(9)
 
     private data class DrawItem(val domain: InkStroke, val transform: InkAffineTransform)
 
     private var items: List<DrawItem> = emptyList()
+    internal var onDrawStrokeOverride: ((Canvas, InkStroke, Matrix, Boolean) -> Unit)? = null
 
     /** Lifts very dark ink toward white on dark pages so it stays readable. */
     var darkAppearance: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            inkCache.clear()
+            invalidate()
+        }
 
     /**
      * Submits strokes with their page->viewport transforms. Rebuilt ink strokes are
@@ -54,11 +65,35 @@ class CompletedStrokesView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val drawOverride = onDrawStrokeOverride
         for (item in items) {
-            val stroke = cachedInkStroke(item.domain) ?: continue
-            val matrix = item.transform.toAndroidMatrix()
-            renderer.draw(canvas, stroke, matrix, 1f)
+            writeMatrix(item.transform, drawMatrix)
+            val saveCount = canvas.save()
+            try {
+                canvas.concat(drawMatrix)
+                if (drawOverride != null) {
+                    drawOverride(canvas, item.domain, drawMatrix, darkAppearance)
+                } else {
+                    val stroke = cachedInkStroke(item.domain) ?: continue
+                    renderer.draw(canvas, stroke, drawMatrix)
+                }
+            } finally {
+                canvas.restoreToCount(saveCount)
+            }
         }
+    }
+
+    private fun writeMatrix(transform: InkAffineTransform, target: Matrix) {
+        matrixValues[0] = transform.scaleX
+        matrixValues[1] = 0f
+        matrixValues[2] = transform.translateX
+        matrixValues[3] = 0f
+        matrixValues[4] = transform.scaleY
+        matrixValues[5] = transform.translateY
+        matrixValues[6] = 0f
+        matrixValues[7] = 0f
+        matrixValues[8] = 1f
+        target.setValues(matrixValues)
     }
 
     private fun cachedInkStroke(domain: InkStroke): Stroke? {
@@ -76,14 +111,32 @@ class CompletedStrokesView @JvmOverloads constructor(
 
     private fun contrastAdjustedBrush(domain: InkStroke): androidx.ink.brush.Brush {
         val spec = StrokeRebuilder.brushFor(domain, null)
-        if (!darkAppearance) return spec
-        val luminance = luminanceOf(domain.style.colorArgb)
-        if (luminance >= DARK_LUMINANCE_THRESHOLD) return spec
-        return spec.copyWithColorIntArgb(liftTowardWhite(domain.style.colorArgb))
+        val lifted = contrastAdjustedColor(domain.style.colorArgb, darkAppearance)
+        val isHighlighter = domain.brushPresetId == BuiltInBrushPresets.HIGHLIGHTER.presetId
+        val effectiveOpacity = if (darkAppearance && isHighlighter) {
+            domain.style.opacity.coerceAtMost(DARK_HIGHLIGHTER_MAX_OPACITY)
+        } else {
+            domain.style.opacity
+        }
+        if (lifted == domain.style.colorArgb && effectiveOpacity == domain.style.opacity) {
+            return spec
+        }
+        return spec.copyWithColorIntArgb(withOpacity(lifted, effectiveOpacity))
     }
 
     companion object {
         private const val DARK_LUMINANCE_THRESHOLD = 0.4f
+        internal const val DARK_HIGHLIGHTER_MAX_OPACITY = 0.28f
+
+        internal fun contrastAdjustedColor(argb: Int, darkAppearance: Boolean): Int {
+            if (!darkAppearance) return argb
+            return if (luminanceOf(argb) < DARK_LUMINANCE_THRESHOLD) liftTowardWhite(argb) else argb
+        }
+
+        internal fun withOpacity(argb: Int, opacity: Float): Int {
+            val a = ((argb ushr 24) and 0xFF) * opacity.coerceIn(0f, 1f)
+            return ((a.toInt().coerceIn(0, 255)) shl 24) or (argb and 0x00FFFFFF)
+        }
 
         fun luminanceOf(argb: Int): Float {
             val r = ((argb shr 16) and 0xFF) / 255f

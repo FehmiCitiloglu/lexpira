@@ -38,6 +38,7 @@ class WorkspaceLibraryViewModel @Inject constructor(documents: DocumentRepositor
 @Composable
 fun ReaderWorkspaceScreen(documentId: String, initialPage: Int, sourceCaptureId: String?,
     onBack: () -> Unit, onOpenSettings: () -> Unit, onOpenResearch: () -> Unit, onOpenVocabulary: () -> Unit,
+    onOpenAiSettings: () -> Unit = onOpenSettings,
     library: WorkspaceLibraryViewModel = hiltViewModel()) {
     val documents by library.documents.collectAsState()
     var secondary by rememberSaveable(documentId) { mutableStateOf<String?>(null) }
@@ -75,13 +76,13 @@ fun ReaderWorkspaceScreen(documentId: String, initialPage: Int, sourceCaptureId:
             Row(Modifier.weight(1f)) {
                 if (wide || active == 0 || secondary == null) Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = "Primary document pane" }) {
                     ReaderPane(primaryController, documentId, initialPage, sourceCaptureId, primaryFocus,
-                        onBack, onOpenSettings, onOpenResearch, onOpenVocabulary, { showPicker = true }, { active = 0 })
+                        onBack, onOpenSettings, onOpenAiSettings, onOpenResearch, onOpenVocabulary, { showPicker = true }, { active = 0 })
                 }
                 if (wide) VerticalDivider()
                 val second = secondary
                 if (second != null && (wide || active == 1)) Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = "Secondary document pane" }) {
                     ReaderPane(secondaryController, second, -1, null, secondaryFocus,
-                        { runCatching { secondaryController.popBackStack(secondaryController.graph.startDestinationId, true) }; secondary = null; active = 0 }, onOpenSettings, onOpenResearch, onOpenVocabulary,
+                        { runCatching { secondaryController.popBackStack(secondaryController.graph.startDestinationId, true) }; secondary = null; active = 0 }, onOpenSettings, onOpenAiSettings, onOpenResearch, onOpenVocabulary,
                         { showPicker = true }, { active = 1 })
                 }
             }
@@ -103,11 +104,12 @@ fun ReaderWorkspaceScreen(documentId: String, initialPage: Int, sourceCaptureId:
 
 @Composable
 private fun ReaderPane(controller: NavHostController, id: String, page: Int, capture: String?, focus: FocusRequester,
-    onBack: () -> Unit, settings: () -> Unit, research: () -> Unit, vocabulary: () -> Unit,
+    onBack: () -> Unit, settings: () -> Unit, aiSettings: () -> Unit, research: () -> Unit, vocabulary: () -> Unit,
     split: () -> Unit, activate: () -> Unit) {
     DocumentPaneHost(controller, id) { documentId ->
             ReaderScreen(documentId = documentId, initialPage = page,
                 sourceCaptureId = capture, onBack = onBack, onOpenSettings = settings,
+                onOpenAiSettings = aiSettings,
                 onOpenResearch = research, onOpenVocabulary = vocabulary, onOpenSplit = split,
                 paneFocusRequester = focus, onActivatePane = activate)
     }

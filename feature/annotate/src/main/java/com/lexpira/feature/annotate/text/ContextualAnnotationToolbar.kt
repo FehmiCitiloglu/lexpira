@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,14 +21,16 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,9 +81,17 @@ fun ContextualAnnotationToolbar(
     onLocalSummary: (() -> Unit)? = null,
     selectedText: String = "",
     onMarginNote: (() -> Unit)? = null,
+    isStudyMode: Boolean = true,
+    isExpandingSelection: Boolean = false,
+    onExpandNextWord: (() -> Unit)? = null,
+    onSelectSentence: (() -> Unit)? = null,
+    onSelectParagraph: (() -> Unit)? = null,
 ) {
     var moreOpen by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val wordCount = remember(selectedText) {
+        selectedText.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
@@ -87,108 +99,192 @@ fun ContextualAnnotationToolbar(
         tonalElevation = 4.dp,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
-        ) {
-            if (onDictionary != null) {
-                AssistChip(
-                    onClick = onDictionary,
-                    label = { Text("Sözlük", style = MaterialTheme.typography.labelMedium) },
-                    leadingIcon = { Icon(Icons.Default.Translate, contentDescription = "Look up selection in dictionary") },
-                )
-            }
-            HighlightSemantic.entries.take(5).forEach { semantic ->
-                AssistChip(
-                    onClick = { onHighlight(semantic) },
-                    label = { Text(semantic.defaultLabel, style = MaterialTheme.typography.labelMedium) },
-                    leadingIcon = {
-                        androidx.compose.foundation.layout.Box(
-                            Modifier
-                                .width(14.dp)
-                                .height(14.dp)
-                                .background(
-                                    Color(semantic.defaultArgb.toInt()),
-                                    RoundedCornerShape(4.dp),
-                                )
-                        )
-                    },
-                )
-            }
-            TextButton(onClick = onUnderline) { Text("Alt Çizgi") }
-            TextButton(onClick = onStrikethrough) { Text("Üstü Çiz") }
-            IconButton(onClick = onAddNote) {
-                Icon(Icons.Default.Add, contentDescription = "Add comment to selection")
-            }
-            TextButton(onClick = onExplain) { Text("AI Bağlam") }
-            if (onLocalSummary != null) {
-                TextButton(onClick = onLocalSummary) { Text("Özet") }
-            }
-            if (selectedText.isNotBlank()) {
-                TextButton(
-                    onClick = {
-                        val intent = android.content.Intent(android.content.Intent.ACTION_PROCESS_TEXT).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_PROCESS_TEXT, selectedText)
-                            putExtra(android.content.Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-                        }
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent.createChooser(intent, "Galaxy AI / Çeviri / Sistem"),
+        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+            if (onExpandNextWord != null || onSelectSentence != null || onSelectParagraph != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    if (wordCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = "$wordCount kelime",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
-                    },
-                ) { Text("Galaxy AI / Sistem") }
-                IconButton(
-                    onClick = {
-                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_TEXT, selectedText)
+                    }
+                    if (onExpandNextWord != null) {
+                        TextButton(
+                            onClick = onExpandNextWord,
+                            enabled = !isExpandingSelection,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) { Text("+Kelime", style = MaterialTheme.typography.labelMedium) }
+                    }
+                    if (onSelectSentence != null) {
+                        TextButton(
+                            onClick = onSelectSentence,
+                            enabled = !isExpandingSelection,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) { Text("Cümle", style = MaterialTheme.typography.labelMedium) }
+                    }
+                    if (onSelectParagraph != null) {
+                        TextButton(
+                            onClick = onSelectParagraph,
+                            enabled = !isExpandingSelection,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) { Text("Paragraf", style = MaterialTheme.typography.labelMedium) }
+                    }
+                    VerticalDivider(modifier = Modifier.height(20.dp).padding(horizontal = 2.dp))
+                    TextButton(
+                        onClick = onCopy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected text")
+                        Spacer(Modifier.width(4.dp))
+                        Text("Kopyala", style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (selectedText.isNotBlank()) {
+                        IconButton(
+                            onClick = {
+                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_TEXT, selectedText)
+                                }
+                                runCatching {
+                                    context.startActivity(android.content.Intent.createChooser(shareIntent, "Metni paylaş"))
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "Share selected text")
                         }
-                        runCatching {
-                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Metni paylaş"))
-                        }
-                    },
-                ) {
-                    Icon(Icons.Default.Send, contentDescription = "Share selected text")
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Dismiss annotation toolbar")
+                    }
                 }
-            }
-            IconButton(onClick = onCopy) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected text")
-            }
-            IconButton(onClick = onAddTag) {
-                Icon(Icons.Default.Label, contentDescription = "Add tag to selection")
-            }
-            IconButton(onClick = { moreOpen = true }) {
-                Icon(Icons.Default.MoreHoriz, contentDescription = "More annotation actions")
-            }
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.Default.Close, contentDescription = "Dismiss annotation toolbar")
-            }
-            DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                if (onLocalSummary != null) DropdownMenuItem(text = { Text("Summarize on device…") },
-                    onClick = { moreOpen = false; onLocalSummary() })
-                if (onMarginNote != null) DropdownMenuItem(
-                    text = { Text("Add margin note") },
-                    onClick = { moreOpen = false; onMarginNote() },
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 2.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                 )
-                DropdownMenuItem(
-                    text = { Text("Underline") },
-                    onClick = { moreOpen = false; onUnderline() },
-                )
-                DropdownMenuItem(
-                    text = { Text("Strikethrough") },
-                    onClick = { moreOpen = false; onStrikethrough() },
-                )
-                DropdownMenuItem(
-                    text = { Text("Create research note") },
-                    onClick = { moreOpen = false; onResearchNote() },
-                )
-                DropdownMenuItem(
-                    text = { Text("Explain with EVREN") },
-                    onClick = { moreOpen = false; onExplain() },
-                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                if (onDictionary != null) {
+                    AssistChip(
+                        onClick = onDictionary,
+                        label = { Text("Sözlük", style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = { Icon(Icons.Default.Translate, contentDescription = "Look up selection in dictionary") },
+                    )
+                }
+                TextButton(
+                    onClick = onExplain,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) { Text("AI Bağlam") }
+                if (onLocalSummary != null) {
+                    TextButton(
+                        onClick = onLocalSummary,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) { Text("Özet") }
+                }
+                if (selectedText.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            val intent = android.content.Intent(android.content.Intent.ACTION_PROCESS_TEXT).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_PROCESS_TEXT, selectedText)
+                                putExtra(android.content.Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+                            }
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent.createChooser(intent, "Galaxy AI / Çeviri / Sistem"),
+                                )
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) { Text("Galaxy AI") }
+                }
+                if (isStudyMode) {
+                    HighlightSemantic.entries.take(5).forEach { semantic ->
+                        AssistChip(
+                            onClick = { onHighlight(semantic) },
+                            label = { Text(semantic.defaultLabel, style = MaterialTheme.typography.labelMedium) },
+                            leadingIcon = {
+                                androidx.compose.foundation.layout.Box(
+                                    Modifier
+                                        .width(14.dp)
+                                        .height(14.dp)
+                                        .background(
+                                            Color(semantic.defaultArgb.toInt()),
+                                            RoundedCornerShape(4.dp),
+                                        )
+                                )
+                            },
+                        )
+                    }
+                    TextButton(
+                        onClick = onUnderline,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) { Text("Alt Çizgi") }
+                    TextButton(
+                        onClick = onStrikethrough,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) { Text("Üstü Çiz") }
+                    IconButton(onClick = onAddNote) {
+                        Icon(Icons.Default.Add, contentDescription = "Add comment to selection")
+                    }
+                    IconButton(onClick = onAddTag) {
+                        Icon(Icons.Default.Label, contentDescription = "Add tag to selection")
+                    }
+                    IconButton(onClick = { moreOpen = true }) {
+                        Icon(Icons.Default.MoreHoriz, contentDescription = "More annotation actions")
+                    }
+                }
+                if (onExpandNextWord == null && onSelectSentence == null && onSelectParagraph == null) {
+                    IconButton(onClick = onCopy) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected text")
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Dismiss annotation toolbar")
+                    }
+                }
+                if (isStudyMode) {
+                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        if (onLocalSummary != null) DropdownMenuItem(
+                            text = { Text("Summarize on device…") },
+                            onClick = { moreOpen = false; onLocalSummary() },
+                        )
+                        if (onMarginNote != null) DropdownMenuItem(
+                            text = { Text("Add margin note") },
+                            onClick = { moreOpen = false; onMarginNote() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Underline") },
+                            onClick = { moreOpen = false; onUnderline() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Strikethrough") },
+                            onClick = { moreOpen = false; onStrikethrough() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Create research note") },
+                            onClick = { moreOpen = false; onResearchNote() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Explain with EVREN") },
+                            onClick = { moreOpen = false; onExplain() },
+                        )
+                    }
+                }
             }
         }
     }

@@ -13,7 +13,7 @@ data class AIInferenceRequest(
     val userContent: String,
     /** BCP-47; null = provider default. */
     val targetLanguage: String? = null,
-    val maxOutputTokens: Int = 512,
+    val maxOutputTokens: Int = 1024,
     val temperature: Double? = null,
     val stream: Boolean = false,
     /** Hash of the full request shape, used for local cache lookup. */
@@ -26,6 +26,7 @@ data class AIInferenceRequest(
 enum class AIRequestType {
     CONTEXTUAL_EXPLANATION,
     TRANSLATION,
+    SUMMARIZATION,
     GENERIC_CHAT,
 }
 

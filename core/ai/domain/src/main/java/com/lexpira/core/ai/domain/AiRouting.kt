@@ -58,10 +58,11 @@ class DefaultAiRequestRouter @Inject constructor(
             return AppResult.Err(AppError.FeatureUnavailable("AI is disabled"))
         }
 
-        if (preferredModelId != null) {
-            val known = provider.modelDiscovery.cached()?.models?.firstOrNull { it.id == preferredModelId }
+        val normalizedPreferred = preferredModelId?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalizedPreferred != null) {
+            val known = provider.modelDiscovery.cached()?.models?.firstOrNull { it.id == normalizedPreferred }
             return AppResult.Ok(
-                known ?: AIModel(id = preferredModelId, providerId = provider.providerId, displayName = preferredModelId)
+                known ?: AIModel(id = normalizedPreferred, providerId = provider.providerId, displayName = normalizedPreferred)
             )
         }
 
@@ -82,6 +83,9 @@ class DefaultAiRequestRouter @Inject constructor(
         }
         val anyClaim = models.firstOrNull { it.supports(capability) }
         val autoEntry = models.firstOrNull { it.id.equals("auto", ignoreCase = true) }
-        return AppResult.Ok(confirmed ?: anyClaim ?: autoEntry ?: models.first())
+        val chatFallback = models.firstOrNull {
+            it.supports(AICapability.CONTEXT_EXPLANATION) || it.supports(AICapability.TEXT_GENERATION)
+        }
+        return AppResult.Ok(confirmed ?: anyClaim ?: autoEntry ?: chatFallback ?: models.first())
     }
 }

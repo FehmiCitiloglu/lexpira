@@ -43,17 +43,17 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
             globalAppearanceId = prefs[Keys.GLOBAL_APPEARANCE_ID] ?: "original",
             librarySort = prefs[Keys.LIBRARY_SORT]?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() }
                 ?: LibrarySort.RECENTLY_OPENED,
-            hoverPreviewEnabled = prefs[Keys.HOVER_PREVIEW_ENABLED] ?: true,
+            hoverPreviewEnabled = prefs[Keys.HOVER_PREVIEW_ENABLED] ?: false,
             copyImportedDocuments = prefs[Keys.COPY_IMPORTED_DOCUMENTS] ?: true,
             ai = AiPreferences(
                 providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiPreferences.PROVIDER_DISABLED,
-                modelId = prefs[Keys.AI_MODEL_ID],
+                modelId = normalizeModelId(prefs[Keys.AI_MODEL_ID]),
                 cloudProcessingEnabled = prefs[Keys.AI_CLOUD_PROCESSING_ENABLED] ?: false,
                 sendSelectedTextOnly = prefs[Keys.AI_SEND_SELECTED_TEXT_ONLY] ?: true,
                 showDataPreview = prefs[Keys.AI_SHOW_DATA_PREVIEW] ?: true,
                 rememberConsent = prefs[Keys.AI_REMEMBER_CONSENT] ?: false,
-                requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 30_000L,
-                maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 512,
+                requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 60_000L,
+                maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 1024,
                 responseLanguage = prefs[Keys.AI_RESPONSE_LANGUAGE],
                 contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
             ),
@@ -64,7 +64,7 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
 
     suspend fun setLibrarySort(sort: LibrarySort) = edit { it[Keys.LIBRARY_SORT] = sort.name }
 
-    suspend fun setHoverPreviewEnabled(enabled: Boolean) = edit { it[Keys.HOVER_PREVIEW_ENABLED] = enabled }
+    override suspend fun setHoverPreviewEnabled(enabled: Boolean) = edit { it[Keys.HOVER_PREVIEW_ENABLED] = enabled }
 
     suspend fun setCopyImportedDocuments(copy: Boolean) = edit { it[Keys.COPY_IMPORTED_DOCUMENTS] = copy }
 
@@ -72,13 +72,13 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         context.lexpiraDataStore.edit { prefs ->
             val current = AiPreferences(
                 providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiPreferences.PROVIDER_DISABLED,
-                modelId = prefs[Keys.AI_MODEL_ID],
+                modelId = normalizeModelId(prefs[Keys.AI_MODEL_ID]),
                 cloudProcessingEnabled = prefs[Keys.AI_CLOUD_PROCESSING_ENABLED] ?: false,
                 sendSelectedTextOnly = prefs[Keys.AI_SEND_SELECTED_TEXT_ONLY] ?: true,
                 showDataPreview = prefs[Keys.AI_SHOW_DATA_PREVIEW] ?: true,
                 rememberConsent = prefs[Keys.AI_REMEMBER_CONSENT] ?: false,
-                requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 30_000L,
-                maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 512,
+                requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 60_000L,
+                maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 1024,
                 responseLanguage = prefs[Keys.AI_RESPONSE_LANGUAGE],
                 contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
             )
@@ -100,7 +100,21 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         }
     }
 
+    private fun normalizeModelId(id: String?): String? {
+        val trimmed = id?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (trimmed.lowercase() in RETIRED_MODEL_IDS) null else trimmed
+    }
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.lexpiraDataStore.edit { block(it) }
+    }
+
+    private companion object {
+        val RETIRED_MODEL_IDS = setOf(
+            "mimo-v2.6-pro",
+            "xiaomi/mimo-v2.6-pro",
+            "deepseek-v4-flash",
+            "deepseek-ai/deepseek-v4-flash",
+        )
     }
 }

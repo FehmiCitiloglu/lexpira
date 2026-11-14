@@ -83,6 +83,7 @@ class AnnotationExportService @Inject constructor(
                     AppError.FeatureUnavailable("This build of the PDF engine does not support editing")
                 )
 
+            val stampRenderer = if (mode == Mode.APPEARANCE_STAMPS) CanvasStrokeRenderer.create() else null
             for ((pageIndex, strokes) in strokesByPage) {
                 if (strokes.isEmpty()) continue
                 when (mode) {
@@ -94,7 +95,7 @@ class AnnotationExportService @Inject constructor(
                     Mode.APPEARANCE_STAMPS -> {
                         val draft = MutableEditsDraft()
                         for (stroke in strokes) {
-                            draft.insert(stroke.toStampAnnotation(pageIndex))
+                            draft.insert(stroke.toStampAnnotation(pageIndex, stampRenderer!!))
                         }
                         document.applyEdits(draft.toEditsDraft())
                     }
@@ -102,12 +103,15 @@ class AnnotationExportService @Inject constructor(
             }
 
             val handle = document.createWriteHandle()
-            val pfd: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(outputUri, "w")
-                ?: return@withContext AppResult.Err(AppError.Storage("Cannot open export destination"))
-            pfd.use { descriptor ->
-                handle.writeTo(descriptor)
+            try {
+                val pfd: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(outputUri, "w")
+                    ?: return@withContext AppResult.Err(AppError.Storage("Cannot open export destination"))
+                pfd.use { descriptor ->
+                    handle.writeTo(descriptor)
+                }
+            } finally {
+                runCatching { handle.close() }
             }
-            handle.close()
 
             AppResult.Ok(
                 ExportReport(
@@ -136,23 +140,53 @@ class AnnotationExportService @Inject constructor(
  * public renderer the on-screen layer uses — what you wrote is what exports.
  */
 @OptIn(ExperimentalPdfApi::class, androidx.ink.brush.ExperimentalInkCustomBrushApi::class)
-internal fun InkStroke.toStampAnnotation(pageIndex: Int): StampAnnotation {
+internal fun InkStroke.toStampAnnotation(
+    pageIndex: Int,
+    renderer: CanvasStrokeRenderer = CanvasStrokeRenderer.create(),
+): StampAnnotation {
     val inkStroke = StrokeRebuilder.toInkStroke(this, StrokeRebuilder.brushFor(this, null))
-    val bounds = RectF(bounds.left, bounds.top, bounds.right, bounds.bottom)
-    val widthPx = (bounds.width() * STAMP_DENSITY).toInt().coerceAtLeast(1)
-    val heightPx = (bounds.height() * STAMP_DENSITY).toInt().coerceAtLeast(1)
+    val paddedBounds = computeStampBounds(this)
+    val bitmap = renderStampBitmap(paddedBounds) { canvas, matrix ->
+        renderer.draw(canvas, inkStroke, matrix)
+    }
+    return StampAnnotation(
+        pageIndex,
+        paddedBounds,
+        listOf(ImagePdfObject(bitmap, paddedBounds)),
+    )
+}
+
+internal fun computeStampBounds(stroke: InkStroke): RectF {
+    val pad = stroke.style.baseThickness.coerceAtLeast(2f)
+    return RectF(
+        stroke.bounds.left - pad,
+        stroke.bounds.top - pad,
+        stroke.bounds.right + pad,
+        stroke.bounds.bottom + pad,
+    )
+}
+
+internal fun renderStampBitmap(
+    paddedBounds: RectF,
+    density: Float = STAMP_DENSITY,
+    drawStroke: (Canvas, Matrix) -> Unit,
+): Bitmap {
+    val widthPx = (paddedBounds.width() * density).toInt().coerceAtLeast(1)
+    val heightPx = (paddedBounds.height() * density).toInt().coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val matrix = Matrix().apply {
-        setScale(STAMP_DENSITY, STAMP_DENSITY)
-        postTranslate(-bounds.left * STAMP_DENSITY, -bounds.top * STAMP_DENSITY)
+        setScale(density, density)
+        postTranslate(-paddedBounds.left * density, -paddedBounds.top * density)
     }
-    CanvasStrokeRenderer.create().draw(canvas, inkStroke, matrix, 1f)
-    return StampAnnotation(
-        pageIndex,
-        bounds,
-        listOf(ImagePdfObject(bitmap, bounds)),
-    )
+    val saveCount = canvas.save()
+    try {
+        canvas.concat(matrix)
+        drawStroke(canvas, matrix)
+    } finally {
+        canvas.restoreToCount(saveCount)
+    }
+    return bitmap
 }
 
 private const val STAMP_DENSITY = 3f // 3 px per PDF point: print-quality stamps
@@ -167,6 +201,10 @@ internal fun InkStroke.toPathPdfObject(): PathPdfObject {
     samples.forEachIndexed { index, sample ->
         val command = if (index == 0) PathPdfObject.PathInput.MOVE_TO else PathPdfObject.PathInput.LINE_TO
         inputs += PathPdfObject.PathInput(sample.x, sample.y, command)
+    }
+    if (samples.size == 1) {
+        val dot = samples[0]
+        inputs += PathPdfObject.PathInput(dot.x + 0.01f, dot.y + 0.01f, PathPdfObject.PathInput.LINE_TO)
     }
     return PathPdfObject(style.colorArgb, style.baseThickness, inputs)
 }

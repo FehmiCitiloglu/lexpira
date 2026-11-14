@@ -1,28 +1,43 @@
 package com.lexpira.feature.annotate.text
 
+import android.graphics.PointF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationPayload
 import com.lexpira.core.annotation.model.AnnotationType
-import com.lexpira.core.annotation.model.PageGeometry
 import com.lexpira.core.annotation.model.TextQuad
 import com.lexpira.core.pdf.PdfReaderView
 import androidx.pdf.PdfPoint
+import kotlin.math.roundToInt
 
 /**
  * Render-layer separation for text annotations (see docs/architecture/annotation-system.md):
@@ -43,6 +58,7 @@ import androidx.pdf.PdfPoint
 /** Per-quad PDF page point -> viewport pixel mapping via the engine's own mapping. */
 class PagePointMapper(private val readerView: PdfReaderView) {
     fun toViewport(pageIndex: Int, x: Float, y: Float): Offset {
+        if (!readerView.isPageVisible(pageIndex)) return Offset.Unspecified
         val point = readerView.pdfToView(PdfPoint(pageIndex, x, y)) ?: return Offset.Unspecified
         return Offset(point.x, point.y)
     }
@@ -212,4 +228,268 @@ internal fun Annotation.displayColor(darkMode: Boolean): Color {
     } else {
         color
     }
+}
+
+/**
+ * Renders the active selection quads and high-contrast, non-inverted teardrop handles above
+ * [HighlightCanvas] and below [InkOverlayView]. Only the two 48dp handle boxes accept pointer
+ * input; every other touch falls cleanly through to ink/scrolling/long-press gestures.
+ */
+@Composable
+fun ActiveSelectionOverlay(
+    selection: TextAnnotationViewModel.SelectionSnapshot?,
+    mapper: PagePointMapper?,
+    readerView: PdfReaderView?,
+    darkMode: Boolean,
+    viewportTick: Int = 0,
+    onDragStateChanged: (Boolean) -> Unit,
+    onHandleDrag: (anchorPage: Int, anchorPoint: PointF, focusPage: Int, focusPoint: PointF) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (selection == null || mapper == null) return
+    val firstRegion = selection.regions.firstOrNull { it.quads.isNotEmpty() } ?: return
+    val lastRegion = selection.regions.lastOrNull { it.quads.isNotEmpty() } ?: return
+    val firstQuad = firstRegion.quads.first()
+    val lastQuad = lastRegion.quads.last()
+
+    @Suppress("UNUSED_VARIABLE")
+    val tick = viewportTick
+    val startTop = mapper.toViewport(firstRegion.pageIndex, firstQuad.left, firstQuad.top)
+    val startBottom = mapper.toViewport(firstRegion.pageIndex, firstQuad.left, firstQuad.bottom)
+    val endTop = mapper.toViewport(lastRegion.pageIndex, lastQuad.right, lastQuad.top)
+    val endBottom = mapper.toViewport(lastRegion.pageIndex, lastQuad.right, lastQuad.bottom)
+
+    val density = LocalDensity.current
+    val handleBoxPx = with(density) { 48.dp.roundToPx() }.coerceAtLeast(1)
+    val startEdgeOffsetX = with(density) { 30.dp.roundToPx() }
+    val endEdgeOffsetX = with(density) { 18.dp.roundToPx() }
+    val topEdgeOffsetY = with(density) { 6.dp.roundToPx() }
+
+    val highlightColor = if (darkMode) Color(0x6664B5F6) else Color(0x4D2F7AF8)
+    val handleFill = if (darkMode) Color(0xFF63A8FF) else Color(0xFF2962FF)
+    val handleStroke = Color.White
+
+    var overlayCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { overlayCoords = it },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            @Suppress("UNUSED_VARIABLE")
+            val canvasTick = viewportTick
+            selection.regions.forEach { region ->
+                region.quads.forEach { quad ->
+                    val (offset, size) = mapper.rectOf(region.pageIndex, quad)
+                    if (offset != Offset.Unspecified && size != Size.Zero) {
+                        drawRect(color = highlightColor, topLeft = offset, size = size)
+                    }
+                }
+            }
+            if (startTop != Offset.Unspecified && startBottom != Offset.Unspecified) {
+                drawLine(
+                    color = handleFill,
+                    start = startTop,
+                    end = startBottom,
+                    strokeWidth = 2.5.dp.toPx(),
+                )
+                drawTeardropHandle(
+                    tip = startBottom,
+                    isStart = true,
+                    fillColor = handleFill,
+                    strokeColor = handleStroke,
+                )
+            }
+            if (endTop != Offset.Unspecified && endBottom != Offset.Unspecified) {
+                drawLine(
+                    color = handleFill,
+                    start = endTop,
+                    end = endBottom,
+                    strokeWidth = 2.5.dp.toPx(),
+                )
+                drawTeardropHandle(
+                    tip = endBottom,
+                    isStart = false,
+                    fillColor = handleFill,
+                    strokeColor = handleStroke,
+                )
+            }
+        }
+
+        // Interactive 48dp handle drag boxes without any parent pointerInput so non-handle touches pass through.
+        Layout(
+            modifier = Modifier.fillMaxSize(),
+            content = {
+                if (startBottom != Offset.Unspecified) {
+                    key("start-handle") {
+                        SelectionDragHandleBox(
+                            isStart = true,
+                            tipScreen = startBottom,
+                            lineHeightPx = ((startBottom.y - startTop.y).takeIf { it > 4f } ?: with(density) { 18.dp.toPx() }),
+                            selection = selection,
+                            readerView = readerView,
+                            overlayCoordsProvider = { overlayCoords },
+                            onDragStateChanged = onDragStateChanged,
+                            onHandleDrag = onHandleDrag,
+                        )
+                    }
+                }
+                if (endBottom != Offset.Unspecified) {
+                    key("end-handle") {
+                        SelectionDragHandleBox(
+                            isStart = false,
+                            tipScreen = endBottom,
+                            lineHeightPx = ((endBottom.y - endTop.y).takeIf { it > 4f } ?: with(density) { 18.dp.toPx() }),
+                            selection = selection,
+                            readerView = readerView,
+                            overlayCoordsProvider = { overlayCoords },
+                            onDragStateChanged = onDragStateChanged,
+                            onHandleDrag = onHandleDrag,
+                        )
+                    }
+                }
+            },
+        ) { measurables, constraints ->
+            val fixed = Constraints.fixed(handleBoxPx, handleBoxPx)
+            val placeables = measurables.map { it.measure(fixed) }
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                var idx = 0
+                if (startBottom != Offset.Unspecified && idx < placeables.size) {
+                    val x = (startBottom.x.roundToInt() - startEdgeOffsetX).coerceIn(0, (constraints.maxWidth - handleBoxPx).coerceAtLeast(0))
+                    val y = (startBottom.y.roundToInt() - topEdgeOffsetY).coerceIn(0, (constraints.maxHeight - handleBoxPx).coerceAtLeast(0))
+                    placeables[idx++].placeRelative(x, y)
+                }
+                if (endBottom != Offset.Unspecified && idx < placeables.size) {
+                    val x = (endBottom.x.roundToInt() - endEdgeOffsetX).coerceIn(0, (constraints.maxWidth - handleBoxPx).coerceAtLeast(0))
+                    val y = (endBottom.y.roundToInt() - topEdgeOffsetY).coerceIn(0, (constraints.maxHeight - handleBoxPx).coerceAtLeast(0))
+                    placeables[idx].placeRelative(x, y)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionDragHandleBox(
+    isStart: Boolean,
+    tipScreen: Offset,
+    lineHeightPx: Float,
+    selection: TextAnnotationViewModel.SelectionSnapshot,
+    readerView: PdfReaderView?,
+    overlayCoordsProvider: () -> LayoutCoordinates?,
+    onDragStateChanged: (Boolean) -> Unit,
+    onHandleDrag: (anchorPage: Int, anchorPoint: PointF, focusPage: Int, focusPoint: PointF) -> Unit,
+) {
+    val latestSelection by rememberUpdatedState(selection)
+    val latestTipScreen by rememberUpdatedState(tipScreen)
+    val latestLineHeight by rememberUpdatedState(lineHeightPx)
+    val latestOnDragStateChanged by rememberUpdatedState(onDragStateChanged)
+    val latestOnHandleDrag by rememberUpdatedState(onHandleDrag)
+
+    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .semantics {
+                contentDescription = if (isStart) "Selection start handle" else "Selection end handle"
+            }
+            .onGloballyPositioned { handleCoords = it }
+            .pointerInput(readerView, isStart) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val view = readerView ?: return@awaitEachGesture
+                    val overlay = overlayCoordsProvider() ?: return@awaitEachGesture
+                    val box = handleCoords ?: return@awaitEachGesture
+
+                    val sel = latestSelection
+                    val firstRegion = sel.regions.firstOrNull { it.quads.isNotEmpty() } ?: return@awaitEachGesture
+                    val lastRegion = sel.regions.lastOrNull { it.quads.isNotEmpty() } ?: return@awaitEachGesture
+                    val fixedPage: Int
+                    val fixedPoint: PointF
+                    if (isStart) {
+                        val q = lastRegion.quads.last()
+                        fixedPage = lastRegion.pageIndex
+                        fixedPoint = PointF((q.right - 2f).coerceAtLeast(q.left), (q.top + q.bottom) / 2f)
+                    } else {
+                        val q = firstRegion.quads.first()
+                        fixedPage = firstRegion.pageIndex
+                        fixedPoint = PointF((q.left + 2f).coerceAtMost(q.right), (q.top + q.bottom) / 2f)
+                    }
+
+                    val initialPointerOverlay = overlay.localPositionOf(box, down.position)
+                    val touchToTipDelta = latestTipScreen - initialPointerOverlay
+                    val lineCenterLift = (latestLineHeight * 0.48f).coerceIn(6f, 36f)
+                    down.consume()
+                    latestOnDragStateChanged(true)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            change.consume()
+                            val curOverlay = overlayCoordsProvider() ?: overlay
+                            val curBox = handleCoords ?: box
+                            val pointerOverlay = curOverlay.localPositionOf(curBox, change.position)
+                            val sampleScreen = pointerOverlay + touchToTipDelta - Offset(0f, lineCenterLift)
+                            val pdfPt = view.viewToPdf(sampleScreen.x, sampleScreen.y)
+                            if (pdfPt != null) {
+                                latestOnHandleDrag(fixedPage, fixedPoint, pdfPt.pageNum, PointF(pdfPt.x, pdfPt.y))
+                            }
+                        }
+                    } finally {
+                        latestOnDragStateChanged(false)
+                    }
+                }
+            },
+    )
+}
+
+private fun DrawScope.drawTeardropHandle(
+    tip: Offset,
+    isStart: Boolean,
+    fillColor: Color,
+    strokeColor: Color,
+) {
+    val sizePx = 22.dp.toPx()
+    val r = sizePx * 0.44f
+    val path = Path().apply {
+        if (isStart) {
+            // Sharp corner at top-right (tip), round drop swinging left & down.
+            moveTo(tip.x, tip.y)
+            lineTo(tip.x, tip.y + r * 1.15f)
+            cubicTo(
+                tip.x, tip.y + sizePx,
+                tip.x - sizePx, tip.y + sizePx,
+                tip.x - sizePx, tip.y + r * 1.05f,
+            )
+            cubicTo(
+                tip.x - sizePx, tip.y + r * 0.1f,
+                tip.x - r * 0.9f, tip.y,
+                tip.x, tip.y,
+            )
+            close()
+        } else {
+            // Sharp corner at top-left (tip), round drop swinging right & down.
+            moveTo(tip.x, tip.y)
+            lineTo(tip.x + r * 0.9f, tip.y)
+            cubicTo(
+                tip.x + sizePx, tip.y + r * 0.1f,
+                tip.x + sizePx, tip.y + r * 1.05f,
+                tip.x + sizePx, tip.y + r * 1.05f,
+            )
+            cubicTo(
+                tip.x + sizePx, tip.y + sizePx,
+                tip.x, tip.y + sizePx,
+                tip.x, tip.y + r * 1.15f,
+            )
+            close()
+        }
+    }
+    drawPath(path = path, color = fillColor)
+    drawPath(path = path, color = strokeColor, style = Stroke(width = 1.6.dp.toPx()))
 }

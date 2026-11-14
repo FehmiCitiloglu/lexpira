@@ -107,7 +107,6 @@ class EvrenProvider internal constructor(
             )
         }
         val timeout = preferencesStore.preferences.first().ai.requestTimeoutMs
-
         val messages = buildList {
             request.systemPrompt?.takeIf { it.isNotBlank() }?.let {
                 add(EvrenMessage(role = "system", content = it))
@@ -115,21 +114,67 @@ class EvrenProvider internal constructor(
             add(EvrenMessage(role = "user", content = request.userContent))
         }
 
-        val wireRequest = EvrenChatRequest(
-            // `auto` is EVREN's routing mode; null selection maps onto it deliberately.
-            model = request.modelId ?: "auto",
+        val rawModel = request.modelId?.trim()?.takeIf { it.isNotEmpty() }
+        val requestedModel = if (rawModel != null && rawModel.lowercase() in EvrenConfig.RETIRED_MODEL_IDS) {
+            "auto"
+        } else {
+            rawModel ?: "auto"
+        }
+        val thinkingEnabled = request.metadata["thinking"]?.toBooleanStrictOrNull() ?: false
+
+        val firstAttempt = executeChatCompletion(
+            apiKey = apiKey,
+            model = requestedModel,
             messages = messages,
             maxTokens = request.maxOutputTokens,
             temperature = request.temperature,
-            stream = false,
+            thinking = thinkingEnabled,
+            timeoutMillis = timeout,
         )
+        if (firstAttempt is AppResult.Ok) return firstAttempt
 
+        val err = (firstAttempt as AppResult.Err).error
+        val shouldFallbackToAuto = requestedModel != "auto" && (
+            (err is AppError.Http && err.code in RECOVERABLE_MODEL_HTTP_CODES) ||
+                err is AppError.InvalidResponse
+            )
+        if (!shouldFallbackToAuto) return firstAttempt
+
+        return executeChatCompletion(
+            apiKey = apiKey,
+            model = "auto",
+            messages = messages,
+            maxTokens = maxOf(request.maxOutputTokens, FALLBACK_MIN_TOKENS),
+            temperature = request.temperature,
+            thinking = false,
+            timeoutMillis = timeout,
+        )
+    }
+
+    private suspend fun executeChatCompletion(
+        apiKey: String,
+        model: String,
+        messages: List<EvrenMessage>,
+        maxTokens: Int,
+        temperature: Double?,
+        thinking: Boolean,
+        timeoutMillis: Long,
+    ): AppResult<AIInferenceResponse> {
+        val wireRequest = EvrenChatRequest(
+            // `auto` is EVREN's routing mode; null or retired selections map onto it cleanly.
+            model = model,
+            messages = messages,
+            maxTokens = maxTokens,
+            temperature = temperature,
+            stream = false,
+            thinking = thinking,
+        )
         val started = now()
         val response = http.postJson(
             path = EvrenConfig.PATH_CHAT,
             apiKey = apiKey,
             bodyJson = http.encodeChatRequest(wireRequest),
-            timeoutMillis = timeout,
+            timeoutMillis = timeoutMillis,
         )
         return when (response) {
             is AppResult.Err -> response
@@ -138,17 +183,31 @@ class EvrenProvider internal constructor(
                     is AppResult.Err -> decoded
                     is AppResult.Ok -> {
                         val chat = decoded.value
-                        val text = chat.choices.firstOrNull()?.message?.content
-                        if (text.isNullOrBlank()) {
-                            AppResult.Err(AppError.InvalidResponse("EVREN returned no completion text"))
+                        val choice = chat.choices.firstOrNull()
+                        val rawContent = choice?.message?.content
+                        val cleanedText = rawContent?.let(::stripThinkBlocks)
+                        val finishReason = choice?.finishReason
+                        if (cleanedText.isNullOrBlank()) {
+                            val hadReasoning = !choice?.message?.reasoning.isNullOrBlank() ||
+                                !choice?.message?.reasoningContent.isNullOrBlank() ||
+                                rawContent?.contains("<think>", ignoreCase = true) == true
+                            val reasonMsg = when {
+                                finishReason == "length" || hadReasoning ->
+                                    "EVREN ($model) output tokens exhausted before answering (finish_reason=${finishReason ?: "reasoning"}). Raise Max output tokens >= 1024 or use auto / qwen3-vl-30b."
+                                else -> "EVREN returned no completion text"
+                            }
+                            AppResult.Err(AppError.InvalidResponse(reasonMsg))
                         } else {
+                            val routedHeader = response.value.headers.entries
+                                .firstOrNull { it.key.equals(EvrenConfig.HEADER_ROUTED_MODEL, ignoreCase = true) }
+                                ?.value?.takeIf { it.isNotBlank() }
                             AppResult.Ok(
                                 AIInferenceResponse(
-                                    text = text,
+                                    text = cleanedText,
                                     providerId = providerId,
-                                    modelId = chat.model ?: request.modelId ?: "auto",
+                                    modelId = chat.model ?: routedHeader ?: model,
                                     usage = chat.usage?.toUsageRecord(),
-                                    finishReason = chat.choices.firstOrNull()?.finishReason,
+                                    finishReason = finishReason,
                                     latencyMillis = now() - started,
                                 )
                             )
@@ -261,16 +320,31 @@ class EvrenProvider internal constructor(
         createdAtMillis = now(),
     )
 
+    private fun stripThinkBlocks(raw: String): String {
+        val withoutClosed = THINK_BLOCK_REGEX.replace(raw, "").trim()
+        return if (withoutClosed.startsWith("<think>", ignoreCase = true) && !withoutClosed.contains("</think>", ignoreCase = true)) {
+            ""
+        } else {
+            withoutClosed
+        }
+    }
+
     private fun AppError.describe(): String = when (this) {
         is AppError.Authentication -> message
-        is AppError.TermsNotAccepted -> "EVREN terms are not accepted"
+        is AppError.TermsNotAccepted -> message
         is AppError.RateLimited -> "Rate limited by EVREN"
-        is AppError.QuotaExceeded -> "EVREN quota exceeded"
-        is AppError.Network -> "Cannot reach EVREN"
+        is AppError.QuotaExceeded -> message
+        is AppError.Network -> message
         is AppError.Timeout -> "EVREN request timed out"
-        is AppError.Http -> "EVREN error $code"
+        is AppError.Http -> "EVREN error $code: $message"
         else -> "EVREN unavailable"
     }
 
     private fun now(): Long = System.currentTimeMillis()
+
+    private companion object {
+        val RECOVERABLE_MODEL_HTTP_CODES = setOf(400, 404, 503)
+        const val FALLBACK_MIN_TOKENS = 1024
+        val THINK_BLOCK_REGEX = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
+    }
 }

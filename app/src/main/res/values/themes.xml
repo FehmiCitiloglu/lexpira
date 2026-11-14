@@ -1,5 +1,7 @@
 <resources>
     <style name="Theme.Lexpira" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/lexpira_window_background</item>
+        <!-- Required by androidx.pdf selection handle drawables on API 31+; without this the fill resolves to transparent. -->
+        <item name="colorPrimaryFixedDim">@color/lexpira_selection_handle</item>
     </style>
 </resources>

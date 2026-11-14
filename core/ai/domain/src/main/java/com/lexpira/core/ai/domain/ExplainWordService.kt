@@ -168,12 +168,137 @@ class ExplainWordService @Inject constructor(
         }
     }
 
+    suspend fun summarize(
+        request: TextSummaryRequest,
+        documentId: String?,
+        explicitConsent: Boolean,
+    ): AppResult<TextSummaryResult> {
+        val boundedText = request.selectedText.trim().take(MAX_SUMMARY_INPUT_CHARS)
+        if (boundedText.isBlank()) {
+            return AppResult.Err(AppError.Unknown("No text selected"))
+        }
+
+        val prefs = preferencesStore.preferences.first().ai
+        if (!prefs.cloudProcessingEnabled) {
+            return AppResult.Err(
+                AppError.FeatureUnavailable("Cloud processing is disabled. Enable it in Settings → AI to use this action.")
+            )
+        }
+        if (!explicitConsent && !prefs.rememberConsent) {
+            return AppResult.Err(AppError.FeatureUnavailable("Consent is required before sending text to the provider"))
+        }
+
+        val provider = registry.active()
+        if (provider is NoAiProvider) {
+            return AppResult.Err(AppError.FeatureUnavailable("AI is disabled"))
+        }
+
+        val effectiveRequest = request.copy(selectedText = boundedText)
+        val systemPrompt = SummaryPromptBuilder.SYSTEM_PROMPT
+        val userPrompt = SummaryPromptBuilder.buildUserPrompt(effectiveRequest)
+        val requestHash = RequestHasher.hash(
+            "summary-v1",
+            provider.providerId,
+            request.modelId ?: prefs.modelId,
+            systemPrompt,
+            userPrompt,
+            request.targetLanguage,
+            prefs.maxOutputTokens.toString(),
+        )
+        val contextHash = RequestHasher.contextHash("summary", boundedText)
+
+        cache.lookup(requestHash, documentId)?.let { hit ->
+            return AppResult.Ok(
+                TextSummaryResult(
+                    summaryText = sanitize(hit.response),
+                    modelId = hit.model,
+                    fromCache = true,
+                    usage = null,
+                    responseLanguage = hit.responseLanguage,
+                )
+            )
+        }
+
+        val model = when (val resolved = router.resolve(AICapability.TEXT_GENERATION, request.modelId ?: prefs.modelId)) {
+            is AppResult.Ok -> resolved.value
+            is AppResult.Err -> return resolved
+        }
+
+        val inferenceRequest = AIInferenceRequest(
+            requestType = AIRequestType.SUMMARIZATION,
+            providerId = provider.providerId,
+            modelId = model.id,
+            systemPrompt = systemPrompt,
+            userContent = userPrompt,
+            targetLanguage = request.targetLanguage,
+            maxOutputTokens = prefs.maxOutputTokens,
+            requestHash = requestHash,
+            contextHash = contextHash,
+            metadata = mapOf("feature" to "summarize_selection"),
+        )
+
+        val startedAt = timeProvider.nowMillis()
+        return when (val result = provider.complete(inferenceRequest)) {
+            is AppResult.Ok -> {
+                val text = sanitize(result.value.text)
+                if (text.isBlank()) {
+                    usageRecorder.record(
+                        requestHash, contextHash, provider.providerId, model.id,
+                        status = "ERROR_EMPTY_RESPONSE",
+                        durationMillis = timeProvider.nowMillis() - startedAt,
+                        usage = result.value.usage,
+                        responseLanguage = request.targetLanguage,
+                    )
+                    AppResult.Err(AppError.InvalidResponse("The model returned an empty summary"))
+                } else {
+                    usageRecorder.record(
+                        requestHash, contextHash, provider.providerId, result.value.modelId,
+                        status = "OK",
+                        durationMillis = timeProvider.nowMillis() - startedAt,
+                        usage = result.value.usage,
+                        responseLanguage = request.targetLanguage,
+                    )
+                    if (prefs.rememberConsent) {
+                        cache.store(
+                            requestHash = requestHash,
+                            contextHash = contextHash,
+                            documentId = documentId,
+                            provider = provider.providerId,
+                            model = result.value.modelId,
+                            response = text,
+                            responseLanguage = request.targetLanguage,
+                        )
+                    }
+                    AppResult.Ok(
+                        TextSummaryResult(
+                            summaryText = text,
+                            modelId = result.value.modelId,
+                            fromCache = false,
+                            usage = result.value.usage,
+                            responseLanguage = request.targetLanguage,
+                        )
+                    )
+                }
+            }
+            is AppResult.Err -> {
+                usageRecorder.record(
+                    requestHash, contextHash, provider.providerId, model.id,
+                    status = "ERROR_" + (result.error::class.simpleName ?: "UNKNOWN").uppercase(),
+                    durationMillis = timeProvider.nowMillis() - startedAt,
+                    usage = null,
+                    responseLanguage = request.targetLanguage,
+                )
+                result
+            }
+        }
+    }
+
     /**
      * Model output is untrusted: strip control characters, bound the length and keep it
      * as plain text. Rendering layers must treat the result as text, never as markup.
      */
     private fun sanitize(raw: String): String {
-        val cleaned = raw
+        val cleaned = THINK_TAG_REGEX.replace(raw, "")
             .replace("\u0000", "")
             .filter { it == '\n' || it == '\t' || !it.isISOControl() }
             .trim()
@@ -182,5 +307,7 @@ class ExplainWordService @Inject constructor(
 
     companion object {
         const val MAX_RESPONSE_CHARS = 8_000
+        const val MAX_SUMMARY_INPUT_CHARS = 6_000
+        private val THINK_TAG_REGEX = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
     }
 }

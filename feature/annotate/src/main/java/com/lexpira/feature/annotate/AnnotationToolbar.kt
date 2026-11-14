@@ -17,14 +17,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -184,14 +184,14 @@ fun AnnotationToolbar(
                     selected = false,
                     enabled = state.canUndo,
                     onClick = onUndo,
-                ) { Icon(Icons.Default.Refresh, contentDescription = "Undo") }
+                ) { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo") }
 
                 ToolButton(
                     label = "Redo",
                     selected = false,
                     enabled = state.canRedo,
                     onClick = onRedo,
-                ) { Icon(Icons.Default.Done, contentDescription = "Redo") }
+                ) { Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo") }
 
                 if (onAllowFingerDrawingChange != null) {
                     androidx.compose.material3.FilterChip(
@@ -264,6 +264,28 @@ fun AnnotationToolbar(
                         exportLauncher.launch("lexpira-annotated.pdf")
                     }) { Text("Export Appearance PDF") }
                 }
+            }
+
+            when (val export = state.exportState) {
+                AnnotationViewModel.ExportState.Idle -> Unit
+                AnnotationViewModel.ExportState.Running -> Text(
+                    "Exporting PDF…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                is AnnotationViewModel.ExportState.Done -> Text(
+                    "Exported ${export.strokeCount} stroke(s) (${export.mode})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                is AnnotationViewModel.ExportState.Failed -> Text(
+                    export.message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
     }
