@@ -1,330 +1,1494 @@
 package com.lexpira.feature.aisettings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lexpira.core.ai.api.AICapability
 import com.lexpira.core.ai.api.ProviderState
+import com.lexpira.core.common.preferences.AiAuthScheme
+import com.lexpira.core.common.preferences.AiPreferences
+import com.lexpira.core.common.preferences.AiProviderPresetTemplate
+import com.lexpira.core.common.preferences.AiProviderPresets
+import com.lexpira.core.common.preferences.AiProviderProtocol
+import com.lexpira.core.designsystem.LocalAppStrings
 import java.text.DateFormat
 import java.util.Date
 
 /**
- * AI settings: provider selection (Disabled / EVREN), BYOK credential management,
- * model discovery and selection, terms review + explicit consent, privacy controls,
- * usage and advanced request parameters.
+ * AI settings: multi-provider management (Offline, EVREN, popular presets & custom OpenAI-compatible
+ * endpoints), Keystore BYOK credentials, model discovery/manual selection, EVREN terms review,
+ * privacy controls, usage statistics and request tuning.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AiSettingsScreen(
     onBack: () -> Unit,
     viewModel: AiSettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
+    val strings = LocalAppStrings.current
+    var pendingDeleteProvider by remember { mutableStateOf<ProviderOptionUi?>(null) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.common.back)
                     }
                 },
-                title = { Text("AI provider") },
+                title = {
+                    Column {
+                        Text(strings.aiSettings.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = if (state.providerId == AiPreferences.PROVIDER_DISABLED) {
+                                strings.aiSettings.offlineName
+                            } else {
+                                "${state.activeProviderName} · ${state.selectedModelId ?: state.activeProfile?.defaultModelId ?: strings.aiSettings.autoModelLabel}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = {
+                    FilledTonalButton(
+                        onClick = viewModel::openCustomProviderEditor,
+                        modifier = Modifier.padding(end = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.aiSettings.addProvider)
+                    }
+                },
             )
         },
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+                .padding(padding),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            state.message?.let { message ->
-                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(message, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = viewModel::clearMessage) { Text("OK") }
-                    }
-                }
-            }
-
-            Section("Provider")
-            state.providerOptions.forEach { (id, label) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    androidx.compose.material3.RadioButton(
-                        selected = state.providerId == id,
-                        onClick = { viewModel.setProvider(id) },
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 840.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                state.message?.let { message ->
+                    StatusMessageBanner(
+                        message = message,
+                        isBusy = state.isBusy,
+                        isSuccess = state.lastTestSuccess,
+                        onDismiss = viewModel::clearMessage,
                     )
-                    Text(label, style = MaterialTheme.typography.bodyLarge)
                 }
-            }
 
-            if (state.providerId != "disabled") {
-                Section("Connection")
-                OutlinedTextField(
-                    value = state.apiKeyInput,
-                    onValueChange = viewModel::setApiKeyInput,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    label = { Text("EVREN API key") },
-                    supportingText = {
-                        Text("Stored with Android Keystore encryption. Never logged, never backed up.")
+                if (
+                    state.providerId != AiPreferences.PROVIDER_DISABLED &&
+                    (!state.cloudEnabled || state.timeoutMs < 45_000L || state.maxOutputTokens < 1024)
+                ) {
+                    QuickSetupBanner(
+                        state = state,
+                        onEnableDefaults = viewModel::enableCloudAndRecommendedDefaults,
+                    )
+                }
+
+                ProvidersCard(
+                    state = state,
+                    onSelectProvider = viewModel::setProvider,
+                    onAddCustom = viewModel::openCustomProviderEditor,
+                    onClickPreset = { template -> viewModel.openPresetEditor(template) },
+                    onEditProvider = { option ->
+                        option.profile?.let { viewModel.openEditProviderEditor(it) }
                     },
+                    onRequestDeleteProvider = { option -> pendingDeleteProvider = option },
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Button(onClick = viewModel::saveApiKey) { Text("Save key") }
-                    OutlinedButton(onClick = viewModel::validateConnection) { Text("Validate connection") }
-                    OutlinedButton(onClick = viewModel::testChatCompletion) { Text("Test chat") }
-                    if (state.hasApiKey) {
-                        TextButton(onClick = viewModel::removeApiKey) { Text("Remove key") }
-                    }
-                }
-                if (!state.cloudEnabled || state.timeoutMs < 45_000L || state.maxOutputTokens < 1024) {
-                    Card(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "EVREN Hızlı Kurulum Kontrolü",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                buildString {
-                                    if (!state.cloudEnabled) appendLine("• Bulut işleme şu an KAPALI — Reader/Sözlük AI istekleri gönderilemez.")
-                                    if (state.sendSelectedOnly) appendLine("• 'Yalnızca seçili metin' açık — cümle bağlamı gönderilmiyor.")
-                                    if (state.timeoutMs < 45_000L) appendLine("• Zaman aşımı ${state.timeoutMs / 1000}s (EVREN için >=60s önerilir).")
-                                    if (state.maxOutputTokens < 1024) appendLine("• Çıktı bütçesi ${state.maxOutputTokens} token (>=1024 önerilir).")
-                                }.trim(),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Button(onClick = viewModel::enableCloudAndRecommendedDefaults) {
-                                Text("Bulut AI + Önerilen Ayarları Aç")
-                            }
-                        }
-                    }
-                }
-                Text(
-                    if (state.hasApiKey) "Status: API key stored" else "Status: no API key",
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                state.health?.let { health ->
-                    Text(
-                        "Connection: ${health.state}" + (health.detail?.let { " — $it" } ?: ""),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    health.quota?.let { quota ->
-                        Text(
-                            "Remaining requests: ${quota.remainingRequests ?: "?"} · " +
-                                "Remaining tokens: ${quota.remainingTokens ?: "?"}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
 
-                Section("Terms of service")
-                state.terms?.let { terms ->
-                    Text(
-                        buildString {
-                            append("Version: ").append(terms.version ?: "?")
-                            append(" · ")
-                            append(if (terms.accepted) "accepted" else "NOT accepted")
+                if (state.providerId != AiPreferences.PROVIDER_DISABLED) {
+                    ConnectionCard(
+                        state = state,
+                        onApiKeyInputChange = viewModel::setApiKeyInput,
+                        onSaveApiKey = viewModel::saveApiKey,
+                        onRemoveApiKey = viewModel::removeApiKey,
+                        onValidate = viewModel::validateConnection,
+                        onTestChat = viewModel::testChatCompletion,
+                        onApplySuggestedPreset = viewModel::openSuggestedPresetEditor,
+                        onEditActiveProfile = {
+                            state.activeProfile?.let { viewModel.openEditProviderEditor(it) }
                         },
-                        style = MaterialTheme.typography.bodyMedium,
                     )
-                    if (!terms.accepted) {
-                        Text(
-                            "Inference requests are rejected until you accept the terms. " +
-                                "Reading works normally without AI.",
-                            style = MaterialTheme.typography.bodySmall,
+
+                    if (state.isBuiltInEvren) {
+                        EvrenTermsCard(
+                            state = state,
+                            onLoadTerms = viewModel::loadTerms,
+                            onAcceptTerms = viewModel::acceptTerms,
                         )
                     }
-                    Row {
-                        OutlinedButton(onClick = viewModel::loadTerms) { Text("Show terms") }
-                        Spacer(Modifier.padding(horizontal = 4.dp))
-                        Button(
-                            onClick = viewModel::acceptTerms,
-                            enabled = !terms.accepted,
-                        ) { Text("Accept terms") }
-                    }
-                    if (terms.accepted) {
-                        TextButton(onClick = viewModel::loadTerms) { Text("Re-review text") }
-                    }
-                } ?: OutlinedButton(onClick = viewModel::loadTerms) { Text("Load terms status") }
 
-                state.termsText?.let { text ->
-                    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Text(
-                            text,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
+                    ModelsCard(
+                        state = state,
+                        onRefreshModels = viewModel::refreshModels,
+                        onSelectModel = viewModel::selectModel,
+                        onManualModelInputChange = viewModel::setManualModelInput,
+                        onApplyManualModelId = viewModel::applyManualModelId,
+                    )
+
+                    PrivacyCard(
+                        state = state,
+                        onCloudChanged = viewModel::setCloudEnabled,
+                        onSelectedOnlyChanged = viewModel::setSendSelectedOnly,
+                        onPreviewChanged = viewModel::setShowDataPreview,
+                        onRememberConsentChanged = viewModel::setRememberConsent,
+                    )
+
+                    UsageCard(
+                        state = state,
+                        onClearCache = viewModel::clearAiCache,
+                    )
+
+                    AdvancedSettingsCard(
+                        state = state,
+                        onTimeoutChanged = viewModel::setTimeoutMs,
+                        onMaxTokensChanged = viewModel::setMaxOutputTokens,
+                        onResponseLanguageChanged = viewModel::setResponseLanguage,
+                        onContextLengthChanged = viewModel::setContextLengthChars,
+                    )
                 }
 
-                Section("Models")
-                Text(
-                    "EVREN `mimo-v2.6-pro` modelini kaldırdı. Hızlı yanıtlar için `auto`, `qwen3-vl-30b`, `gemma-4-31b` veya `qwen3.8-flash-next` seçin; derin analiz için `glm-5.3` / `deepseek-v4.1-flash` kullanılabilir.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-                Row {
-                    OutlinedButton(onClick = viewModel::refreshModels) { Text("Refresh models") }
-                    Spacer(Modifier.padding(horizontal = 4.dp))
-                    TextButton(onClick = { viewModel.selectModel(null) }) { Text("Use auto") }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    state.editorState?.let { editor ->
+        ProviderEditorDialog(
+            editor = editor,
+            presetCatalog = state.presetCatalog,
+            onDismiss = viewModel::dismissProviderEditor,
+            onSelectTemplate = { template -> viewModel.openPresetEditor(template, editor.apiKeyInput) },
+            onUpdateDraft = viewModel::updateEditorDraft,
+            onApplyDetectedPreset = viewModel::applyDetectedPresetInEditor,
+            onSubmit = viewModel::submitProviderEditor,
+            onRequestDelete = {
+                editor.editingProviderId?.let { id ->
+                    state.providerCards.firstOrNull { it.id == id }?.let { pendingDeleteProvider = it }
                 }
-                Text(
-                    "Selected: " + (state.selectedModelId ?: "auto (provider routing)") +
-                        (state.modelsRefreshedAt?.let {
-                            " · updated " + DateFormat.getDateTimeInstance().format(Date(it))
-                        } ?: ""),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                state.models.forEach { model ->
-                    val isChatCapable = model.id.equals("auto", ignoreCase = true) ||
-                        model.supports(AICapability.CONTEXT_EXPLANATION) ||
-                        model.supports(AICapability.TEXT_GENERATION)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.RadioButton(
-                            selected = state.selectedModelId == model.id,
-                            onClick = { viewModel.selectModel(model.id) },
-                            enabled = isChatCapable,
-                        )
-                        Column {
-                            Text(
-                                model.displayNameOrUnknown() + if (!isChatCapable) " (Özel endpoint · Chat değil)" else "",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                model.capabilities.joinToString { "${it.capability}:${it.evidence}" }
-                                    .ifEmpty { "no chat capability claims" },
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
+            },
+        )
+    }
+
+    pendingDeleteProvider?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteProvider = null },
+            title = { Text(strings.aiSettings.removeDialogTitle(target.displayName)) },
+            text = {
+                Text(strings.aiSettings.removeDialogBody)
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteProvider = null
+                        viewModel.deleteCustomProvider(target.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(strings.aiSettings.removeBtn)
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteProvider = null }) {
+                    Text(strings.aiSettings.keepBtn)
+                }
+            },
+        )
+    }
+}
 
-                Section("Privacy")
-                ToggleRow(
-                    "Cloud processing",
-                    "Off = this action never sends anything over the network.",
-                    state.cloudEnabled,
-                    viewModel::setCloudEnabled,
+@Composable
+private fun StatusMessageBanner(
+    message: String,
+    isBusy: Boolean,
+    isSuccess: Boolean?,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val containerColor = when (isSuccess) {
+        true -> MaterialTheme.colorScheme.primaryContainer
+        false -> MaterialTheme.colorScheme.errorContainer
+        null -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = when (isSuccess) {
+        true -> MaterialTheme.colorScheme.onPrimaryContainer
+        false -> MaterialTheme.colorScheme.onErrorContainer
+        null -> MaterialTheme.colorScheme.onSurface
+    }
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (isBusy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = contentColor,
                 )
-                ToggleRow(
-                    "Send selected text only",
-                    "Off = the containing sentence is added as context (still no full pages).",
-                    state.sendSelectedOnly,
-                    viewModel::setSendSelectedOnly,
-                )
-                ToggleRow(
-                    "Show data preview before sending",
-                    "Displays the exact text that will be transmitted.",
-                    state.showDataPreview,
-                    viewModel::setShowDataPreview,
-                )
-                ToggleRow(
-                    "Remember consent",
-                    "Skips the per-request preview. Revoking clears the local AI cache.",
-                    state.rememberConsent,
-                    viewModel::setRememberConsent,
-                )
-                Text(
-                    "The whole PDF is never uploaded automatically. Reading works offline at all times.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-
-                Section("Usage")
-                Text("Requests made: ${state.requestCount}", style = MaterialTheme.typography.bodyMedium)
-                Text("Tokens used (where reported): ${state.totalTokens}", style = MaterialTheme.typography.bodyMedium)
-                Text("Cached answers: ${state.cacheEntries}", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "Provider costs and quotas may change; EVREN usage is subject to its terms.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                OutlinedButton(onClick = viewModel::clearAiCache) { Text("Clear AI cache") }
-
-                Section("Advanced")
-                Text("Request timeout: ${state.timeoutMs / 1000}s", style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = state.timeoutMs.toFloat(),
-                    onValueChange = { viewModel.setTimeoutMs(it.toLong()) },
-                    valueRange = 5_000f..120_000f,
-                )
-                Text("Max output tokens: ${state.maxOutputTokens}", style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = state.maxOutputTokens.toFloat(),
-                    onValueChange = { viewModel.setMaxOutputTokens(it.toInt()) },
-                    valueRange = 64f..4096f,
-                )
-                OutlinedTextField(
-                    value = state.responseLanguage ?: "",
-                    onValueChange = viewModel::setResponseLanguage,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("AI response language (BCP-47, blank = auto)") },
-                )
-                Text("Context length: ${state.contextLengthChars} chars", style = MaterialTheme.typography.bodyMedium)
-                Slider(
-                    value = state.contextLengthChars.toFloat(),
-                    onValueChange = { viewModel.setContextLengthChars(it.toInt()) },
-                    valueRange = 0f..4000f,
+            } else {
+                Icon(
+                    imageVector = when (isSuccess) {
+                        true -> Icons.Rounded.CheckCircle
+                        false -> Icons.Rounded.ErrorOutline
+                        null -> Icons.Rounded.AutoAwesome
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-
-            Spacer(Modifier.height(24.dp))
+            Text(
+                text = message,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onDismiss) {
+                Text(strings.common.ok)
+            }
         }
     }
 }
 
 @Composable
-private fun Section(title: String) {
-    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-    Text(title, style = MaterialTheme.typography.titleMedium)
+private fun QuickSetupBanner(
+    state: AiSettingsViewModel.UiState,
+    onEnableDefaults: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = strings.aiSettings.quickCheckTitle(state.activeProviderName),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = buildString {
+                    if (!state.cloudEnabled) {
+                        appendLine(strings.aiSettings.quickCheckCloudOff)
+                    }
+                    if (state.sendSelectedOnly) {
+                        appendLine(strings.aiSettings.quickCheckSelectedOnly)
+                    }
+                    if (state.timeoutMs < 45_000L) {
+                        appendLine(strings.aiSettings.quickCheckTimeout(state.timeoutMs / 1000))
+                    }
+                    if (state.maxOutputTokens < 1024) {
+                        appendLine(strings.aiSettings.quickCheckMaxTokens(state.maxOutputTokens))
+                    }
+                }.trim(),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(onClick = onEnableDefaults) {
+                Text(strings.aiSettings.enableRecommendedBtn)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProvidersCard(
+    state: AiSettingsViewModel.UiState,
+    onSelectProvider: (String) -> Unit,
+    onAddCustom: () -> Unit,
+    onClickPreset: (AiProviderPresetTemplate) -> Unit,
+    onEditProvider: (ProviderOptionUi) -> Unit,
+    onRequestDeleteProvider: (ProviderOptionUi) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val configuredCustomIds = remember(state.providerCards) {
+        state.providerCards.filter { it.isCustom }.map { it.id }.toSet()
+    }
+
+    SettingsSectionCard(
+        title = strings.aiSettings.providersSectionTitle,
+        subtitle = strings.aiSettings.providersSectionSubtitle,
+        headerTrailing = {
+            FilledTonalButton(
+                onClick = onAddCustom,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(strings.aiSettings.customApiChip)
+            }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.providerCards.forEach { option ->
+                val isSelected = state.providerId == option.id
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = if (isSelected) {
+                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectProvider(option.id) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = { onSelectProvider(option.id) },
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = if (option.isOffline) Icons.Rounded.CloudOff else Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (option.isOffline) {
+                                        strings.aiSettings.offlineName
+                                    } else {
+                                        strings.aiProviderDisplayName(option.id, option.displayName)
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!option.isOffline) {
+                                    ProviderKeyBadge(
+                                        hasApiKey = option.hasApiKey,
+                                        requiresApiKey = option.requiresApiKey,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = option.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (option.isCustom) {
+                            IconButton(onClick = { onEditProvider(option) }) {
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = strings.aiSettings.editProviderDesc(option.displayName),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { onRequestDeleteProvider(option) }) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = strings.aiSettings.removeProviderDesc(option.displayName),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 12.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        )
+
+        Text(
+            text = strings.aiSettings.popularPresetsHeading,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            state.presetCatalog.forEach { preset ->
+                val alreadyAdded = preset.id in configuredCustomIds
+                AssistChip(
+                    onClick = { onClickPreset(preset) },
+                    label = { Text(strings.aiProviderDisplayName(preset.id, preset.displayName)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (alreadyAdded) Icons.Rounded.Check else Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            }
+            AssistChip(
+                onClick = onAddCustom,
+                label = { Text(strings.aiSettings.customOpenAiChip) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderKeyBadge(
+    hasApiKey: Boolean,
+    requiresApiKey: Boolean,
+) {
+    val strings = LocalAppStrings.current
+    val (label, container, content) = when {
+        hasApiKey -> Triple(
+            strings.aiSettings.statusReady,
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        !requiresApiKey -> Triple(
+            strings.aiSettings.statusKeyless,
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        else -> Triple(
+            strings.aiSettings.statusNeedsKey,
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+    }
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = RoundedCornerShape(999.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConnectionCard(
+    state: AiSettingsViewModel.UiState,
+    onApiKeyInputChange: (String) -> Unit,
+    onSaveApiKey: () -> Unit,
+    onRemoveApiKey: () -> Unit,
+    onValidate: () -> Unit,
+    onTestChat: () -> Unit,
+    onApplySuggestedPreset: () -> Unit,
+    onEditActiveProfile: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var showKey by rememberSaveable { mutableStateOf(false) }
+
+    SettingsSectionCard(
+        title = strings.aiSettings.connectionSectionTitle,
+        subtitle = buildString {
+            append(state.activeProviderName)
+            state.activeProfile?.let { profile ->
+                append(" · ")
+                append(profile.baseUrl)
+            }
+        },
+        headerTrailing = if (state.activeProfile != null) {
+            {
+                TextButton(onClick = onEditActiveProfile) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.common.edit)
+                }
+            }
+        } else null,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = when {
+                    state.hasApiKey -> strings.aiSettings.keyStatusSaved
+                    !state.activeRequiresApiKey -> strings.aiSettings.keyStatusLocal
+                    else -> strings.aiSettings.keyStatusMissing
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        OutlinedTextField(
+            value = state.apiKeyInput,
+            onValueChange = onApiKeyInputChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            leadingIcon = {
+                Icon(Icons.Rounded.Key, contentDescription = null)
+            },
+            trailingIcon = {
+                IconButton(onClick = { showKey = !showKey }) {
+                    Icon(
+                        imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (showKey) strings.aiSettings.hideKeyDesc else strings.aiSettings.showKeyDesc,
+                    )
+                }
+            },
+            label = { Text(strings.aiSettings.apiKeyLabel(state.activeProviderName)) },
+            supportingText = {
+                Text(strings.aiSettings.keystoreNote)
+            },
+        )
+
+        state.suggestedPresetForKey?.let { suggested ->
+            val suggestedName = strings.aiProviderDisplayName(suggested.id, suggested.displayName)
+            Spacer(Modifier.height(6.dp))
+            SuggestionChip(
+                onClick = onApplySuggestedPreset,
+                icon = {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = {
+                    Text(strings.aiSettings.detectedKeySuggestion(suggestedName))
+                },
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onSaveApiKey,
+                enabled = !state.isBusy,
+            ) {
+                Text(if (state.hasApiKey) strings.aiSettings.updateKeyBtn else strings.aiSettings.saveKeyBtn)
+            }
+            FilledTonalButton(
+                onClick = onValidate,
+                enabled = !state.isBusy,
+            ) {
+                Text(strings.aiSettings.verifyConnBtn)
+            }
+            OutlinedButton(
+                onClick = onTestChat,
+                enabled = !state.isBusy,
+            ) {
+                Text(strings.aiSettings.liveTestBtn)
+            }
+            if (state.hasApiKey) {
+                TextButton(
+                    onClick = onRemoveApiKey,
+                    enabled = !state.isBusy,
+                ) {
+                    Text(strings.aiSettings.removeKeyBtn, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
+        state.health?.let { health ->
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = strings.aiSettings.connectionStatusLine(
+                            strings.aiSettings.providerStateLabel(health.state.name),
+                            health.detail,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    health.quota?.let { quota ->
+                        Text(
+                            text = strings.aiSettings.quotaLine(
+                                quota.remainingRequests?.toString(),
+                                quota.remainingTokens?.toString(),
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvrenTermsCard(
+    state: AiSettingsViewModel.UiState,
+    onLoadTerms: () -> Unit,
+    onAcceptTerms: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    SettingsSectionCard(
+        title = strings.aiSettings.evrenTermsTitle,
+        subtitle = strings.aiSettings.evrenTermsSubtitle,
+    ) {
+        state.terms?.let { terms ->
+            Text(
+                text = buildString {
+                    append(strings.aiSettings.termsVersionPrefix).append(terms.version ?: "?")
+                    append(" · ")
+                    append(if (terms.accepted) strings.aiSettings.termsAcceptedLabel else strings.aiSettings.termsNotAcceptedLabel)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            if (!terms.accepted) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = strings.aiSettings.evrenTermsNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onLoadTerms) {
+                    Text(if (terms.accepted) strings.aiSettings.reviewTermsBtn else strings.aiSettings.showTermsBtn)
+                }
+                Button(
+                    onClick = onAcceptTerms,
+                    enabled = !terms.accepted,
+                ) {
+                    Text(strings.aiSettings.acceptTermsBtn)
+                }
+            }
+        } ?: OutlinedButton(onClick = onLoadTerms) {
+            Text(strings.aiSettings.loadTermsBtn)
+        }
+
+        state.termsText?.let { text ->
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelsCard(
+    state: AiSettingsViewModel.UiState,
+    onRefreshModels: () -> Unit,
+    onSelectModel: (String?) -> Unit,
+    onManualModelInputChange: (String) -> Unit,
+    onApplyManualModelId: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    SettingsSectionCard(
+        title = strings.aiSettings.modelsSectionTitle,
+        subtitle = buildString {
+            append(strings.aiSettings.activeModelPrefix)
+            append(state.selectedModelId ?: state.activeProfile?.defaultModelId ?: strings.aiSettings.automaticRouting)
+            state.modelsRefreshedAt?.let {
+                append(strings.aiSettings.updatedAtSeparator)
+                append(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, strings.locale).format(Date(it)))
+            }
+        },
+        headerTrailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (state.selectedModelId != null) {
+                    TextButton(onClick = { onSelectModel(null) }) {
+                        Text(strings.aiSettings.modelsAutoChip)
+                    }
+                }
+                FilledTonalButton(
+                    onClick = onRefreshModels,
+                    enabled = !state.isBusy,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.common.refresh)
+                }
+            }
+        },
+    ) {
+        Text(
+            text = if (state.isBuiltInEvren) {
+                strings.aiSettings.modelsHintEvren
+            } else {
+                strings.aiSettings.modelsHintCustom
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = state.manualModelInput,
+                onValueChange = onManualModelInputChange,
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text(strings.aiSettings.customModelLabel) },
+                placeholder = {
+                    Text(state.activeProfile?.defaultModelId ?: strings.aiSettings.customModelPlaceholder)
+                },
+            )
+            Button(
+                onClick = onApplyManualModelId,
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                Text(strings.common.apply)
+            }
+        }
+
+        if (state.models.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                state.models.forEach { model ->
+                    val isChatCapable = model.id.equals("auto", ignoreCase = true) ||
+                        model.supports(AICapability.CONTEXT_EXPLANATION) ||
+                        model.supports(AICapability.TEXT_GENERATION)
+                    val isSelected = state.selectedModelId == model.id
+                    val formattedName = when {
+                        model.id.equals("auto", ignoreCase = true) -> strings.aiSettings.modelTagAutoRouting
+                        model.displayName.endsWith(" (Fast + Vision)") || model.displayName.endsWith(" (Hızlı + Görsel)") ->
+                            "${model.id} (${strings.aiSettings.modelTagFastVision})"
+                        else -> model.displayNameOrUnknown()
+                    }
+                    Surface(
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = isChatCapable) { onSelectModel(model.id) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { onSelectModel(model.id) },
+                                enabled = isChatCapable,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = formattedName +
+                                        if (!isChatCapable) strings.aiSettings.nonChatEndpointTag else "",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                                Text(
+                                    text = model.capabilities.joinToString { "${it.capability}:${it.evidence}" }
+                                        .ifEmpty { strings.aiSettings.chatModelFallback },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyCard(
+    state: AiSettingsViewModel.UiState,
+    onCloudChanged: (Boolean) -> Unit,
+    onSelectedOnlyChanged: (Boolean) -> Unit,
+    onPreviewChanged: (Boolean) -> Unit,
+    onRememberConsentChanged: (Boolean) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    SettingsSectionCard(
+        title = strings.aiSettings.privacySectionTitle,
+        subtitle = strings.aiSettings.privacySectionSubtitle,
+        leadingIcon = {
+            Icon(
+                Icons.Rounded.Shield,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+    ) {
+        ToggleRow(
+            title = strings.aiSettings.cloudProcessingTitle,
+            description = strings.aiSettings.cloudProcessingSubtitle,
+            checked = state.cloudEnabled,
+            onCheckedChange = onCloudChanged,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        ToggleRow(
+            title = strings.aiSettings.selectedOnlyTitle,
+            description = strings.aiSettings.selectedOnlySubtitle,
+            checked = state.sendSelectedOnly,
+            onCheckedChange = onSelectedOnlyChanged,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        ToggleRow(
+            title = strings.aiSettings.showPreviewTitle,
+            description = strings.aiSettings.showPreviewSubtitle,
+            checked = state.showDataPreview,
+            onCheckedChange = onPreviewChanged,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        ToggleRow(
+            title = strings.aiSettings.rememberConsentTitle,
+            description = strings.aiSettings.rememberConsentSubtitle,
+            checked = state.rememberConsent,
+            onCheckedChange = onRememberConsentChanged,
+        )
+    }
+}
+
+@Composable
+private fun UsageCard(
+    state: AiSettingsViewModel.UiState,
+    onClearCache: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    SettingsSectionCard(
+        title = strings.aiSettings.usageSectionTitle,
+        subtitle = strings.aiSettings.usageSectionSubtitle,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            StatTile(label = strings.aiSettings.statRequests, value = state.requestCount.toString(), modifier = Modifier.weight(1f))
+            StatTile(label = strings.aiSettings.statTokens, value = state.totalTokens.toString(), modifier = Modifier.weight(1f))
+            StatTile(label = strings.aiSettings.statCache, value = state.cacheEntries.toString(), modifier = Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = onClearCache) {
+            Text(strings.aiSettings.clearCacheBtn)
+        }
+    }
+}
+
+@Composable
+private fun StatTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdvancedSettingsCard(
+    state: AiSettingsViewModel.UiState,
+    onTimeoutChanged: (Long) -> Unit,
+    onMaxTokensChanged: (Int) -> Unit,
+    onResponseLanguageChanged: (String?) -> Unit,
+    onContextLengthChanged: (Int) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val languagePresets = remember(strings.aiSettings.responseLanguageAuto) {
+        listOf(
+            null to strings.aiSettings.responseLanguageAuto,
+            "tr" to "Türkçe (tr)",
+            "en" to "English (en)",
+            "de" to "Deutsch (de)",
+            "fr" to "Français (fr)",
+        )
+    }
+
+    SettingsSectionCard(
+        title = strings.aiSettings.advancedTitle,
+        subtitle = strings.aiSettings.advancedSubtitle,
+        leadingIcon = {
+            Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        },
+    ) {
+        Text(strings.aiSettings.responseLanguageTitle, style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            languagePresets.forEach { (code, label) ->
+                val selected = (state.responseLanguage?.lowercase() ?: "") == (code ?: "")
+                FilterChip(
+                    selected = selected,
+                    onClick = { onResponseLanguageChanged(code) },
+                    label = { Text(label) },
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = state.responseLanguage ?: "",
+            onValueChange = onResponseLanguageChanged,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text(strings.aiSettings.customBcp47Label) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+        SliderSettingRow(
+            label = strings.aiSettings.requestTimeoutLabel,
+            valueBadge = strings.aiSettings.secondsBadge(state.timeoutMs / 1000),
+            value = state.timeoutMs.toFloat(),
+            valueRange = 5_000f..120_000f,
+            onValueChange = { onTimeoutChanged(it.toLong()) },
+        )
+        SliderSettingRow(
+            label = strings.aiSettings.maxOutputTokensLabel,
+            valueBadge = "${state.maxOutputTokens}",
+            value = state.maxOutputTokens.toFloat(),
+            valueRange = 64f..4096f,
+            onValueChange = { onMaxTokensChanged(it.toInt()) },
+        )
+        SliderSettingRow(
+            label = strings.aiSettings.contextLengthLabel,
+            valueBadge = strings.aiSettings.charsBadge(state.contextLengthChars),
+            value = state.contextLengthChars.toFloat(),
+            valueRange = 0f..4000f,
+            onValueChange = { onContextLengthChanged(it.toInt()) },
+        )
+    }
+}
+
+@Composable
+private fun SliderSettingRow(
+    label: String,
+    valueBadge: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    text = valueBadge,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProviderEditorDialog(
+    editor: ProviderEditorState,
+    presetCatalog: List<AiProviderPresetTemplate>,
+    onDismiss: () -> Unit,
+    onSelectTemplate: (AiProviderPresetTemplate) -> Unit,
+    onUpdateDraft: ((ProviderEditorState) -> ProviderEditorState) -> Unit,
+    onApplyDetectedPreset: () -> Unit,
+    onSubmit: () -> Unit,
+    onRequestDelete: () -> Unit,
+) {
+    var showApiKey by rememberSaveable { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .padding(16.dp)
+                .widthIn(max = 560.dp)
+                .heightIn(max = 720.dp)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 6.dp,
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                val strings = LocalAppStrings.current
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (editor.isEditing) strings.aiSettings.editorEditTitle else strings.aiSettings.editorAddTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = strings.common.close)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!editor.isEditing) {
+                        Text(
+                            text = strings.aiSettings.editorTemplateLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            presetCatalog.forEach { preset ->
+                                FilterChip(
+                                    selected = editor.suggestedPresetId == preset.id,
+                                    onClick = { onSelectTemplate(preset) },
+                                    label = { Text(strings.aiProviderDisplayName(preset.id, preset.displayName)) },
+                                )
+                            }
+                            FilterChip(
+                                selected = editor.suggestedPresetId == AiProviderPresets.CUSTOM_OPENAI_TEMPLATE.id,
+                                onClick = { onSelectTemplate(AiProviderPresets.CUSTOM_OPENAI_TEMPLATE) },
+                                label = { Text(strings.aiSettings.customApiChip) },
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = editor.displayName,
+                        onValueChange = { value -> onUpdateDraft { it.copy(displayName = value) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(strings.aiSettings.editorProviderNameLabel) },
+                        placeholder = { Text(strings.aiSettings.editorProviderNameHint) },
+                    )
+
+                    OutlinedTextField(
+                        value = editor.apiKeyInput,
+                        onValueChange = { value -> onUpdateDraft { it.copy(apiKeyInput = value) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                                Icon(
+                                    imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showApiKey) strings.aiSettings.hideKeyDesc else strings.aiSettings.showKeyDesc,
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                if (editor.isEditing && editor.hasExistingKey) {
+                                    strings.aiSettings.editorNewApiKeyLabel
+                                } else {
+                                    strings.aiSettings.apiKeyFieldPlaceholder
+                                },
+                            )
+                        },
+                        placeholder = {
+                            Text(editor.apiKeyPlaceholder.ifBlank { strings.aiSettings.apiKeyFieldPlaceholder })
+                        },
+                        supportingText = {
+                            Text(
+                                buildString {
+                                    append(strings.aiSettings.editorKeystoreSupport)
+                                    editor.keyHelpUrl?.let { append(" ($it)") }
+                                },
+                            )
+                        },
+                    )
+
+                    editor.keyMatchedPreset?.let { detected ->
+                        val detectedName = strings.aiProviderDisplayName(detected.id, detected.displayName)
+                        SuggestionChip(
+                            onClick = onApplyDetectedPreset,
+                            icon = {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text(strings.aiSettings.editorDetectedKeyHint(detectedName))
+                            },
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = editor.baseUrl,
+                        onValueChange = { value -> onUpdateDraft { it.copy(baseUrl = value) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(strings.aiSettings.editorBaseUrlLabel) },
+                        placeholder = { Text("https://api.openai.com/v1") },
+                        supportingText = {
+                            Text(strings.aiSettings.editorBaseUrlHint)
+                        },
+                    )
+
+                    Text(strings.aiSettings.editorProtocolLabel, style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = editor.protocol == AiProviderProtocol.OPENAI_COMPATIBLE,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(
+                                        protocol = AiProviderProtocol.OPENAI_COMPATIBLE,
+                                        authScheme = if (it.authScheme == AiAuthScheme.X_API_KEY) {
+                                            AiAuthScheme.BEARER
+                                        } else {
+                                            it.authScheme
+                                        },
+                                    )
+                                }
+                            },
+                            label = { Text(strings.aiSettings.editorProtocolOpenAi) },
+                        )
+                        FilterChip(
+                            selected = editor.protocol == AiProviderProtocol.ANTHROPIC_MESSAGES,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(
+                                        protocol = AiProviderProtocol.ANTHROPIC_MESSAGES,
+                                        authScheme = AiAuthScheme.X_API_KEY,
+                                    )
+                                }
+                            },
+                            label = { Text(strings.aiSettings.editorProtocolAnthropic) },
+                        )
+                    }
+
+                    Text(strings.aiSettings.editorAuthHeaderLabel, style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = editor.authScheme == AiAuthScheme.BEARER,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(authScheme = AiAuthScheme.BEARER, requiresApiKey = true)
+                                }
+                            },
+                            label = { Text(strings.aiSettings.editorAuthBearer) },
+                        )
+                        FilterChip(
+                            selected = editor.authScheme == AiAuthScheme.X_API_KEY,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(authScheme = AiAuthScheme.X_API_KEY, requiresApiKey = true)
+                                }
+                            },
+                            label = { Text(strings.aiSettings.editorAuthXApiKey) },
+                        )
+                        FilterChip(
+                            selected = editor.authScheme == AiAuthScheme.NONE,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(authScheme = AiAuthScheme.NONE, requiresApiKey = false)
+                                }
+                            },
+                            label = { Text(strings.aiSettings.editorAuthNone) },
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = editor.defaultModelId,
+                        onValueChange = { value -> onUpdateDraft { it.copy(defaultModelId = value) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(strings.aiSettings.editorDefaultModelLabel) },
+                        placeholder = { Text(strings.aiSettings.editorDefaultModelHint) },
+                    )
+
+                    ToggleRow(
+                        title = strings.aiSettings.editorSupportsDiscoveryTitle,
+                        description = strings.aiSettings.editorSupportsDiscoveryDesc,
+                        checked = editor.supportsModelDiscovery,
+                        onCheckedChange = { checked ->
+                            onUpdateDraft { it.copy(supportsModelDiscovery = checked) }
+                        },
+                    )
+                    ToggleRow(
+                        title = strings.aiSettings.editorSetActiveTitle,
+                        description = strings.aiSettings.editorSetActiveDesc,
+                        checked = editor.activateAfterSave,
+                        onCheckedChange = { checked ->
+                            onUpdateDraft { it.copy(activateAfterSave = checked) }
+                        },
+                    )
+
+                    editor.validationError?.let { error ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (editor.isEditing) {
+                        TextButton(onClick = onRequestDelete) {
+                            Text(strings.aiSettings.editorDeleteProviderBtn, color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onDismiss) {
+                            Text(strings.common.cancel)
+                        }
+                        Button(onClick = onSubmit) {
+                            Text(strings.common.save)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    subtitle: String? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(20.dp),
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                leadingIcon?.invoke()
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                headerTrailing?.invoke()
+            }
+            Spacer(Modifier.height(14.dp))
+            content()
+        }
+    }
 }
 
 @Composable
@@ -335,15 +1499,20 @@ private fun ToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(description, style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
-
-private val ProviderState.label: String get() = name

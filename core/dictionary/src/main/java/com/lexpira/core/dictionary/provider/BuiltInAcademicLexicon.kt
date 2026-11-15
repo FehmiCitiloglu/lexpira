@@ -31,7 +31,7 @@ object BuiltInAcademicLexicon {
         sourceId = SOURCE_ID,
         sourceVersion = "2026.1",
         licenseId = "CC-BY-SA-4.0",
-        attribution = "Lexpira Built-in Academic Lexicon (EN-TR)",
+        attribution = "Tomevo Built-in Academic Lexicon (EN-TR)",
     )
 
     private data class SenseSpec(
@@ -1472,7 +1472,7 @@ object BuiltInAcademicLexicon {
         version = "2026.1",
         formatVersion = DictionaryPack.CURRENT_FORMAT_VERSION,
         licenseId = "CC-BY-SA-4.0",
-        attribution = "Lexpira Built-in Academic & Polysemous EN-TR Lexicon",
+        attribution = "Tomevo Built-in Academic & Polysemous EN-TR Lexicon",
         checksumSha256 = "0".repeat(64),
         installedAt = 0L,
         sizeBytes = 0L,

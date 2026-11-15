@@ -37,4 +37,17 @@ class ExplanationPromptBuilderTest {
         val prompt = ExplanationPromptBuilder.buildUserPrompt(request.copy(sourceSentence = null))
         assertFalse(prompt.contains("Sentence:"))
     }
+
+    @Test
+    fun `multi-sentence selections switch to passage explanation prompt`() {
+        val passageRequest = request.copy(
+            selectedWord = "Startups have a similar engine that I call the engine of growth. A consulting firm and a manufacturing plant operate the same way.",
+            sourceSentence = null,
+        )
+        val system = ExplanationPromptBuilder.buildSystemPrompt(passageRequest)
+        val user = ExplanationPromptBuilder.buildUserPrompt(passageRequest)
+        assertTrue(system.contains("core thesis", ignoreCase = true))
+        assertTrue(user.contains("Selected passage:"))
+        assertFalse(user.contains("Word or phrase:"))
+    }
 }

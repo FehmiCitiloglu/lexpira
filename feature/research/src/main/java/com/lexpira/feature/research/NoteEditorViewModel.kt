@@ -23,6 +23,8 @@ import com.lexpira.core.annotation.repository.ResearchNotebookRepository
 import com.lexpira.core.annotation.repository.TagRepository
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -69,6 +71,7 @@ class NoteEditorViewModel @Inject constructor(
     private val documentRepository: DocumentRepository,
     private val exportApi: ResearchExportApi,
     private val timeProvider: TimeProvider,
+    private val preferencesSource: UserPreferenceSource,
 ) : ViewModel() {
 
     /** Load state of the edited note. */
@@ -171,14 +174,18 @@ class NoteEditorViewModel @Inject constructor(
             when (val result = withContext(Dispatchers.IO) {
                 annotationRepository.get(AnnotationId(effectiveId))
             }) {
-                is AppResult.Err -> _uiState.update {
-                    it.copy(loadState = LoadState.Failed("Could not load the note"))
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update {
+                        it.copy(loadState = LoadState.Failed(strings.research.couldNotLoadNote))
+                    }
                 }
                 is AppResult.Ok -> {
                     val annotation = result.value
                     if (annotation == null) {
+                        val strings = preferencesSource.currentStrings()
                         _uiState.update {
-                            it.copy(loadState = LoadState.Failed("Note not found"))
+                            it.copy(loadState = LoadState.Failed(strings.research.noteNotFound))
                         }
                         return@launch
                     }
@@ -288,7 +295,8 @@ class NoteEditorViewModel @Inject constructor(
                     if (twin != null) {
                         attachTagInternal(twin.id)
                     } else {
-                        _uiState.update { it.copy(message = "Could not create tag") }
+                        val strings = preferencesSource.currentStrings()
+                        _uiState.update { it.copy(message = strings.research.couldNotCreateTag) }
                     }
                 }
             }
@@ -302,7 +310,10 @@ class NoteEditorViewModel @Inject constructor(
                 val id = currentAnnotationId() ?: return@launch
                 when (tagRepository.detach(id, tagId)) {
                     is AppResult.Ok -> reloadMembership()
-                    is AppResult.Err -> _uiState.update { it.copy(message = "Could not remove tag") }
+                    is AppResult.Err -> {
+                        val strings = preferencesSource.currentStrings()
+                        _uiState.update { it.copy(message = strings.research.couldNotRemoveTag) }
+                    }
                 }
             } else {
                 attachTagInternal(tagId)
@@ -314,7 +325,10 @@ class NoteEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (tagRepository.rename(tagId, newName)) {
                 is AppResult.Ok -> reloadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not rename tag") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotRenameTag) }
+                }
             }
         }
     }
@@ -323,7 +337,10 @@ class NoteEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (tagRepository.setColor(tagId, colorArgb)) {
                 is AppResult.Ok -> reloadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not recolor tag") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotRecolorTag) }
+                }
             }
         }
     }
@@ -332,7 +349,10 @@ class NoteEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (tagRepository.delete(tagId)) {
                 is AppResult.Ok -> reloadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not delete tag") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotDeleteTag) }
+                }
             }
         }
     }
@@ -341,7 +361,10 @@ class NoteEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (collectionRepository.create(name, description, timeProvider.nowMillis())) {
                 is AppResult.Ok -> reloadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not create collection") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotCreateCollection) }
+                }
             }
         }
     }
@@ -350,7 +373,10 @@ class NoteEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (collectionRepository.rename(collectionId, newName)) {
                 is AppResult.Ok -> reloadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not rename collection") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotRenameCollection) }
+                }
             }
         }
     }
@@ -359,7 +385,10 @@ class NoteEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (collectionRepository.delete(collectionId)) {
                 is AppResult.Ok -> reloadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not delete collection") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotDeleteCollection) }
+                }
             }
         }
     }
@@ -368,7 +397,8 @@ class NoteEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val id = currentAnnotationId()
             if (id == null) {
-                _uiState.update { it.copy(message = "Write the note before adding it to collections") }
+                val strings = preferencesSource.currentStrings()
+                _uiState.update { it.copy(message = strings.research.writeBeforeCollection) }
                 return@launch
             }
             val member = _uiState.value.memberCollectionIds.contains(collectionId)
@@ -379,7 +409,10 @@ class NoteEditorViewModel @Inject constructor(
             }
             when (result) {
                 is AppResult.Ok -> reloadMembership()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not update collection") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotUpdateCollection) }
+                }
             }
         }
     }
@@ -423,8 +456,11 @@ class NoteEditorViewModel @Inject constructor(
                     )
                 }
             }
-            is AppResult.Err -> _uiState.update {
-                it.copy(saveState = SaveState.Failed("Could not save the note"))
+            is AppResult.Err -> {
+                val strings = preferencesSource.currentStrings()
+                _uiState.update {
+                    it.copy(saveState = SaveState.Failed(strings.research.couldNotSaveNote))
+                }
             }
         }
     }
@@ -511,12 +547,16 @@ class NoteEditorViewModel @Inject constructor(
     private suspend fun attachTagInternal(tagId: TagId) {
         val id = currentAnnotationId()
         if (id == null) {
-            _uiState.update { it.copy(message = "Write the note before tagging it") }
+            val strings = preferencesSource.currentStrings()
+            _uiState.update { it.copy(message = strings.research.writeBeforeTag) }
             return
         }
         when (tagRepository.attach(id, tagId)) {
             is AppResult.Ok -> reloadMembership()
-            is AppResult.Err -> _uiState.update { it.copy(message = "Could not attach tag") }
+            is AppResult.Err -> {
+                val strings = preferencesSource.currentStrings()
+                _uiState.update { it.copy(message = strings.research.couldNotAttachTag) }
+            }
         }
     }
 

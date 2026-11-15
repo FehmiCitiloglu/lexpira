@@ -178,7 +178,7 @@ class ResearchExportAssemblerTest {
     @Test
     fun `markdown export contains sections, quote block and page label`() {
         val markdown = FallbackResearchExportApi.exportMarkdown(bundle())
-        assertTrue(markdown.contains("# Lexpira Research Export"))
+        assertTrue(markdown.contains("# Tomevo Research Export"))
         assertTrue(markdown.contains("## Notes"))
         assertTrue(markdown.contains("> quote note-1"))
         assertTrue(markdown.contains("p. 1"))

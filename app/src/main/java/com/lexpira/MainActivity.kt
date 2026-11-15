@@ -9,8 +9,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.preferences.UserPreferences
+import com.lexpira.core.common.preferences.UserPreferencesStore
 import com.lexpira.core.document.DocumentRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -22,6 +25,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var documentRepository: DocumentRepository
 
+    @Inject
+    lateinit var preferencesStore: UserPreferencesStore
+
     /** Set when a PDF arrives via the Sharesheet / file manager (ACTION_VIEW). */
     private var sharedImportRoute by mutableStateOf<String?>(null)
 
@@ -30,7 +36,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         handleViewIntent(intent)
         setContent {
-            LexpiraApp(navigateToRoute = sharedImportRoute)
+            val prefs by preferencesStore.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
+            LexpiraApp(
+                navigateToRoute = sharedImportRoute,
+                appLanguage = prefs.appLanguage,
+            )
         }
     }
 

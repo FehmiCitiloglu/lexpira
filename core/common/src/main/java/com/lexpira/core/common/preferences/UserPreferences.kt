@@ -7,12 +7,32 @@ package com.lexpira.core.common.preferences
  * Persisted with DataStore; all fields have safe defaults so the app works offline
  * and without AI from the very first launch.
  */
+enum class AppLanguage {
+    SYSTEM,
+    ENGLISH,
+    TURKISH;
+
+    fun resolved(deviceLanguageCode: String = java.util.Locale.getDefault().language): AppLanguage =
+        when (this) {
+            SYSTEM -> if (deviceLanguageCode.lowercase(java.util.Locale.ROOT).startsWith("tr")) TURKISH else ENGLISH
+            ENGLISH -> ENGLISH
+            TURKISH -> TURKISH
+        }
+
+    fun resolvedLocale(deviceLanguageCode: String = java.util.Locale.getDefault().language): java.util.Locale =
+        when (resolved(deviceLanguageCode)) {
+            TURKISH -> java.util.Locale("tr", "TR")
+            ENGLISH, SYSTEM -> java.util.Locale.ENGLISH
+        }
+}
+
 data class UserPreferences(
     val globalAppearanceId: String = "original",
     val librarySort: LibrarySort = LibrarySort.RECENTLY_OPENED,
     val hoverPreviewEnabled: Boolean = false,
     val copyImportedDocuments: Boolean = true,
     val ai: AiPreferences = AiPreferences(),
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
 )
 
 enum class LibrarySort {
@@ -37,7 +57,14 @@ data class AiPreferences(
     val responseLanguage: String? = null,
     /** Preferred context budget (characters) sent along with a selection. */
     val contextLengthChars: Int = 600,
+    /** User-configured built-in presets and custom OpenAI-compatible AI provider profiles. */
+    val customProviders: List<AiProviderProfile> = emptyList(),
+    /** Last selected model per provider id so switching providers never leaks incompatible model ids. */
+    val providerModels: Map<String, String> = emptyMap(),
 ) {
+    fun effectiveModelIdFor(targetProviderId: String): String? =
+        if (targetProviderId == providerId) modelId ?: providerModels[targetProviderId] else providerModels[targetProviderId]
+
     companion object {
         const val PROVIDER_DISABLED = "disabled"
     }

@@ -20,19 +20,46 @@ internal interface WetStrokeSurface {
     fun removeFinishedStrokes(strokeIds: Set<InProgressStrokeId>)
     fun startStroke(event: MotionEvent, pointerId: Int, scaledBrush: BrushSpec): InProgressStrokeId
     fun addToStroke(event: MotionEvent, pointerId: Int, strokeId: InProgressStrokeId)
+    fun addToStroke(
+        event: MotionEvent,
+        pointerId: Int,
+        strokeId: InProgressStrokeId,
+        prediction: MotionEvent?,
+    ) = addToStroke(event, pointerId, strokeId)
     fun finishStroke(event: MotionEvent, pointerId: Int, strokeId: InProgressStrokeId)
     fun cancelStroke(strokeId: InProgressStrokeId, event: MotionEvent?)
     fun cancelUnfinishedStrokes()
     fun hasUnfinishedStrokes(): Boolean
+    fun eagerInit() = Unit
+    fun requestHandoff() = Unit
 }
 
 internal class AndroidInProgressWetSurface(
     context: Context,
 ) : WetStrokeSurface {
-    private val wetView = InProgressStrokesView(context)
+    @Suppress("RestrictedApi")
+    private val wetView = InProgressStrokesView(context).apply {
+        textureBitmapStore = LexpiraTextureBitmapStore.shared
+        // Coalesce rapid successive pen-ups (handwriting letters/strokes) so HWUI handoff
+        // never blocks mid-word, while short pauses or mode switches still hand off promptly.
+        handoffDebounceTimeMs = 110L
+    }
     private var activeListener: InProgressStrokesFinishedListener? = null
+    private var initialized = false
 
     override val view: View get() = wetView
+
+    override fun eagerInit() {
+        if (initialized) return
+        initialized = true
+        LexpiraTextureBitmapStore.shared.preloadAll()
+        wetView.eagerInit()
+    }
+
+    @Suppress("RestrictedApi")
+    override fun requestHandoff() {
+        wetView.requestHandoff()
+    }
 
     override fun setFinishedListener(listener: ((Map<InProgressStrokeId, Stroke?>) -> Unit)?) {
         activeListener?.let { wetView.removeFinishedStrokesListener(it) }
@@ -59,7 +86,16 @@ internal class AndroidInProgressWetSurface(
     }
 
     override fun addToStroke(event: MotionEvent, pointerId: Int, strokeId: InProgressStrokeId) {
-        wetView.addToStroke(event, pointerId, strokeId, null)
+        addToStroke(event, pointerId, strokeId, prediction = null)
+    }
+
+    override fun addToStroke(
+        event: MotionEvent,
+        pointerId: Int,
+        strokeId: InProgressStrokeId,
+        prediction: MotionEvent?,
+    ) {
+        wetView.addToStroke(event, pointerId, strokeId, prediction)
     }
 
     override fun finishStroke(event: MotionEvent, pointerId: Int, strokeId: InProgressStrokeId) {

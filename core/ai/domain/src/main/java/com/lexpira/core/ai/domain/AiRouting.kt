@@ -6,34 +6,90 @@ import com.lexpira.core.ai.api.AIProvider
 import com.lexpira.core.ai.api.AIProviderRegistry
 import com.lexpira.core.ai.api.AIRequestRouter
 import com.lexpira.core.ai.api.CapabilityEvidence
+import com.lexpira.core.ai.api.CustomAiProviderFactory
 import com.lexpira.core.ai.api.NoAi
 import com.lexpira.core.ai.api.NoAiProvider
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.preferences.AiProviderProfile
 import com.lexpira.core.common.preferences.UserPreferenceSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Registry over every bound [AIProvider] (Hilt multibinding). [NoAiProvider] is always
- * present, so "no AI" is a real, selectable state.
+ * Registry over every bound [AIProvider] (Hilt multibinding) plus dynamically configured
+ * preset and custom OpenAI-compatible providers stored in [UserPreferenceSource].
+ * [NoAiProvider] is always present, so "no AI" is a real, selectable state.
  */
 @Singleton
 class DefaultAIProviderRegistry @Inject constructor(
     private val boundProviders: Set<@JvmSuppressWildcards AIProvider>,
     private val preferencesStore: UserPreferenceSource,
+    private val customProviderFactory: Optional<CustomAiProviderFactory>,
 ) : AIProviderRegistry {
 
-    private val all: List<AIProvider> = listOf(NoAiProvider) + boundProviders
+    constructor(
+        boundProviders: Set<AIProvider>,
+        preferencesStore: UserPreferenceSource,
+    ) : this(boundProviders, preferencesStore, Optional.empty())
 
-    override fun providers(): List<AIProvider> = all
+    private val staticProviders: List<AIProvider> = listOf(NoAiProvider) + boundProviders
+    private val staticIds: Set<String> = staticProviders.map { it.providerId }.toSet()
+    private val cachedCustomProviders = ConcurrentHashMap<AiProviderProfile, AIProvider>()
 
-    override fun provider(id: String): AIProvider? = all.firstOrNull { it.providerId == id }
+    @Volatile
+    private var latestProfiles: List<AiProviderProfile> = emptyList()
+
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        syncScope.launch {
+            preferencesStore.preferences.collect { prefs ->
+                syncProfiles(prefs.ai.customProviders)
+            }
+        }
+    }
+
+    fun syncProfiles(profiles: List<AiProviderProfile>) {
+        latestProfiles = profiles
+        val activeSet = profiles.toSet()
+        cachedCustomProviders.keys.retainAll(activeSet)
+    }
+
+    override fun providers(): List<AIProvider> = buildProviderList(latestProfiles)
+
+    override fun provider(id: String): AIProvider? =
+        resolveProvider(id, latestProfiles)
 
     override suspend fun active(): AIProvider {
-        val selected = preferencesStore.preferences.first().ai.providerId
-        return provider(selected) ?: NoAiProvider
+        val ai = preferencesStore.preferences.first().ai
+        syncProfiles(ai.customProviders)
+        return resolveProvider(ai.providerId, ai.customProviders) ?: NoAiProvider
+    }
+
+    private fun buildProviderList(profiles: List<AiProviderProfile>): List<AIProvider> {
+        val factory = customProviderFactory.orElse(null) ?: return staticProviders
+        val custom = profiles
+            .asSequence()
+            .filter { it.id.isNotBlank() && it.id !in staticIds }
+            .distinctBy { it.id }
+            .map { profile -> cachedCustomProviders.getOrPut(profile) { factory.create(profile) } }
+            .toList()
+        return staticProviders + custom
+    }
+
+    private fun resolveProvider(id: String, profiles: List<AiProviderProfile>): AIProvider? {
+        staticProviders.firstOrNull { it.providerId == id }?.let { return it }
+        val factory = customProviderFactory.orElse(null) ?: return null
+        val profile = profiles.firstOrNull { it.id == id } ?: return null
+        return cachedCustomProviders.getOrPut(profile) { factory.create(profile) }
     }
 }
 

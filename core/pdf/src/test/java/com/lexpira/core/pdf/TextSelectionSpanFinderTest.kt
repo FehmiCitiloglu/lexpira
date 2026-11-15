@@ -100,4 +100,15 @@ class TextSelectionSpanFinderTest {
         assertEquals("The Lean", needles!!.first)
         assertEquals("work works", needles.second)
     }
+
+    @Test
+    fun `locateOccurrence matches cleaned ligature text against raw broken PDF page text`() {
+        val rawPage = "The markets are diverse: a toy company,\na consulting )rm, and an e\uFB03cient plant."
+        val hit = TextSelectionSpanFinder.locateOccurrence(
+            pageText = rawPage,
+            query = "a consulting firm, and an efficient plant.",
+        )
+        assertNotNull(hit)
+        assertEquals("a consulting )rm, and an e\uFB03cient plant.", rawPage.substring(hit!!.start, hit.end))
+    }
 }

@@ -19,7 +19,7 @@ object MarkdownExporter {
 
     fun export(bundle: ResearchExportBundle): String {
         val out = StringBuilder()
-        out.appendLine("# Lexpira Research Export")
+        out.appendLine("# Tomevo Research Export")
 
         out.appendLine()
         out.appendLine("## Summary")

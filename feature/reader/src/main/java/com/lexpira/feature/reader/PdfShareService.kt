@@ -37,7 +37,7 @@ class PdfShareService @Inject constructor(@ApplicationContext private val contex
             val source = documents.resolveSource(DocumentId(id)).getOrNull() ?: error("Source unavailable")
             val sourceUri = when (source) { is DocumentSource.LocalCopy -> Uri.fromFile(File(source.absolutePath)); is DocumentSource.ReferencedUri -> Uri.parse(source.uri) }
             fun output(): Pair<File, Uri> {
-                val file = File(dir, "lexpira-${UUID.randomUUID()}.pdf").also { created += it }
+                val file = File(dir, "tomevo-${UUID.randomUUID()}.pdf").also { created += it }
                 return file to FileProvider.getUriForFile(context, "${context.packageName}.shared-pdfs", file)
             }
             val (copy, copyUri) = output()

@@ -41,6 +41,7 @@ dependencies {
     api(libs.ink.authoring)
     api(libs.ink.rendering)
     implementation(libs.ink.storage)
+    implementation(libs.input.motionprediction)
     implementation(libs.coroutines.core)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

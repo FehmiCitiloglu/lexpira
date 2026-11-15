@@ -2,6 +2,7 @@ package com.lexpira.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lexpira.core.common.preferences.AppLanguage
 import com.lexpira.core.common.preferences.UserPreferences
 import com.lexpira.core.common.preferences.UserPreferencesStore
 import com.lexpira.core.document.ReadingAppearance
@@ -30,6 +31,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setHoverPreviewEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesStore.setHoverPreviewEnabled(enabled) }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch { preferencesStore.setAppLanguage(language) }
     }
 
     companion object {

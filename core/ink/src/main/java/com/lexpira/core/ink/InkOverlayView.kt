@@ -2,12 +2,19 @@ package com.lexpira.core.ink
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.widget.FrameLayout
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
+import androidx.input.motionprediction.MotionEventPredictor
 import java.util.UUID
+import kotlin.math.hypot
 
 /**
  * The annotation surface: hosts androidx.ink's low-latency authoring view for wet ink
@@ -49,11 +56,13 @@ class InkOverlayView private constructor(
         fun onStrokeCommitted(stroke: InkStroke, inkRender: androidx.ink.strokes.Stroke?)
         fun onStrokesEraseRequested(strokeIds: List<String>)
         fun onLassoSelection(lassoPagePoints: List<InkPagePoint>, strokeIds: List<String>)
+        fun onSelectionDragged(pageIndex: Int, pageDx: Float, pageDy: Float) {}
     }
 
     var listener: Listener? = null
     var coordinateBridge: InkCoordinateBridge? = null
     var pageTransformsProvider: (Int) -> InkAffineTransform? = { null }
+    var onSelectionScreenBoundsChanged: ((RectF?) -> Unit)? = null
 
     private var mode: InkToolStateMachine.InkMode = InkToolStateMachine.InkMode.WRITE
     var brushSpec: BrushSpec = BuiltInBrushPresets.BALLPOINT
@@ -81,8 +90,14 @@ class InkOverlayView private constructor(
     var strokeIdFactory: () -> String = { UUID.randomUUID().toString() }
 
     private val stateMachine = InkToolStateMachine(InkToolStateMachine.InkMode.WRITE)
+    private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+    private val motionPredictor: MotionEventPredictor? by lazy(LazyThreadSafetyMode.NONE) {
+        runCatching { MotionEventPredictor.newInstance(this) }.getOrNull()
+    }
 
     private var currentStrokes: List<InkStroke> = emptyList()
+    private var pageTransformsSnapshot: Map<Int, InkAffineTransform> = emptyMap()
+    private var selectedStrokeIds: Set<String> = emptySet()
     private var submitVersion: Long = 0L
     // In-flight strokes while pen/finger is down, keyed by MotionEvent pointerId.
     private val activePointerStrokes = HashMap<Int, ActiveStroke>()
@@ -90,10 +105,76 @@ class InkOverlayView private constructor(
     // keyed by InProgressStrokeId so rapid subsequent strokes on pointerId=0 never evict them.
     private val pendingFinishStrokes = HashMap<InProgressStrokeId, ActiveStroke>()
     private val lassoPoints = ArrayList<InkPagePoint>(256)
+    private val lassoScreenPoints = ArrayList<InkPagePoint>(256)
     private var lassoPageIndex: Int = -1
+    private var lassoTransform: InkAffineTransform? = null
     private var erasingPointerId: Int = -1
     private var lastErasePageIndex: Int = -1
     private var lastErasePagePoint: InkPagePoint? = null
+    private var eraserCursorViewPos: InkPagePoint? = null
+    private var isDraggingSelection = false
+    private var dragSelectionPointerId: Int = -1
+    private var dragSelectionPageIndex: Int = -1
+    private var dragStartViewX: Float = 0f
+    private var dragStartViewY: Float = 0f
+    private var dragCurrentDx: Float = 0f
+    private var dragCurrentDy: Float = 0f
+    private val selectionBaseViewRect = RectF()
+    private val selectionDrawRect = RectF()
+    private val lassoPath = Path()
+    private val lassoFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x162563EB
+    }
+    private val lassoHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 5f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = 0xB3FFFFFF.toInt()
+    }
+    private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.2f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = 0xFF1D4ED8.toInt()
+        pathEffect = DashPathEffect(floatArrayOf(9f * density, 6f * density), 0f)
+    }
+    private val selectionBoxHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4f * density
+        color = 0xCCFFFFFF.toInt()
+    }
+    private val selectionBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+        color = 0xFF1D4ED8.toInt()
+        pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
+    }
+    private val selectionHandleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFFFFFFFF.toInt()
+    }
+    private val selectionHandleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+        color = 0xFF1D4ED8.toInt()
+    }
+    private val eraserCursorHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f * density
+        color = 0xD0FFFFFF.toInt()
+    }
+    private val eraserCursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+        color = 0xFFDC2626.toInt()
+    }
+    private val eraserCursorFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x1FDC2626
+    }
 
     private class ActiveStroke(
         val inkStrokeId: InProgressStrokeId,
@@ -102,6 +183,7 @@ class InkOverlayView private constructor(
         val startTimeMillis: Long,
         val spec: BrushSpec,
         val samples: ArrayList<StylusSample>,
+        var cachedTransform: InkAffineTransform? = null,
     )
 
     private val onStrokesFinished: (Map<InProgressStrokeId, androidx.ink.strokes.Stroke?>) -> Unit = { finished ->
@@ -125,7 +207,7 @@ class InkOverlayView private constructor(
                         brushPresetId = recorder.spec.presetId,
                         style = recorder.spec.toStyle(),
                         samples = recorder.samples,
-                        bounds = InkPageRect.of(recorder.samples.map { InkPagePoint(it.x, it.y) }),
+                        bounds = boundsOfSamples(recorder.samples),
                         zOrder = nextZOrder(),
                         createdAt = now,
                         updatedAt = now,
@@ -155,27 +237,66 @@ class InkOverlayView private constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         wetSurface.setFinishedListener(onStrokesFinished)
+        wetSurface.eagerInit()
     }
 
     /** Pushes the current committed strokes (for rendering, erase hit-testing, lasso). */
     fun submitStrokes(strokes: List<InkStroke>, transforms: Map<Int, InkAffineTransform>) {
         submitVersion++
         currentStrokes = strokes
+        pageTransformsSnapshot = transforms
         val maxExistingZ = strokes.maxOfOrNull { it.zOrder } ?: -1
         if (maxExistingZ >= zOrderCounter) {
             zOrderCounter = maxExistingZ + 1
         }
         completedView.submit(strokes, transforms)
+        recomputeSelectionScreenBounds()
+    }
+
+    /** Fast pan/zoom/scroll path updating only page transforms without re-sorting strokes. */
+    fun updateTransforms(transforms: Map<Int, InkAffineTransform>) {
+        if (transforms == pageTransformsSnapshot) return
+        pageTransformsSnapshot = transforms
+        completedView.updateTransforms(transforms)
+        recomputeSelectionScreenBounds()
+    }
+
+    /** Updates the highlighted lasso selection box and clears stale drag previews. */
+    fun setSelectedStrokeIds(strokeIds: Set<String>) {
+        if (selectedStrokeIds == strokeIds && !isDraggingSelection) return
+        selectedStrokeIds = strokeIds
+        isDraggingSelection = false
+        dragSelectionPointerId = -1
+        dragSelectionPageIndex = -1
+        dragCurrentDx = 0f
+        dragCurrentDy = 0f
+        completedView.setDragPreviewOffset(emptySet(), 0f, 0f)
+        recomputeSelectionScreenBounds()
+        invalidate()
     }
 
     /** Switches tool mode (Write / Erase / Lasso / Read). */
     fun setMode(newMode: InkToolStateMachine.InkMode) {
         if (mode == newMode) return
+        val previousMode = mode
         mode = newMode
         stateMachine.onEvent(InkToolStateMachine.Event.ModeChanged(newMode))
+        if (previousMode == InkToolStateMachine.InkMode.WRITE && newMode != InkToolStateMachine.InkMode.WRITE) {
+            wetSurface.requestHandoff()
+        }
+        if (newMode != InkToolStateMachine.InkMode.READ) {
+            wetSurface.eagerInit()
+        }
         if (newMode != InkToolStateMachine.InkMode.LASSO) {
             lassoPoints.clear()
+            lassoScreenPoints.clear()
             lassoPageIndex = -1
+            lassoTransform = null
+            endSelectionDragPreview()
+        }
+        if (newMode != InkToolStateMachine.InkMode.ERASE && eraserCursorViewPos != null) {
+            eraserCursorViewPos = null
+            invalidate()
         }
         if (newMode == InkToolStateMachine.InkMode.READ) {
             cancelActiveWork()
@@ -188,15 +309,23 @@ class InkOverlayView private constructor(
         wetSurface.cancelUnfinishedStrokes()
         activePointerStrokes.clear()
         lassoPoints.clear()
+        lassoScreenPoints.clear()
         lassoPageIndex = -1
+        lassoTransform = null
+        endSelectionDragPreview()
         erasingPointerId = -1
         activeFingerPointerId = -1
+        if (eraserCursorViewPos != null) {
+            eraserCursorViewPos = null
+        }
         resetEraseTracking()
+        invalidate()
         stateMachine.onEvent(InkToolStateMachine.Event.Cancel)
     }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean {
         onHoverMotionEvent?.invoke(event)
+        updateEraserHoverCursor(event)
         // Never consume hover: the reader's hover-to-word pipeline needs it.
         return false
     }
@@ -207,6 +336,7 @@ class InkOverlayView private constructor(
             MotionEvent.ACTION_HOVER_MOVE,
             MotionEvent.ACTION_HOVER_EXIT -> {
                 onHoverMotionEvent?.invoke(event)
+                updateEraserHoverCursor(event)
                 return false
             }
             MotionEvent.ACTION_SCROLL -> return false
@@ -216,6 +346,7 @@ class InkOverlayView private constructor(
 
     override fun onHoverEvent(event: MotionEvent): Boolean {
         onHoverMotionEvent?.invoke(event)
+        updateEraserHoverCursor(event)
         // Never consume hover: the reader's hover-to-word pipeline needs it.
         return false
     }
@@ -224,7 +355,12 @@ class InkOverlayView private constructor(
      * The overlay owns raw input: child views render only and must never double-handle
      * events that we forward explicitly to the authoring surface.
      */
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean = onTouchEvent(event)
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (mode == InkToolStateMachine.InkMode.WRITE && activePointerStrokes.size <= 1) {
+            runCatching { motionPredictor?.record(event) }
+        }
+        return onTouchEvent(event)
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -245,6 +381,13 @@ class InkOverlayView private constructor(
                 if (action == MotionEvent.ACTION_DOWN) {
                     activeFingerPointerId = -1
                 }
+                val vx = event.getX(pointerIndex)
+                val vy = event.getY(pointerIndex)
+                val hitSelectionBox = mode == InkToolStateMachine.InkMode.LASSO &&
+                    selectedStrokeIds.isNotEmpty() &&
+                    event.pointerCount == 1 &&
+                    !selectionBaseViewRect.isEmpty &&
+                    selectionBaseViewRect.contains(vx, vy)
                 if (isPenTool) {
                     if (activeFingerPointerId != -1) {
                         cancelActiveWork()
@@ -253,9 +396,15 @@ class InkOverlayView private constructor(
                         erasingPointerId = pointerId
                         beginEraseAt(event, pointerIndex)
                         true
+                    } else if (hitSelectionBox && !isEraserTip(event, pointerIndex)) {
+                        startSelectionDrag(pointerId, vx, vy)
+                        true
                     } else {
                         onPenDown(event, pointerIndex, pointerId, tool)
                     }
+                } else if (hitSelectionBox && activePointerStrokes.isEmpty() && erasingPointerId == -1) {
+                    startSelectionDrag(pointerId, vx, vy)
+                    true
                 } else if (isFingerDrawCandidate && event.pointerCount == 1 && activePointerStrokes.isEmpty() && erasingPointerId == -1) {
                     val accepted = onPenDown(event, pointerIndex, pointerId, tool)
                     if (accepted) {
@@ -263,13 +412,13 @@ class InkOverlayView private constructor(
                     }
                     accepted
                 } else {
-                    if (activeFingerPointerId != -1 && event.pointerCount > 1) {
+                    if ((activeFingerPointerId != -1 || dragSelectionPointerId != -1) && event.pointerCount > 1) {
                         // Second finger arrived (pinch/two-finger pan): hand gesture back to PdfView.
                         cancelActiveWork()
                     }
                     // Palm/finger: swallowed while stylus owns the gesture, otherwise
                     // left to the reader (scroll/zoom/select).
-                    activePointerStrokes.isNotEmpty() || erasingPointerId != -1
+                    activePointerStrokes.isNotEmpty() || erasingPointerId != -1 || isDraggingSelection
                 }
             }
 
@@ -281,6 +430,7 @@ class InkOverlayView private constructor(
                     val isStylusPtr = t == StylusSample.SampleToolType.STYLUS ||
                         event.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER
                     val ownsActiveWork = pid == activeFingerPointerId ||
+                        pid == dragSelectionPointerId ||
                         activePointerStrokes.containsKey(pid) ||
                         erasingPointerId == pid
                     if (isStylusPtr || ownsActiveWork) {
@@ -288,12 +438,13 @@ class InkOverlayView private constructor(
                         handled = true
                     }
                 }
-                handled || activePointerStrokes.isNotEmpty() || erasingPointerId != -1
+                handled || activePointerStrokes.isNotEmpty() || erasingPointerId != -1 || isDraggingSelection
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val ownsPointer = isPenTool ||
                     pointerId == activeFingerPointerId ||
+                    pointerId == dragSelectionPointerId ||
                     activePointerStrokes.containsKey(pointerId) ||
                     erasingPointerId == pointerId
                 if (ownsPointer) {
@@ -305,7 +456,7 @@ class InkOverlayView private constructor(
                     }
                     true
                 } else {
-                    activePointerStrokes.isNotEmpty() || erasingPointerId != -1
+                    activePointerStrokes.isNotEmpty() || erasingPointerId != -1 || isDraggingSelection
                 }
             }
 
@@ -337,7 +488,9 @@ class InkOverlayView private constructor(
                     ?: return false
                 stateMachine.onEvent(InkToolStateMachine.Event.PenDown)
                 lassoPoints.clear()
+                lassoScreenPoints.clear()
                 lassoPageIndex = pageIndex
+                lassoTransform = pageTransformsProvider(pageIndex)
                 appendLassoPoint(event, pointerIndex)
                 true
             }
@@ -351,10 +504,12 @@ class InkOverlayView private constructor(
                     wetSurface.finishStroke(event, pointerId, stale.inkStrokeId)
                 }
                 if (tool == StylusSample.SampleToolType.STYLUS) {
+                    requestUnbufferedDispatch(event)
                     wetSurface.view.requestUnbufferedDispatch(event)
                 }
                 stateMachine.onEvent(InkToolStateMachine.Event.PenDown)
-                val pageScale = pageTransformsProvider(pageIndex)?.scaleX?.takeIf { it.isFinite() && it > 0.1f } ?: 1f
+                val initialTransform = pageTransformsProvider(pageIndex)
+                val pageScale = initialTransform?.scaleX?.takeIf { it.isFinite() && it > 0.1f } ?: 1f
                 val scaledThickness = (brushSpec.thickness * pageScale).coerceIn(1f, 180f)
                 val wetColor = CompletedStrokesView.contrastAdjustedColor(brushSpec.colorArgb, darkAppearance)
                 val wetOpacity = if (darkAppearance && brushSpec.kind == InkToolKind.HIGHLIGHTER) {
@@ -376,6 +531,7 @@ class InkOverlayView private constructor(
                     startTimeMillis = event.eventTime,
                     spec = brushSpec,
                     samples = ArrayList(128),
+                    cachedTransform = initialTransform,
                 )
                 recordSamples(recorder, event, pointerIndex)
                 activePointerStrokes[pointerId] = recorder
@@ -389,11 +545,16 @@ class InkOverlayView private constructor(
     private fun onPenMove(event: MotionEvent, pointerIndex: Int, pointerId: Int, tool: StylusSample.SampleToolType) {
         val isEraser = isEraserTip(event, pointerIndex) || mode == InkToolStateMachine.InkMode.ERASE
         when {
+            isDraggingSelection && dragSelectionPointerId == pointerId -> {
+                updateSelectionDrag(event.getX(pointerIndex), event.getY(pointerIndex))
+            }
+
             erasingPointerId == pointerId -> eraseMoveTo(event, pointerIndex)
 
             activePointerStrokes.containsKey(pointerId) -> {
                 val recorder = activePointerStrokes[pointerId] ?: return
-                wetSurface.addToStroke(event, pointerId, recorder.inkStrokeId)
+                val predicted = runCatching { motionPredictor?.predict() }.getOrNull()
+                wetSurface.addToStroke(event, pointerId, recorder.inkStrokeId, predicted)
                 recordSamples(recorder, event, pointerIndex)
             }
 
@@ -410,10 +571,17 @@ class InkOverlayView private constructor(
 
     private fun onPenUp(event: MotionEvent, pointerIndex: Int, pointerId: Int) {
         when {
+            isDraggingSelection && dragSelectionPointerId == pointerId -> {
+                finishSelectionDrag()
+                stateMachine.onEvent(InkToolStateMachine.Event.PenUp)
+            }
+
             erasingPointerId == pointerId -> {
                 eraseMoveTo(event, pointerIndex)
                 erasingPointerId = -1
+                eraserCursorViewPos = null
                 resetEraseTracking()
+                invalidate()
                 stateMachine.onEvent(InkToolStateMachine.Event.PenUp)
             }
 
@@ -439,14 +607,21 @@ class InkOverlayView private constructor(
         activePointerStrokes.remove(pointerId)?.let { recorder ->
             wetSurface.cancelStroke(recorder.inkStrokeId, event)
         }
+        if (dragSelectionPointerId == pointerId) {
+            endSelectionDragPreview()
+        }
         if (erasingPointerId == pointerId) {
             erasingPointerId = -1
+            eraserCursorViewPos = null
             resetEraseTracking()
         }
         if (mode == InkToolStateMachine.InkMode.LASSO) {
             lassoPoints.clear()
+            lassoScreenPoints.clear()
             lassoPageIndex = -1
+            lassoTransform = null
         }
+        invalidate()
         stateMachine.onEvent(InkToolStateMachine.Event.Cancel)
     }
 
@@ -456,10 +631,15 @@ class InkOverlayView private constructor(
         }
         activePointerStrokes.clear()
         lassoPoints.clear()
+        lassoScreenPoints.clear()
         lassoPageIndex = -1
+        lassoTransform = null
+        endSelectionDragPreview()
         erasingPointerId = -1
         activeFingerPointerId = -1
+        eraserCursorViewPos = null
         resetEraseTracking()
+        invalidate()
         stateMachine.onEvent(InkToolStateMachine.Event.Cancel)
     }
 
@@ -473,15 +653,26 @@ class InkOverlayView private constructor(
             }
             recorder.samples += sampleOf(page, event, pointerIndex, elapsed, historyIndex, historical)
         }
+        val t = recorder.cachedTransform ?: pageTransformsProvider(recorder.pageIndex)?.also {
+            recorder.cachedTransform = it
+        }
         for (h in 0 until event.historySize) {
-            val page = viewportToPageFor(
-                recorder.pageIndex,
-                event.getHistoricalX(pointerIndex, h),
-                event.getHistoricalY(pointerIndex, h),
-            ) ?: continue
+            val vx = event.getHistoricalX(pointerIndex, h)
+            val vy = event.getHistoricalY(pointerIndex, h)
+            val page = if (t != null) {
+                InkPagePoint((vx - t.translateX) / t.scaleX, (vy - t.translateY) / t.scaleY)
+            } else {
+                viewportToPageFor(recorder.pageIndex, vx, vy) ?: continue
+            }
             appendSample(page, event.getHistoricalEventTime(h) - start, h, historical = true)
         }
-        val page = viewportToPageFor(recorder.pageIndex, event.getX(pointerIndex), event.getY(pointerIndex)) ?: return
+        val curVx = event.getX(pointerIndex)
+        val curVy = event.getY(pointerIndex)
+        val page = if (t != null) {
+            InkPagePoint((curVx - t.translateX) / t.scaleX, (curVy - t.translateY) / t.scaleY)
+        } else {
+            viewportToPageFor(recorder.pageIndex, curVx, curVy) ?: return
+        }
         appendSample(page, event.eventTime - start, -1, historical = false)
     }
 
@@ -563,18 +754,41 @@ class InkOverlayView private constructor(
 
     private fun appendLassoPoint(event: MotionEvent, pointerIndex: Int) {
         val targetPage = lassoPageIndex.takeIf { it >= 0 } ?: return
+        val t = lassoTransform ?: pageTransformsProvider(targetPage)?.also { lassoTransform = it }
+        var added = false
         for (h in 0 until event.historySize) {
-            val pt = viewportToPageFor(targetPage, event.getHistoricalX(pointerIndex, h), event.getHistoricalY(pointerIndex, h))
-                ?: continue
-            if (lassoPoints.isEmpty() || lassoPoints.last() != pt) lassoPoints.add(pt)
+            val vx = event.getHistoricalX(pointerIndex, h)
+            val vy = event.getHistoricalY(pointerIndex, h)
+            val pt = if (t != null) {
+                InkPagePoint((vx - t.translateX) / t.scaleX, (vy - t.translateY) / t.scaleY)
+            } else {
+                viewportToPageFor(targetPage, vx, vy) ?: continue
+            }
+            if (lassoPoints.isEmpty() || lassoPoints.last() != pt) {
+                lassoPoints.add(pt)
+                lassoScreenPoints.add(InkPagePoint(vx, vy))
+                added = true
+            }
         }
-        val page = viewportToPageFor(targetPage, event.getX(pointerIndex), event.getY(pointerIndex)) ?: return
-        if (lassoPoints.isEmpty() || lassoPoints.last() != page) lassoPoints.add(page)
+        val vx = event.getX(pointerIndex)
+        val vy = event.getY(pointerIndex)
+        val page = if (t != null) {
+            InkPagePoint((vx - t.translateX) / t.scaleX, (vy - t.translateY) / t.scaleY)
+        } else {
+            viewportToPageFor(targetPage, vx, vy) ?: return
+        }
+        if (lassoPoints.isEmpty() || lassoPoints.last() != page) {
+            lassoPoints.add(page)
+            lassoScreenPoints.add(InkPagePoint(vx, vy))
+            added = true
+        }
+        if (added) invalidate()
     }
 
     private fun closeLasso() {
         val targetPage = lassoPageIndex
         lassoPageIndex = -1
+        lassoTransform = null
         if (lassoPoints.size >= 3) {
             val candidates = if (targetPage >= 0) {
                 currentStrokes.filter { it.pageIndex == targetPage }
@@ -585,11 +799,17 @@ class InkOverlayView private constructor(
             listener?.onLassoSelection(lassoPoints.toList(), selection.map { it.id })
         }
         lassoPoints.clear()
+        lassoScreenPoints.clear()
+        invalidate()
     }
 
     private fun beginEraseAt(event: MotionEvent, pointerIndex: Int) {
         resetEraseTracking()
-        eraseAt(event.getX(pointerIndex), event.getY(pointerIndex))
+        val vx = event.getX(pointerIndex)
+        val vy = event.getY(pointerIndex)
+        eraserCursorViewPos = InkPagePoint(vx, vy)
+        eraseAt(vx, vy)
+        invalidate()
     }
 
     private fun eraseMoveTo(event: MotionEvent, pointerIndex: Int) {
@@ -601,8 +821,12 @@ class InkOverlayView private constructor(
                 hitSet,
             )
         }
-        collectEraseHitsAt(event.getX(pointerIndex), event.getY(pointerIndex), hitSet)
+        val vx = event.getX(pointerIndex)
+        val vy = event.getY(pointerIndex)
+        eraserCursorViewPos = InkPagePoint(vx, vy)
+        collectEraseHitsAt(vx, vy, hitSet)
         commitErasedHits(hitSet)
+        invalidate()
     }
 
     private fun eraseAt(viewX: Float, viewY: Float) {
@@ -669,8 +893,205 @@ class InkOverlayView private constructor(
     private var zOrderCounter = 0
     private fun nextZOrder(): Int = zOrderCounter++
 
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        drawSelectionFrame(canvas)
+        drawLassoTrail(canvas)
+        drawEraserCursor(canvas)
+    }
+
+    private fun drawLassoTrail(canvas: Canvas) {
+        if (lassoScreenPoints.size < 2) return
+        lassoPath.rewind()
+        lassoPath.moveTo(lassoScreenPoints[0].x, lassoScreenPoints[0].y)
+        for (i in 1 until lassoScreenPoints.size) {
+            lassoPath.lineTo(lassoScreenPoints[i].x, lassoScreenPoints[i].y)
+        }
+        if (darkAppearance) {
+            lassoPaint.color = 0xFF60A5FA.toInt()
+            lassoHaloPaint.color = 0x800F172A.toInt()
+            lassoFillPaint.color = 0x2260A5FA
+        } else {
+            lassoPaint.color = 0xFF1D4ED8.toInt()
+            lassoHaloPaint.color = 0xB3FFFFFF.toInt()
+            lassoFillPaint.color = 0x162563EB
+        }
+        canvas.drawPath(lassoPath, lassoFillPaint)
+        canvas.drawPath(lassoPath, lassoHaloPaint)
+        canvas.drawPath(lassoPath, lassoPaint)
+    }
+
+    private fun drawSelectionFrame(canvas: Canvas) {
+        if (selectedStrokeIds.isEmpty() || selectionBaseViewRect.isEmpty) return
+        selectionDrawRect.set(selectionBaseViewRect)
+        selectionDrawRect.offset(dragCurrentDx, dragCurrentDy)
+        val cornerRadius = 10f * density
+        if (darkAppearance) {
+            selectionBoxPaint.color = 0xFF60A5FA.toInt()
+            selectionBoxHaloPaint.color = 0x990F172A.toInt()
+            selectionHandleStrokePaint.color = 0xFF60A5FA.toInt()
+        } else {
+            selectionBoxPaint.color = 0xFF1D4ED8.toInt()
+            selectionBoxHaloPaint.color = 0xCCFFFFFF.toInt()
+            selectionHandleStrokePaint.color = 0xFF1D4ED8.toInt()
+        }
+        canvas.drawRoundRect(selectionDrawRect, cornerRadius, cornerRadius, selectionBoxHaloPaint)
+        canvas.drawRoundRect(selectionDrawRect, cornerRadius, cornerRadius, selectionBoxPaint)
+        val handleRadius = 4.2f * density
+        val corners = floatArrayOf(
+            selectionDrawRect.left, selectionDrawRect.top,
+            selectionDrawRect.right, selectionDrawRect.top,
+            selectionDrawRect.right, selectionDrawRect.bottom,
+            selectionDrawRect.left, selectionDrawRect.bottom,
+        )
+        var i = 0
+        while (i < corners.size) {
+            canvas.drawCircle(corners[i], corners[i + 1], handleRadius, selectionHandleFillPaint)
+            canvas.drawCircle(corners[i], corners[i + 1], handleRadius, selectionHandleStrokePaint)
+            i += 2
+        }
+    }
+
+    private fun drawEraserCursor(canvas: Canvas) {
+        val pos = eraserCursorViewPos ?: return
+        val r = eraseRadiusPx
+        canvas.drawCircle(pos.x, pos.y, r, eraserCursorFillPaint)
+        canvas.drawCircle(pos.x, pos.y, r, eraserCursorHaloPaint)
+        canvas.drawCircle(pos.x, pos.y, r, eraserCursorPaint)
+    }
+
+    private fun updateEraserHoverCursor(event: MotionEvent) {
+        val shouldShow = mode == InkToolStateMachine.InkMode.ERASE ||
+            (event.pointerCount > 0 && isEraserTip(event, 0))
+        if (!shouldShow) {
+            if (eraserCursorViewPos != null) {
+                eraserCursorViewPos = null
+                invalidate()
+            }
+            return
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER,
+            MotionEvent.ACTION_HOVER_MOVE -> {
+                eraserCursorViewPos = InkPagePoint(event.x, event.y)
+                invalidate()
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                if (erasingPointerId == -1 && eraserCursorViewPos != null) {
+                    eraserCursorViewPos = null
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    private fun recomputeSelectionScreenBounds() {
+        if (selectedStrokeIds.isEmpty()) {
+            if (!selectionBaseViewRect.isEmpty) {
+                selectionBaseViewRect.setEmpty()
+                dragSelectionPageIndex = -1
+                onSelectionScreenBoundsChanged?.invoke(null)
+            }
+            return
+        }
+        var pageIndex = -1
+        var minL = Float.POSITIVE_INFINITY
+        var minT = Float.POSITIVE_INFINITY
+        var maxR = Float.NEGATIVE_INFINITY
+        var maxB = Float.NEGATIVE_INFINITY
+        var maxPad = 0f
+        for (stroke in currentStrokes) {
+            if (stroke.id !in selectedStrokeIds) continue
+            if (pageIndex == -1) pageIndex = stroke.pageIndex
+            if (stroke.pageIndex != pageIndex) continue
+            if (stroke.bounds.left < minL) minL = stroke.bounds.left
+            if (stroke.bounds.top < minT) minT = stroke.bounds.top
+            if (stroke.bounds.right > maxR) maxR = stroke.bounds.right
+            if (stroke.bounds.bottom > maxB) maxB = stroke.bounds.bottom
+            if (stroke.style.baseThickness > maxPad) maxPad = stroke.style.baseThickness
+        }
+        val t = if (pageIndex >= 0) pageTransformsSnapshot[pageIndex] ?: pageTransformsProvider(pageIndex) else null
+        if (t == null || minL == Float.POSITIVE_INFINITY) {
+            selectionBaseViewRect.setEmpty()
+            dragSelectionPageIndex = -1
+            onSelectionScreenBoundsChanged?.invoke(null)
+            return
+        }
+        dragSelectionPageIndex = pageIndex
+        val viewPad = (maxPad * t.scaleX * 0.5f + 10f * density).coerceAtLeast(10f * density)
+        selectionBaseViewRect.set(
+            minL * t.scaleX + t.translateX - viewPad,
+            minT * t.scaleY + t.translateY - viewPad,
+            maxR * t.scaleX + t.translateX + viewPad,
+            maxB * t.scaleY + t.translateY + viewPad,
+        )
+        onSelectionScreenBoundsChanged?.invoke(RectF(selectionBaseViewRect))
+    }
+
+    private fun startSelectionDrag(pointerId: Int, vx: Float, vy: Float) {
+        isDraggingSelection = true
+        dragSelectionPointerId = pointerId
+        dragStartViewX = vx
+        dragStartViewY = vy
+        dragCurrentDx = 0f
+        dragCurrentDy = 0f
+        stateMachine.onEvent(InkToolStateMachine.Event.PenDown)
+    }
+
+    private fun updateSelectionDrag(vx: Float, vy: Float) {
+        dragCurrentDx = vx - dragStartViewX
+        dragCurrentDy = vy - dragStartViewY
+        completedView.setDragPreviewOffset(selectedStrokeIds, dragCurrentDx, dragCurrentDy)
+        invalidate()
+    }
+
+    private fun finishSelectionDrag() {
+        val movedDx = dragCurrentDx
+        val movedDy = dragCurrentDy
+        val pageIndex = dragSelectionPageIndex
+        endSelectionDragPreview()
+        if (pageIndex >= 0 && hypot(movedDx, movedDy) > 3f) {
+            val scaleX = pageTransformsSnapshot[pageIndex]?.scaleX
+                ?: pageTransformsProvider(pageIndex)?.scaleX
+                ?: 1f
+            val scaleY = pageTransformsSnapshot[pageIndex]?.scaleY
+                ?: pageTransformsProvider(pageIndex)?.scaleY
+                ?: scaleX
+            if (scaleX > 0.01f && scaleY > 0.01f) {
+                listener?.onSelectionDragged(pageIndex, movedDx / scaleX, movedDy / scaleY)
+            }
+        }
+    }
+
+    private fun endSelectionDragPreview() {
+        isDraggingSelection = false
+        dragSelectionPointerId = -1
+        dragCurrentDx = 0f
+        dragCurrentDy = 0f
+        completedView.setDragPreviewOffset(emptySet(), 0f, 0f)
+        invalidate()
+    }
+
+    private fun boundsOfSamples(samples: List<StylusSample>): InkPageRect {
+        if (samples.isEmpty()) return InkPageRect(0f, 0f, 0f, 0f)
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        for (i in samples.indices) {
+            val s = samples[i]
+            if (s.x < minX) minX = s.x
+            if (s.y < minY) minY = s.y
+            if (s.x > maxX) maxX = s.x
+            if (s.y > maxY) maxY = s.y
+        }
+        return InkPageRect(minX, minY, maxX, maxY)
+    }
+
     override fun onDetachedFromWindow() {
         wetSurface.setFinishedListener(null)
+        endSelectionDragPreview()
+        eraserCursorViewPos = null
         completedView.release()
         super.onDetachedFromWindow()
     }

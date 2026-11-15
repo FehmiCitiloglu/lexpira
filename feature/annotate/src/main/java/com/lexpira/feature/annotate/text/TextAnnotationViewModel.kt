@@ -36,6 +36,12 @@ import com.lexpira.core.annotation.repository.CommentThreadRepository
 import com.lexpira.core.annotation.repository.TagRepository
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.i18n.AnnotateStrings
+import com.lexpira.core.common.i18n.AppStrings
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.DefaultEnglishPreferenceSource
+import com.lexpira.core.common.preferences.UserPreferenceSource
+import com.lexpira.core.common.text.PdfTextCleaner
 import com.lexpira.core.document.DocumentId
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +71,21 @@ class TextAnnotationViewModel @Inject constructor(
     private val commentThreadRepository: CommentThreadRepository,
     private val tagRepository: TagRepository,
     private val timeProvider: TimeProvider,
+    private val preferencesSource: UserPreferenceSource,
 ) : ViewModel() {
+
+    constructor(
+        annotationRepository: AnnotationRepository,
+        commentThreadRepository: CommentThreadRepository,
+        tagRepository: TagRepository,
+        timeProvider: TimeProvider,
+    ) : this(
+        annotationRepository = annotationRepository,
+        commentThreadRepository = commentThreadRepository,
+        tagRepository = tagRepository,
+        timeProvider = timeProvider,
+        preferencesSource = DefaultEnglishPreferenceSource,
+    )
 
     /** A text selection captured from the PDF engine, with page-space geometry. */
     data class SelectionSnapshot(
@@ -88,6 +108,7 @@ class TextAnnotationViewModel @Inject constructor(
         val isExpandingSelection: Boolean = false,
         val activeThreadId: String? = null,
         val message: String? = null,
+        val messageActionIsNotebook: Boolean = false,
         val canUndo: Boolean = false,
         val canRedo: Boolean = false,
     ) {
@@ -113,6 +134,17 @@ class TextAnnotationViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var cachedStrings: AppStrings = AppStrings.en
+
+    init {
+        viewModelScope.launch {
+            preferencesSource.preferences.collect { prefs ->
+                cachedStrings = AppStrings.forLanguage(prefs.appLanguage)
+            }
+        }
+    }
 
     private val history = AnnotationHistoryManager()
     private val anchorBuilder = AnchorBuilder(
@@ -172,7 +204,7 @@ class TextAnnotationViewModel @Inject constructor(
         regions: List<SelectionRegion>,
         pageTextProvider: suspend (Int) -> String?,
     ) {
-        val trimmed = text.trim()
+        val trimmed = PdfTextCleaner.cleanExtractedText(text, preserveParagraphBreaks = true)
         val sortedRegions = regions.sortedBy { it.pageIndex }
         if (trimmed.isEmpty() || sortedRegions.isEmpty()) {
             clearSelection()
@@ -205,7 +237,10 @@ class TextAnnotationViewModel @Inject constructor(
                 val resolved = req.first.invoke()
                 if (token != selectionGeneration) break
                 if (resolved != null) {
-                    val trimmed = resolved.first.trim()
+                    val trimmed = PdfTextCleaner.cleanExtractedText(
+                        raw = resolved.first,
+                        preserveParagraphBreaks = true,
+                    )
                     val sorted = resolved.second.sortedBy { it.pageIndex }
                     if (trimmed.isNotEmpty() && sorted.isNotEmpty()) {
                         val snapshot = buildSelectionSnapshot(trimmed, sorted, req.second)
@@ -235,7 +270,10 @@ class TextAnnotationViewModel @Inject constructor(
             try {
                 val expanded = expandBlock(current)
                 if (token != selectionGeneration || expanded == null) return@launch
-                val trimmed = expanded.first.trim()
+                val trimmed = PdfTextCleaner.cleanExtractedText(
+                    raw = expanded.first,
+                    preserveParagraphBreaks = true,
+                )
                 val sorted = expanded.second.sortedBy { it.pageIndex }
                 if (trimmed.isEmpty() || sorted.isEmpty()) return@launch
                 val snapshot = buildSelectionSnapshot(trimmed, sorted, pageTextProvider)
@@ -256,22 +294,27 @@ class TextAnnotationViewModel @Inject constructor(
     ): SelectionSnapshot {
         val segments = withContext(Dispatchers.Default) {
             regions.map { region ->
-                val pageText = pageTextProvider(region.pageIndex) ?: trimmed
-                val start = pageText.indexOf(trimmed)
-                if (start >= 0) {
+                val rawPageText = pageTextProvider(region.pageIndex)
+                val pageText = rawPageText?.let {
+                    PdfTextCleaner.cleanExtractedText(it, preserveParagraphBreaks = true)
+                } ?: trimmed
+                val matchRange = PdfTextCleaner.locateMatchRange(pageText, trimmed)
+                if (matchRange != null) {
+                    val start = matchRange.first
+                    val end = matchRange.last + 1
                     SelectedPageSegment(
                         pageIndex = region.pageIndex,
                         pageText = pageText,
                         startOffset = start,
-                        endOffset = start + trimmed.length,
+                        endOffset = end,
                         quads = region.quads,
                         prefixText = pageText.substring(
                             (start - DocumentTextAnchor.CONTEXT_CHARS).coerceAtLeast(0),
                             start,
                         ),
                         suffixText = pageText.substring(
-                            start + trimmed.length,
-                            (start + trimmed.length + DocumentTextAnchor.CONTEXT_CHARS)
+                            end,
+                            (end + DocumentTextAnchor.CONTEXT_CHARS)
                                 .coerceAtMost(pageText.length),
                         ),
                     )
@@ -319,7 +362,7 @@ class TextAnnotationViewModel @Inject constructor(
             content = null,
             payload = AnnotationPayload.TextMark(semantic = semantic, colorArgbOverride = colorArgb),
             colorArgb = colorArgb ?: semantic.defaultArgb,
-            label = "Highlight",
+            labelSelector = { it.labelHighlight },
         )
     }
 
@@ -375,7 +418,7 @@ class TextAnnotationViewModel @Inject constructor(
             content = body,
             payload = AnnotationPayload.MarginNote(),
             colorArgb = colorArgb,
-            label = "Margin note",
+            labelSelector = { it.labelMarginNote },
         )
     }
 
@@ -392,7 +435,7 @@ class TextAnnotationViewModel @Inject constructor(
             content = body,
             payload = AnnotationPayload.ResearchNote(isAiGenerated = isAiGenerated, aiProvenance = aiProvenance),
             colorArgb = RESEARCH_NOTE_COLOR_ARGB,
-            label = "Research note",
+            labelSelector = { it.labelResearchNote },
             title = title,
             onDone = onDone,
         )
@@ -416,7 +459,12 @@ class TextAnnotationViewModel @Inject constructor(
     ) {
         val docId = documentId
         if (docId == null) {
-            _uiState.update { it.copy(message = "Could not save research note: document not loaded") }
+            _uiState.update {
+                it.copy(
+                    message = cachedStrings.annotate.cannotSaveNoteUnloaded,
+                    messageActionIsNotebook = false,
+                )
+            }
             onResult(false)
             return
         }
@@ -448,11 +496,13 @@ class TextAnnotationViewModel @Inject constructor(
             deletedAt = null,
         )
         viewModelScope.launch {
+            val savedMsg = preferencesSource.currentStrings().annotate.researchNoteSaved
             val saved = perform(CreateAnnotationCommand(annotationRepository, annotation)) {
                 _uiState.update { state ->
                     state.copy(
                         selection = if (clearActiveSelection) null else state.selection,
-                        message = "Research note saved",
+                        message = savedMsg,
+                        messageActionIsNotebook = true,
                     )
                 }
             }
@@ -502,7 +552,7 @@ class TextAnnotationViewModel @Inject constructor(
         content: String?,
         payload: AnnotationPayload,
         colorArgb: Long,
-        label: String = "Create annotation",
+        labelSelector: (AnnotateStrings) -> String = { it.labelCreateAnnotation },
         title: String? = null,
         onDone: (AnnotationId) -> Unit = {},
     ) {
@@ -527,8 +577,15 @@ class TextAnnotationViewModel @Inject constructor(
             deletedAt = null,
         )
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings().annotate
             perform(CreateAnnotationCommand(annotationRepository, annotation)) {
-                _uiState.update { it.copy(selection = null, message = "$label saved") }
+                _uiState.update {
+                    it.copy(
+                        selection = null,
+                        message = strings.savedLabel(labelSelector(strings)),
+                        messageActionIsNotebook = type == AnnotationType.RESEARCH_REFERENCE,
+                    )
+                }
                 onDone(annotation.id)
             }
         }
@@ -552,9 +609,10 @@ class TextAnnotationViewModel @Inject constructor(
         val thread = _uiState.value.threads.firstOrNull { it.id.value == threadId } ?: return
         val parent = thread.comments.lastOrNull { it.status == CommentStatus.ACTIVE } ?: thread.comments.first()
         viewModelScope.launch {
+            val replyLabel = preferencesSource.currentStrings().annotate.labelReply
             perform(
                 object : AnnotationCommand {
-                    override val label = "Reply"
+                    override val label = replyLabel
                     override suspend fun execute(): AppResult<Unit> =
                         when (val result = commentThreadRepository.reply(thread.id.value, parent.id, body, timeProvider.nowMillis())) {
                             is AppResult.Ok -> AppResult.Ok(Unit)
@@ -621,7 +679,10 @@ class TextAnnotationViewModel @Inject constructor(
         viewModelScope.launch {
             when (val result = tagRepository.create(name, null, timeProvider.nowMillis())) {
                 is AppResult.Ok -> onDone(result.value)
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not create tag") }
+                is AppResult.Err -> {
+                    val msg = preferencesSource.currentStrings().annotate.couldNotCreateTag
+                    _uiState.update { it.copy(message = msg, messageActionIsNotebook = false) }
+                }
             }
         }
     }
@@ -629,10 +690,11 @@ class TextAnnotationViewModel @Inject constructor(
     // ---- delete / re-anchor ----------------------------------------------------
 
     fun deleteAnnotation(annotation: Annotation) {
-        val msg = if (annotation.type.isTextMark) "Highlight removed" else "Note deleted"
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings().annotate
+            val msg = if (annotation.type.isTextMark) strings.highlightRemoved else strings.noteDeleted
             perform(DeleteAnnotationCommand(annotationRepository, annotation)) {
-                _uiState.update { it.copy(message = msg) }
+                _uiState.update { it.copy(message = msg, messageActionIsNotebook = false) }
             }
         }
     }
@@ -653,8 +715,15 @@ class TextAnnotationViewModel @Inject constructor(
             updatedAt = now,
         )
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            val semanticLabel = strings.highlightSemanticLabel(semantic.name, semantic.defaultLabel)
             perform(ChangeHighlightColorCommand(annotationRepository, annotation, updated)) {
-                _uiState.update { it.copy(message = "${semantic.defaultLabel} highlight updated") }
+                _uiState.update {
+                    it.copy(
+                        message = strings.annotate.highlightUpdated(semanticLabel),
+                        messageActionIsNotebook = false,
+                    )
+                }
             }
         }
     }
@@ -679,22 +748,24 @@ class TextAnnotationViewModel @Inject constructor(
                 DeleteAnnotationCommand(annotationRepository, mark)
             }
         }
-        val command: AnnotationCommand = if (commands.size == 1) {
-            commands.single()
-        } else {
-            CompositeAnnotationCommand("Remove highlights", commands)
-        }
-        val feedback = if (removable.all { it.type == AnnotationType.RESEARCH_REFERENCE }) {
-            "Research note highlight removed"
-        } else {
-            "Highlight color removed"
-        }
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings().annotate
+            val command: AnnotationCommand = if (commands.size == 1) {
+                commands.single()
+            } else {
+                CompositeAnnotationCommand(strings.removeHighlightsCmd, commands)
+            }
+            val feedback = if (removable.all { it.type == AnnotationType.RESEARCH_REFERENCE }) {
+                strings.researchNoteHighlightRemoved
+            } else {
+                strings.highlightColorRemoved
+            }
             perform(command) {
                 _uiState.update { state ->
                     state.copy(
                         selection = if (clearActiveSelection) null else state.selection,
                         message = feedback,
+                        messageActionIsNotebook = false,
                     )
                 }
             }
@@ -710,6 +781,7 @@ class TextAnnotationViewModel @Inject constructor(
         val selection = _uiState.value.selection ?: return
         val newAnchor = selection.anchor ?: return
         viewModelScope.launch {
+            val msg = preferencesSource.currentStrings().annotate.noteReAnchored
             perform(
                 MoveOrReanchorNoteCommand(
                     repository = annotationRepository,
@@ -718,7 +790,7 @@ class TextAnnotationViewModel @Inject constructor(
                     afterAnchors = listOf(newAnchor),
                 )
             ) {
-                _uiState.update { it.copy(message = "Note re-anchored", selection = null) }
+                _uiState.update { it.copy(message = msg, messageActionIsNotebook = false, selection = null) }
             }
         }
     }
@@ -727,20 +799,36 @@ class TextAnnotationViewModel @Inject constructor(
 
     fun undo() {
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings().annotate
             val done = history.undo()
-            _uiState.update { it.copy(message = if (done) "Undone" else "Nothing to undo", canUndo = history.canUndo.value, canRedo = history.canRedo.value) }
+            _uiState.update {
+                it.copy(
+                    message = if (done) strings.undone else strings.nothingToUndo,
+                    messageActionIsNotebook = false,
+                    canUndo = history.canUndo.value,
+                    canRedo = history.canRedo.value,
+                )
+            }
         }
     }
 
     fun redo() {
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings().annotate
             val done = history.redo()
-            _uiState.update { it.copy(message = if (done) "Redone" else "Nothing to redo", canUndo = history.canUndo.value, canRedo = history.canRedo.value) }
+            _uiState.update {
+                it.copy(
+                    message = if (done) strings.redone else strings.nothingToRedo,
+                    messageActionIsNotebook = false,
+                    canUndo = history.canUndo.value,
+                    canRedo = history.canRedo.value,
+                )
+            }
         }
     }
 
     fun clearMessage() {
-        _uiState.update { it.copy(message = null) }
+        _uiState.update { it.copy(message = null, messageActionIsNotebook = false) }
     }
 
     private suspend fun perform(command: AnnotationCommand, onSuccess: suspend () -> Unit = {}): Boolean {
@@ -748,8 +836,12 @@ class TextAnnotationViewModel @Inject constructor(
         if (result.isSuccess) {
             onSuccess()
         } else {
+            val fallback = preferencesSource.currentStrings().annotate.operationFailed
             _uiState.update {
-                it.copy(message = result.exceptionOrNull()?.message ?: "Operation failed")
+                it.copy(
+                    message = result.exceptionOrNull()?.message ?: fallback,
+                    messageActionIsNotebook = false,
+                )
             }
         }
         _uiState.update {

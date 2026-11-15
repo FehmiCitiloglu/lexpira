@@ -79,8 +79,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lexpira.core.annotation.model.AnnotationType
 import com.lexpira.core.annotation.model.NoteType
 import com.lexpira.core.annotation.model.ResearchSortOrder
+import com.lexpira.core.designsystem.LocalAppStrings
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 /**
  * Cross-document research notebook.
@@ -110,6 +112,7 @@ fun ResearchNotebookScreen(
     viewModel: ResearchNotebookViewModel = hiltViewModel(),
     onEditNote: (annotationId: String) -> Unit = {},
 ) {
+    val strings = LocalAppStrings.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showFilters by rememberSaveable { mutableStateOf(false) }
@@ -129,7 +132,7 @@ fun ResearchNotebookScreen(
         val message = state.message ?: return@LaunchedEffect
         val result = snackbarHostState.showSnackbar(
             message = message,
-            actionLabel = if (state.pendingUndo != null) "Undo" else null,
+            actionLabel = if (state.pendingUndo != null) strings.common.undo else null,
             withDismissAction = true,
         )
         if (result == SnackbarResult.ActionPerformed) viewModel.undoDelete()
@@ -139,13 +142,13 @@ fun ResearchNotebookScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Research notebook") },
+                title = { Text(strings.research.notebookTitle) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "Back" },
+                            .semantics { contentDescription = strings.common.back },
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     }
@@ -155,7 +158,7 @@ fun ResearchNotebookScreen(
                         onClick = { showFilters = true },
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "Open filters" },
+                            .semantics { contentDescription = strings.research.openFiltersDesc },
                     ) {
                         Icon(Icons.Default.FilterList, contentDescription = null)
                     }
@@ -163,7 +166,7 @@ fun ResearchNotebookScreen(
                         onClick = { showExport = true },
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "Export and backup" },
+                            .semantics { contentDescription = strings.research.exportBackupDesc },
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null)
                     }
@@ -218,7 +221,7 @@ fun ResearchNotebookScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                "Select a note to see its source quote and actions",
+                                strings.research.selectNotePlaceholder,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
@@ -290,13 +293,14 @@ private fun NotebookListPane(
     onOpenFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     val listState = rememberLazyListState()
     Column(modifier = modifier.padding(horizontal = 12.dp)) {
         OutlinedTextField(
             value = state.query,
             onValueChange = onQueryChange,
             singleLine = true,
-            label = { Text("Search notes, quotes, tags…") },
+            label = { Text(strings.research.searchNotesPlaceholder) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (state.query.isNotEmpty()) {
@@ -304,7 +308,7 @@ private fun NotebookListPane(
                         onClick = { onQueryChange("") },
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "Clear search" },
+                            .semantics { contentDescription = strings.research.clearSearchDesc },
                     ) {
                         Icon(Icons.Default.Clear, contentDescription = null)
                     }
@@ -322,22 +326,22 @@ private fun NotebookListPane(
             FilterChip(
                 selected = state.sort == ResearchSortOrder.BY_DATE_DESC,
                 onClick = { onSortChange(ResearchSortOrder.BY_DATE_DESC) },
-                label = { Text("Newest") },
+                label = { Text(strings.research.sortNewest) },
             )
             FilterChip(
                 selected = state.sort == ResearchSortOrder.BY_DATE_ASC,
                 onClick = { onSortChange(ResearchSortOrder.BY_DATE_ASC) },
-                label = { Text("Oldest") },
+                label = { Text(strings.research.sortOldest) },
             )
             FilterChip(
                 selected = state.sort == ResearchSortOrder.BY_PAGE,
                 onClick = { onSortChange(ResearchSortOrder.BY_PAGE) },
-                label = { Text("By page") },
+                label = { Text(strings.research.sortByPage) },
             )
             FilterChip(
                 selected = state.sort == ResearchSortOrder.BY_DOCUMENT,
                 onClick = { onSortChange(ResearchSortOrder.BY_DOCUMENT) },
-                label = { Text("By document") },
+                label = { Text(strings.research.sortByDocument) },
             )
         }
 
@@ -349,15 +353,15 @@ private fun NotebookListPane(
             FilterChip(
                 selected = state.grouping == NotebookGrouping.BY_DOCUMENT,
                 onClick = { onGroupingChange(NotebookGrouping.BY_DOCUMENT) },
-                label = { Text("Group by document") },
+                label = { Text(strings.research.groupByDocument) },
             )
             FilterChip(
                 selected = state.grouping == NotebookGrouping.FLAT,
                 onClick = { onGroupingChange(NotebookGrouping.FLAT) },
-                label = { Text("Flat") },
+                label = { Text(strings.research.groupingFlat) },
             )
             Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = onOpenFilters) { Text("Filters") }
+            TextButton(onClick = onOpenFilters) { Text(strings.research.filtersBtn) }
         }
 
         if (state.questions.isNotEmpty()) {
@@ -378,9 +382,9 @@ private fun NotebookListPane(
             ) {
                 Text(
                     if (state.query.isBlank()) {
-                        "No research notes yet — select text while reading to add one."
+                        strings.research.noNotesYet
                     } else {
-                        "No results for \"${state.query}\"."
+                        strings.research.noSearchResults(state.query)
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -391,7 +395,7 @@ private fun NotebookListPane(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(results.message, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { onQueryChange(state.query) }) { Text("Retry") }
+                TextButton(onClick = { onQueryChange(state.query) }) { Text(strings.common.retry) }
             }
             is ResearchNotebookViewModel.ResultsState.Loaded -> LazyColumn(
                 state = listState,
@@ -425,17 +429,18 @@ private fun UnansweredQuestionsCard(
     questions: List<NotebookRow>,
     onSelectRow: (com.lexpira.core.annotation.model.AnnotationId) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     Card(modifier = Modifier
         .fillMaxWidth()
         .padding(vertical = 8.dp)) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "Unanswered research questions",
+                strings.research.unansweredQuestionsTitle,
                 style = MaterialTheme.typography.titleSmall,
             )
             for (question in questions) {
                 Text(
-                    text = question.snippet.ifBlank { question.title ?: "(question)" },
+                    text = question.snippet.ifBlank { question.title ?: strings.research.questionFallback },
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -509,12 +514,13 @@ private fun NotebookResultRow(
 
 @Composable
 private fun NoteTypeBadge(noteType: NoteType) {
+    val strings = LocalAppStrings.current
     Surface(
         shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
         Text(
-            noteType.name.replace('_', ' '),
+            strings.noteTypeLabel(noteType.name),
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
@@ -557,6 +563,7 @@ private fun NoteDetailCard(
     onDeleteNote: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     Card(modifier = modifier) {
         Column(
@@ -572,7 +579,7 @@ private fun NoteDetailCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${displayPage(detail.pageIndex)} · ${formatTimestamp(detail.annotation.createdAt)}",
+                "${displayPage(detail.pageIndex)} · ${formatTimestamp(detail.annotation.createdAt, strings.locale)}",
                 style = MaterialTheme.typography.labelMedium,
             )
 
@@ -620,22 +627,22 @@ private fun NoteDetailCard(
                     onClick = {
                         onNavigateToSource(detail.annotation.documentId.value, detail.pageIndex)
                     },
-                    label = { Text("Navigate to source") },
+                    label = { Text(strings.research.navigateToSource) },
                 )
                 AssistChip(
                     onClick = { clipboardManager.setText(AnnotatedString(detail.citation)) },
-                    label = { Text("Copy citation") },
+                    label = { Text(strings.research.copyCitation) },
                 )
                 AssistChip(
                     onClick = { onEditNote(detail.annotation.id.value) },
-                    label = { Text("Edit note") },
+                    label = { Text(strings.research.editNote) },
                 )
             }
             OutlinedButton(
                 onClick = onDeleteNote,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Delete note", color = MaterialTheme.colorScheme.error)
+                Text(strings.research.deleteNote, color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -651,6 +658,7 @@ private fun FilterSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -659,21 +667,21 @@ private fun FilterSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Filters", style = MaterialTheme.typography.titleMedium)
+            Text(strings.research.filtersSheetTitle, style = MaterialTheme.typography.titleMedium)
 
-            Text("Document", style = MaterialTheme.typography.labelLarge)
+            Text(strings.research.documentFilterLabel, style = MaterialTheme.typography.labelLarge)
             val rows = (state.results as? ResearchNotebookViewModel.ResultsState.Loaded)?.rows.orEmpty()
             val documents = rows
                 .map { it.documentId to it.documentTitle }
                 .distinctBy { it.first.value }
-                .sortedBy { it.second.lowercase() }
+                .sortedBy { it.second.lowercase(strings.locale) }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
                     selected = state.filter.documentId == null,
                     onClick = { onFilterChange { it.copy(documentId = null) } },
-                    label = { Text("All documents") },
+                    label = { Text(strings.research.allDocuments) },
                 )
                 for ((documentId, title) in documents) {
                     FilterChip(
@@ -688,7 +696,7 @@ private fun FilterSheet(
                 }
             }
 
-            Text("Annotation type", style = MaterialTheme.typography.labelLarge)
+            Text(strings.research.annotationTypeLabel, style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -704,12 +712,12 @@ private fun FilterSheet(
                                 ).let { if (it.types?.isEmpty() == true) it.copy(types = null) else it }
                             }
                         },
-                        label = { Text(type.name.replace('_', ' ')) },
+                        label = { Text(strings.annotationTypeLabel(type.name)) },
                     )
                 }
             }
 
-            Text("Note type", style = MaterialTheme.typography.labelLarge)
+            Text(strings.research.noteTypeLabel, style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -725,12 +733,12 @@ private fun FilterSheet(
                                 ).let { if (it.noteTypes?.isEmpty() == true) it.copy(noteTypes = null) else it }
                             }
                         },
-                        label = { Text(noteType.name.replace('_', ' ')) },
+                        label = { Text(strings.noteTypeLabel(noteType.name)) },
                     )
                 }
             }
 
-            Text("Tags", style = MaterialTheme.typography.labelLarge)
+            Text(strings.research.tagsFilterLabel, style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -751,14 +759,14 @@ private fun FilterSheet(
                 }
             }
 
-            Text("Collection", style = MaterialTheme.typography.labelLarge)
+            Text(strings.research.collectionFilterLabel, style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
                     selected = state.filter.collectionId == null,
                     onClick = { onFilterChange { it.copy(collectionId = null) } },
-                    label = { Text("All collections") },
+                    label = { Text(strings.research.allCollections) },
                 )
                 for (collection in state.allCollections) {
                     FilterChip(
@@ -769,7 +777,7 @@ private fun FilterSheet(
                 }
             }
 
-            Text("Date range", style = MaterialTheme.typography.labelLarge)
+            Text(strings.research.dateRangeLabel, style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -778,28 +786,28 @@ private fun FilterSheet(
                 FilterChip(
                     selected = state.filter.createdAfter == null && state.filter.createdBefore == null,
                     onClick = { onFilterChange { it.copy(createdAfter = null, createdBefore = null) } },
-                    label = { Text("Anytime") },
+                    label = { Text(strings.research.dateAnytime) },
                 )
                 FilterChip(
                     selected = state.filter.createdAfter == now - 7 * day,
                     onClick = { onFilterChange { it.copy(createdAfter = now - 7 * day, createdBefore = null) } },
-                    label = { Text("Last 7 days") },
+                    label = { Text(strings.research.dateLast7Days) },
                 )
                 FilterChip(
                     selected = state.filter.createdAfter == now - 30 * day,
                     onClick = { onFilterChange { it.copy(createdAfter = now - 30 * day, createdBefore = null) } },
-                    label = { Text("Last 30 days") },
+                    label = { Text(strings.research.dateLast30Days) },
                 )
                 FilterChip(
                     selected = state.filter.createdAfter == now - 365 * day,
                     onClick = { onFilterChange { it.copy(createdAfter = now - 365 * day, createdBefore = null) } },
-                    label = { Text("Last year") },
+                    label = { Text(strings.research.dateLastYear) },
                 )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onReset) { Text("Reset filters") }
-                TextButton(onClick = onDismiss) { Text("Done") }
+                TextButton(onClick = onReset) { Text(strings.research.resetFilters) }
+                TextButton(onClick = onDismiss) { Text(strings.common.done) }
             }
         }
     }
@@ -807,8 +815,11 @@ private fun FilterSheet(
 
 // ---- shared helpers -----------------------------------------------------------
 
-internal fun formatTimestamp(millis: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
+internal fun formatTimestamp(
+    millis: Long,
+    locale: Locale = Locale.getDefault(),
+): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).format(Date(millis))
 
 private val WIDE_LAYOUT_MIN_WIDTH = 840.dp
 private val WIDE_LIST_PANE_WIDTH = 440.dp

@@ -185,7 +185,7 @@ interface ResearchExportApi {
 object FallbackResearchExportApi : ResearchExportApi {
 
     override fun exportMarkdown(bundle: ResearchExportBundle): String = buildString {
-        appendLine("# Lexpira Research Export")
+        appendLine("# Tomevo Research Export")
         appendLine()
         appendLine("Exported: ${Instant.ofEpochMilli(bundle.exportedAt)}")
         appendLine("Format version: ${bundle.formatVersion}")

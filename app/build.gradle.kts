@@ -12,7 +12,7 @@ android {
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "com.lexpira"
+        applicationId = "com.tomevo.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 5
@@ -111,6 +111,7 @@ dependencies {
     implementation(project(":core:ai:api"))
     implementation(project(":core:ai:domain"))
     implementation(project(":core:ai:provider-evren"))
+    implementation(project(":core:ai:provider-openai"))
     implementation(project(":feature:library"))
     implementation(project(":feature:reader"))
     implementation(project(":feature:research"))

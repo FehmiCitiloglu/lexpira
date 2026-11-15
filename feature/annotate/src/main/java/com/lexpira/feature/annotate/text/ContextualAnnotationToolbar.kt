@@ -1,8 +1,11 @@
 package com.lexpira.feature.annotate.text
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,18 +13,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Subject
+import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AssistChip
@@ -56,6 +65,7 @@ import com.lexpira.core.annotation.model.Comment
 import com.lexpira.core.annotation.model.CommentStatus
 import com.lexpira.core.annotation.model.CommentThread
 import com.lexpira.core.annotation.model.HighlightSemantic
+import com.lexpira.core.designsystem.LocalAppStrings
 
 /**
  * Contextual annotation toolbar (Phase 3 §10). Appears after a VALID text selection;
@@ -88,24 +98,28 @@ fun ContextualAnnotationToolbar(
     onSelectParagraph: (() -> Unit)? = null,
     overlappingMarksCount: Int = 0,
     onRemoveMarks: (() -> Unit)? = null,
+    aiProviderName: String? = null,
 ) {
     var moreOpen by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val strings = LocalAppStrings.current
+    val resolvedProvider = aiProviderName?.takeIf { it.isNotBlank() } ?: strings.aiSettings.builtInEvrenName
     val wordCount = remember(selectedText) {
         selectedText.trim().split(Regex("\\s+")).count { it.isNotBlank() }
     }
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(16.dp),
+        shadowElevation = 8.dp,
         tonalElevation = 4.dp,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             if (onExpandNextWord != null || onSelectSentence != null || onSelectParagraph != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     if (wordCount > 0) {
@@ -114,7 +128,7 @@ fun ContextualAnnotationToolbar(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
-                                text = "$wordCount kelime",
+                                text = strings.annotate.wordsCountLabel(wordCount),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -126,77 +140,104 @@ fun ContextualAnnotationToolbar(
                             onClick = onExpandNextWord,
                             enabled = !isExpandingSelection,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) { Text("+Kelime", style = MaterialTheme.typography.labelMedium) }
+                        ) { Text(strings.annotate.plusWord, style = MaterialTheme.typography.labelMedium) }
                     }
                     if (onSelectSentence != null) {
                         TextButton(
                             onClick = onSelectSentence,
                             enabled = !isExpandingSelection,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) { Text("Cümle", style = MaterialTheme.typography.labelMedium) }
+                        ) { Text(strings.annotate.sentence, style = MaterialTheme.typography.labelMedium) }
                     }
                     if (onSelectParagraph != null) {
                         TextButton(
                             onClick = onSelectParagraph,
                             enabled = !isExpandingSelection,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) { Text("Paragraf", style = MaterialTheme.typography.labelMedium) }
+                        ) { Text(strings.annotate.paragraph, style = MaterialTheme.typography.labelMedium) }
                     }
-                    VerticalDivider(modifier = Modifier.height(20.dp).padding(horizontal = 2.dp))
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(20.dp)
+                            .padding(horizontal = 2.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
                     TextButton(
                         onClick = onCopy,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected text")
+                        Icon(
+                            Icons.Default.ContentCopy,
+                            contentDescription = strings.annotate.copySelectedDesc,
+                            modifier = Modifier.size(16.dp),
+                        )
                         Spacer(Modifier.width(4.dp))
-                        Text("Kopyala", style = MaterialTheme.typography.labelMedium)
+                        Text(strings.common.copy, style = MaterialTheme.typography.labelMedium)
                     }
                     if (selectedText.isNotBlank()) {
-                        IconButton(
-                            onClick = {
-                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(android.content.Intent.EXTRA_TEXT, selectedText)
-                                }
-                                runCatching {
-                                    context.startActivity(android.content.Intent.createChooser(shareIntent, "Metni paylaş"))
-                                }
-                            },
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = "Share selected text")
+                        IconButton(onClick = {
+                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_TEXT, selectedText)
+                            }
+                            runCatching {
+                                context.startActivity(android.content.Intent.createChooser(shareIntent, strings.annotate.shareTextTitle))
+                            }
+                        }) {
+                            Icon(Icons.Default.Share, contentDescription = strings.annotate.shareSelectedDesc)
                         }
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Dismiss annotation toolbar")
+                        Icon(Icons.Default.Close, contentDescription = strings.annotate.dismissToolbarDesc)
                     }
                 }
                 HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    modifier = Modifier.padding(vertical = 3.dp),
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                 )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
             ) {
                 if (onDictionary != null) {
                     AssistChip(
                         onClick = onDictionary,
-                        label = { Text("Sözlük", style = MaterialTheme.typography.labelMedium) },
-                        leadingIcon = { Icon(Icons.Default.Translate, contentDescription = "Look up selection in dictionary") },
+                        label = { Text(strings.annotate.dictionaryChip, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Translate,
+                                contentDescription = strings.annotate.dictionaryDesc,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
                     )
                 }
-                TextButton(
+                AssistChip(
                     onClick = onExplain,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                ) { Text("AI Bağlam") }
+                    label = { Text(strings.annotate.aiContextChip, style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.AutoAwesome,
+                            contentDescription = strings.annotate.aiExplainDesc(resolvedProvider),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
                 if (onLocalSummary != null) {
-                    TextButton(
+                    AssistChip(
                         onClick = onLocalSummary,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) { Text("Özet") }
+                        label = { Text(strings.annotate.summaryChip, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Subject,
+                                contentDescription = strings.annotate.summarizeDesc,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
                 }
                 if (selectedText.isNotBlank()) {
                     TextButton(
@@ -208,12 +249,12 @@ fun ContextualAnnotationToolbar(
                             }
                             runCatching {
                                 context.startActivity(
-                                    android.content.Intent.createChooser(intent, "Galaxy AI / Çeviri / Sistem"),
+                                    android.content.Intent.createChooser(intent, strings.annotate.galaxyAiChooserTitle),
                                 )
                             }
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) { Text("Galaxy AI") }
+                    ) { Text(strings.annotate.galaxyAiChip, style = MaterialTheme.typography.labelMedium) }
                 }
                 if (onRemoveMarks != null && overlappingMarksCount > 0) {
                     AssistChip(
@@ -221,9 +262,9 @@ fun ContextualAnnotationToolbar(
                         label = {
                             Text(
                                 if (overlappingMarksCount > 1) {
-                                    "Rengi Kaldır ($overlappingMarksCount)"
+                                    strings.annotate.removeColorCount(overlappingMarksCount)
                                 } else {
-                                    "Rengi Kaldır"
+                                    strings.annotate.removeColor
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                             )
@@ -231,26 +272,42 @@ fun ContextualAnnotationToolbar(
                         leadingIcon = {
                             Icon(
                                 Icons.Default.Delete,
-                                contentDescription = "Remove highlight color",
+                                contentDescription = strings.annotate.removeHighlightColorDesc,
                                 tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp),
                             )
                         },
                     )
                 }
                 if (isStudyMode) {
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(22.dp)
+                            .padding(horizontal = 2.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
                     HighlightSemantic.entries.take(5).forEach { semantic ->
                         AssistChip(
                             onClick = { onHighlight(semantic) },
-                            label = { Text(semantic.defaultLabel, style = MaterialTheme.typography.labelMedium) },
+                            label = {
+                                Text(
+                                    strings.highlightSemanticLabel(semantic.name, semantic.defaultLabel),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
                             leadingIcon = {
-                                androidx.compose.foundation.layout.Box(
+                                Box(
                                     Modifier
-                                        .width(14.dp)
-                                        .height(14.dp)
+                                        .size(12.dp)
                                         .background(
                                             Color(semantic.defaultArgb.toInt()),
-                                            RoundedCornerShape(4.dp),
+                                            CircleShape,
                                         )
+                                        .border(
+                                            width = 0.75.dp,
+                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                            shape = CircleShape,
+                                        ),
                                 )
                             },
                         )
@@ -258,55 +315,43 @@ fun ContextualAnnotationToolbar(
                     TextButton(
                         onClick = onUnderline,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) { Text("Alt Çizgi") }
+                    ) { Text(strings.annotate.underline, style = MaterialTheme.typography.labelMedium) }
                     TextButton(
                         onClick = onStrikethrough,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) { Text("Üstü Çiz") }
+                    ) { Text(strings.annotate.strikethrough, style = MaterialTheme.typography.labelMedium) }
                     IconButton(onClick = onAddNote) {
-                        Icon(Icons.Default.Add, contentDescription = "Add comment to selection")
+                        Icon(Icons.Default.AddComment, contentDescription = strings.annotate.addCommentDesc)
                     }
                     IconButton(onClick = onAddTag) {
-                        Icon(Icons.Default.Label, contentDescription = "Add tag to selection")
+                        Icon(Icons.AutoMirrored.Filled.Label, contentDescription = strings.annotate.addTagDesc)
                     }
-                    IconButton(onClick = { moreOpen = true }) {
-                        Icon(Icons.Default.MoreHoriz, contentDescription = "More annotation actions")
+                    Box {
+                        IconButton(onClick = { moreOpen = true }) {
+                            Icon(Icons.Default.MoreHoriz, contentDescription = strings.annotate.moreActionsDesc)
+                        }
+                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                            if (onMarginNote != null) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.annotate.addMarginNote) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.NoteAdd, contentDescription = null) },
+                                    onClick = { moreOpen = false; onMarginNote() },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(strings.annotate.createResearchNote) },
+                                leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
+                                onClick = { moreOpen = false; onResearchNote() },
+                            )
+                        }
                     }
                 }
                 if (onExpandNextWord == null && onSelectSentence == null && onSelectParagraph == null) {
                     IconButton(onClick = onCopy) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected text")
+                        Icon(Icons.Default.ContentCopy, contentDescription = strings.annotate.copySelectedDesc)
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Dismiss annotation toolbar")
-                    }
-                }
-                if (isStudyMode) {
-                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                        if (onLocalSummary != null) DropdownMenuItem(
-                            text = { Text("Summarize on device…") },
-                            onClick = { moreOpen = false; onLocalSummary() },
-                        )
-                        if (onMarginNote != null) DropdownMenuItem(
-                            text = { Text("Add margin note") },
-                            onClick = { moreOpen = false; onMarginNote() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Underline") },
-                            onClick = { moreOpen = false; onUnderline() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Strikethrough") },
-                            onClick = { moreOpen = false; onStrikethrough() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Create research note") },
-                            onClick = { moreOpen = false; onResearchNote() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Explain with EVREN") },
-                            onClick = { moreOpen = false; onExplain() },
-                        )
+                        Icon(Icons.Default.Close, contentDescription = strings.annotate.dismissToolbarDesc)
                     }
                 }
             }
@@ -325,10 +370,11 @@ fun CommentComposerSheet(
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     var body by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-            Text("Comment on passage", style = MaterialTheme.typography.titleMedium)
+            Text(strings.annotate.commentOnPassageTitle, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             QuoteBlock(quote = selectedQuote)
             Spacer(Modifier.height(12.dp))
@@ -336,19 +382,19 @@ fun CommentComposerSheet(
                 value = body,
                 onValueChange = { if (it.length <= 20_000) body = it },
                 modifier = Modifier.fillMaxWidth().height(140.dp),
-                placeholder = { Text("Write your comment…") },
+                placeholder = { Text(strings.annotate.commentPlaceholder) },
                 supportingText = { Text("${body.length} / 20000") },
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDismiss) { Text(strings.common.cancel) }
                 FilledTonalButton(
                     onClick = { onSave(body) },
                     enabled = body.isNotBlank(),
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Save comment")
+                    Text(strings.annotate.saveComment)
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -389,19 +435,20 @@ fun CommentThreadCard(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
     var replyBody by remember { mutableStateOf("") }
     Card(modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Comment thread", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(strings.annotate.commentThreadTitle, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = onCopyQuote) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy source quote")
+                    Icon(Icons.Default.ContentCopy, contentDescription = strings.annotate.copySourceQuoteDesc)
                 }
                 IconButton(onClick = onNavigateToSource) {
-                    Icon(Icons.Default.Edit, contentDescription = "Navigate to source passage")
+                    Icon(Icons.Default.Edit, contentDescription = strings.annotate.navigateToSourceDesc)
                 }
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = "Close comment thread")
+                    Icon(Icons.Default.Close, contentDescription = strings.annotate.closeCommentThreadDesc)
                 }
             }
             thread.comments.sortedBy { it.createdAt }.forEach { comment ->
@@ -418,7 +465,7 @@ fun CommentThreadCard(
                     value = replyBody,
                     onValueChange = { replyBody = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Reply…") },
+                    placeholder = { Text(strings.annotate.replyPlaceholder) },
                     singleLine = true,
                 )
                 IconButton(
@@ -430,7 +477,7 @@ fun CommentThreadCard(
                     },
                     enabled = replyBody.isNotBlank(),
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = "Send reply")
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.annotate.sendReplyDesc)
                 }
             }
         }
@@ -444,6 +491,7 @@ private fun CommentRow(
     onEdit: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     var editing by remember { mutableStateOf(false) }
     var editBody by remember { mutableStateOf(comment.body) }
     Row(
@@ -454,7 +502,7 @@ private fun CommentRow(
         Column(Modifier.weight(1f)) {
             if (comment.status == CommentStatus.DELETED) {
                 Text(
-                    "Comment deleted",
+                    strings.annotate.commentDeletedPlaceholder,
                     style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                     color = MaterialTheme.colorScheme.outline,
                 )
@@ -466,8 +514,8 @@ private fun CommentRow(
                     singleLine = true,
                 )
                 Row {
-                    TextButton(onClick = { onEdit(editBody); editing = false }) { Text("Save") }
-                    TextButton(onClick = { editBody = comment.body; editing = false }) { Text("Cancel") }
+                    TextButton(onClick = { onEdit(editBody); editing = false }) { Text(strings.common.save) }
+                    TextButton(onClick = { editBody = comment.body; editing = false }) { Text(strings.common.cancel) }
                 }
             } else {
                 Text(comment.body, style = MaterialTheme.typography.bodyMedium)
@@ -475,10 +523,10 @@ private fun CommentRow(
         }
         if (comment.status == CommentStatus.ACTIVE) {
             IconButton(onClick = { editing = true }) {
-                Icon(Icons.Default.Edit, contentDescription = "Edit comment")
+                Icon(Icons.Default.Edit, contentDescription = strings.annotate.editCommentDesc)
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete comment")
+                Icon(Icons.Default.Delete, contentDescription = strings.annotate.deleteCommentDesc)
             }
         }
     }

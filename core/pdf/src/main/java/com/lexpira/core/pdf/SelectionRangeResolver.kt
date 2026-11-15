@@ -6,6 +6,7 @@ import androidx.pdf.PdfDocument
 import androidx.pdf.content.PageMatchBounds
 import androidx.pdf.content.PageSelection
 import androidx.pdf.content.PdfPageTextContent
+import com.lexpira.core.common.text.PdfTextCleaner
 import com.lexpira.core.document.PageRect
 import kotlin.math.abs
 
@@ -70,7 +71,7 @@ object SelectionRangeResolver {
         }
         if (pages.isEmpty()) return null
         return ResolvedSelectionResult(
-            text = pages.joinToString("\n") { it.text }.trim(),
+            text = pages.joinToString("\n\n") { it.text }.trim(),
             pages = pages,
         )
     }
@@ -238,7 +239,10 @@ object SelectionRangeResolver {
     private fun PageSelection.toResolvedPage(pageIndex: Int): ResolvedSelectionPage? {
         val textParts = selectedContents.filterIsInstance<PdfPageTextContent>()
         if (textParts.isEmpty()) return null
-        val text = textParts.joinToString(" ") { it.text }.trim()
+        val text = PdfTextCleaner.joinSegments(
+            segments = textParts.map { it.text },
+            preserveParagraphBreaks = true,
+        )
         val quads = textParts.flatMap { part ->
             part.bounds.map { r ->
                 PageRect(left = r.left, top = r.top, right = r.right, bottom = r.bottom)

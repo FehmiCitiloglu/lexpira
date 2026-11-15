@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.lexpira.core.designsystem.LocalAppStrings
 
 /**
  * Research export / backup / restore dialog.
@@ -67,6 +68,7 @@ fun ResearchExportDialog(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     var formatName by remember { mutableStateOf(ExportFormat.MARKDOWN.name) }
     val format = ExportFormat.valueOf(formatName)
     var pendingDestination by remember { mutableStateOf(Destination.NONE) }
@@ -92,7 +94,7 @@ fun ResearchExportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Export & backup") },
+        title = { Text(strings.research.exportDialogTitle) },
         text = {
             Column(
                 modifier = Modifier
@@ -100,17 +102,17 @@ fun ResearchExportDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Format", style = MaterialTheme.typography.labelLarge)
+                Text(strings.research.formatLabel, style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = format == ExportFormat.MARKDOWN,
                         onClick = { formatName = ExportFormat.MARKDOWN.name },
-                        label = { Text("Markdown") },
+                        label = { Text(strings.research.formatMarkdown) },
                     )
                     FilterChip(
                         selected = format == ExportFormat.JSON,
                         onClick = { formatName = ExportFormat.JSON.name },
-                        label = { Text("JSON backup") },
+                        label = { Text(strings.research.formatJsonBackup) },
                     )
                 }
 
@@ -122,7 +124,7 @@ fun ResearchExportDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.Share, contentDescription = null)
-                    Text("  Share via Sharesheet")
+                    Text("  ${strings.research.shareViaSharesheet}")
                 }
 
                 OutlinedButton(
@@ -133,7 +135,7 @@ fun ResearchExportDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.FileDownload, contentDescription = null)
-                    Text("  Save to file")
+                    Text("  ${strings.research.saveToFile}")
                 }
 
                 OutlinedButton(
@@ -145,7 +147,7 @@ fun ResearchExportDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.FileUpload, contentDescription = null)
-                    Text("  Restore from backup")
+                    Text("  ${strings.research.restoreFromBackup}")
                 }
 
                 when (exportState) {
@@ -154,14 +156,14 @@ fun ResearchExportDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                        Text("Preparing export…")
+                        Text(strings.research.preparingExport)
                     }
-                    is ResearchNotebookViewModel.ExportState.Writing -> Text("Writing…")
+                    is ResearchNotebookViewModel.ExportState.Writing -> Text(strings.research.writing)
                     is ResearchNotebookViewModel.ExportState.Written ->
-                        Text("Saved ${exportState.fileName}")
+                        Text(strings.research.writtenFile(exportState.fileName))
                     is ResearchNotebookViewModel.ExportState.Failed ->
                         Text(
-                            "Export failed: ${exportState.message}",
+                            strings.research.exportFailedMsg(exportState.message),
                             color = MaterialTheme.colorScheme.error,
                         )
                     else -> Unit
@@ -169,8 +171,8 @@ fun ResearchExportDialog(
 
                 if (restoreReport != null) {
                     HorizontalDivider()
-                    Text("Restore report", style = MaterialTheme.typography.labelLarge)
-                    Text("Imported: ${restoreReport.importedCount}, skipped: ${restoreReport.skippedCount}")
+                    Text(strings.research.restoreReportTitle, style = MaterialTheme.typography.labelLarge)
+                    Text(strings.research.restoreStats(restoreReport.importedCount, restoreReport.skippedCount))
                     for (error in restoreReport.errors) {
                         Text(
                             "• $error",
@@ -178,19 +180,19 @@ fun ResearchExportDialog(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    TextButton(onClick = onClearRestoreReport) { Text("Clear report") }
+                    TextButton(onClick = onClearRestoreReport) { Text(strings.research.clearReport) }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(strings.common.close) }
         },
         dismissButton = {
             IconButton(
                 onClick = onDismiss,
                 modifier = Modifier
                     .size(48.dp)
-                    .semantics { contentDescription = "Close export dialog" },
+                    .semantics { contentDescription = strings.research.closeExportDialogDesc },
             ) {
                 Icon(Icons.Default.Close, contentDescription = null)
             }

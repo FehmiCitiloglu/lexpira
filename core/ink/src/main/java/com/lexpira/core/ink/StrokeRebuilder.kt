@@ -77,7 +77,9 @@ object StrokeRebuilder {
     }
 
     fun brushFor(domain: InkStroke, spec: BrushSpec?): Brush {
-        val resolved = spec ?: BuiltInBrushPresets.byId(domain.brushPresetId) ?: BuiltInBrushPresets.BALLPOINT
+        val resolved = spec
+            ?: BuiltInBrushPresets.forStrokePresetId(domain.brushPresetId)
+            ?: BuiltInBrushPresets.BALLPOINT
         return InkBrushFactory.createBrush(
             resolved.copy(
                 colorArgb = domain.style.colorArgb,

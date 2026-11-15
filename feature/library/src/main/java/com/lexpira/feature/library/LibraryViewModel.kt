@@ -3,6 +3,7 @@ package com.lexpira.feature.library
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.LibrarySort
 import com.lexpira.core.common.preferences.UserPreferencesStore
 import com.lexpira.core.document.DocumentId
@@ -86,7 +87,8 @@ class LibraryViewModel @Inject constructor(
                     onImported(result.value.id.value)
                 }
                 is com.lexpira.core.common.AppResult.Err -> {
-                    message.value = result.error.toUserMessage()
+                    val strings = preferencesStore.currentStrings()
+                    message.value = result.error.toUserMessage(strings.library.importFailedFallback)
                 }
             }
         }
@@ -102,11 +104,11 @@ class LibraryViewModel @Inject constructor(
         message.value = null
     }
 
-    private fun com.lexpira.core.common.AppError.toUserMessage(): String = when (this) {
+    private fun com.lexpira.core.common.AppError.toUserMessage(fallback: String): String = when (this) {
         is com.lexpira.core.common.AppError.DocumentCorrupted -> message
         is com.lexpira.core.common.AppError.DocumentProtected -> message
         is com.lexpira.core.common.AppError.PermissionRevoked -> message
         is com.lexpira.core.common.AppError.Storage -> message
-        else -> "Could not import the document"
+        else -> fallback
     }
 }

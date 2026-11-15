@@ -44,6 +44,7 @@ import com.lexpira.core.annotation.model.Collection
 import com.lexpira.core.annotation.model.CollectionId
 import com.lexpira.core.annotation.model.Tag
 import com.lexpira.core.annotation.model.TagId
+import com.lexpira.core.designsystem.LocalAppStrings
 
 /** Fixed recolor palette for tags (matches the annotate module's swatches). */
 internal val TAG_COLOR_PALETTE: List<Long> = listOf(
@@ -83,6 +84,7 @@ fun TagsCollectionsPanel(
     modifier: Modifier = Modifier,
     onFilterByCollection: ((CollectionId) -> Unit)? = null,
 ) {
+    val strings = LocalAppStrings.current
     var newTagName by remember { mutableStateOf("") }
     var newCollectionName by remember { mutableStateOf("") }
     var renameTagTarget by remember { mutableStateOf<Tag?>(null) }
@@ -92,7 +94,7 @@ fun TagsCollectionsPanel(
     var deleteCollectionTarget by remember { mutableStateOf<Collection?>(null) }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Tags", style = MaterialTheme.typography.titleSmall)
+        Text(strings.research.tagsTitle, style = MaterialTheme.typography.titleSmall)
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -121,7 +123,7 @@ fun TagsCollectionsPanel(
                 value = newTagName,
                 onValueChange = { newTagName = it },
                 singleLine = true,
-                label = { Text("New tag") },
+                label = { Text(strings.research.newTagLabel) },
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -135,13 +137,13 @@ fun TagsCollectionsPanel(
                 },
                 modifier = Modifier
                     .size(48.dp)
-                    .semantics { contentDescription = "Create tag" },
+                    .semantics { contentDescription = strings.research.createTagDesc },
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
             }
         }
 
-        Text("Collections", style = MaterialTheme.typography.titleSmall)
+        Text(strings.research.collectionsTitle, style = MaterialTheme.typography.titleSmall)
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -160,7 +162,9 @@ fun TagsCollectionsPanel(
                             onClick = { onFilterByCollection(collection.id) },
                             modifier = Modifier
                                 .size(48.dp)
-                                .semantics { contentDescription = "Filter notebook by ${collection.name}" },
+                                .semantics {
+                                    contentDescription = strings.research.filterByCollectionDesc(collection.name)
+                                },
                         ) {
                             Icon(Icons.Default.FilterList, contentDescription = null)
                         }
@@ -179,7 +183,7 @@ fun TagsCollectionsPanel(
                 value = newCollectionName,
                 onValueChange = { newCollectionName = it },
                 singleLine = true,
-                label = { Text("New collection") },
+                label = { Text(strings.research.newCollectionLabel) },
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -193,7 +197,7 @@ fun TagsCollectionsPanel(
                 },
                 modifier = Modifier
                     .size(48.dp)
-                    .semantics { contentDescription = "Create collection" },
+                    .semantics { contentDescription = strings.research.createCollectionDesc },
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
             }
@@ -202,7 +206,7 @@ fun TagsCollectionsPanel(
 
     renameTagTarget?.let { tag ->
         RenameDialog(
-            title = "Rename tag",
+            title = strings.research.renameTagTitle,
             initial = tag.name,
             onConfirm = { newName ->
                 onRenameTag(tag.id, newName)
@@ -214,7 +218,7 @@ fun TagsCollectionsPanel(
 
     recolorTagTarget?.let { tag ->
         RecolorDialog(
-            title = "Color for ${tag.name}",
+            title = strings.research.colorForTagTitle(tag.name),
             current = tag.colorArgb,
             onPick = { color ->
                 onRecolorTag(tag.id, color)
@@ -226,8 +230,8 @@ fun TagsCollectionsPanel(
 
     deleteTagTarget?.let { tag ->
         ConfirmDialog(
-            title = "Delete tag '${tag.name}'?",
-            text = "Notes keep their content; only the tag is removed.",
+            title = strings.research.deleteTagTitle(tag.name),
+            text = strings.research.deleteTagText,
             onConfirm = {
                 onDeleteTag(tag.id)
                 deleteTagTarget = null
@@ -238,7 +242,7 @@ fun TagsCollectionsPanel(
 
     renameCollectionTarget?.let { collection ->
         RenameDialog(
-            title = "Rename collection",
+            title = strings.research.renameCollectionTitle,
             initial = collection.name,
             onConfirm = { newName ->
                 onRenameCollection(collection.id, newName)
@@ -250,8 +254,8 @@ fun TagsCollectionsPanel(
 
     deleteCollectionTarget?.let { collection ->
         ConfirmDialog(
-            title = "Delete collection '${collection.name}'?",
-            text = "Member notes are not deleted.",
+            title = strings.research.deleteCollectionTitle(collection.name),
+            text = strings.research.deleteCollectionText,
             onConfirm = {
                 onDeleteCollection(collection.id)
                 deleteCollectionTarget = null
@@ -268,33 +272,34 @@ private fun TagMenuButton(
     onRecolor: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(
             onClick = { expanded = true },
             modifier = Modifier
                 .size(48.dp)
-                .semantics { contentDescription = "Options for tag ${tag.name}" },
+                .semantics { contentDescription = strings.research.tagOptionsDesc(tag.name) },
         ) {
             Icon(Icons.Default.MoreVert, contentDescription = null)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
-                text = { Text("Rename") },
+                text = { Text(strings.research.renameAction) },
                 onClick = {
                     expanded = false
                     onRename()
                 },
             )
             DropdownMenuItem(
-                text = { Text("Change color") },
+                text = { Text(strings.research.changeColorAction) },
                 onClick = {
                     expanded = false
                     onRecolor()
                 },
             )
             DropdownMenuItem(
-                text = { Text("Delete") },
+                text = { Text(strings.common.delete) },
                 onClick = {
                     expanded = false
                     onDelete()
@@ -311,26 +316,27 @@ private fun CollectionMenuButton(
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(
             onClick = { expanded = true },
             modifier = Modifier
                 .size(48.dp)
-                .semantics { contentDescription = "Options for collection ${collection.name}" },
+                .semantics { contentDescription = strings.research.collectionOptionsDesc(collection.name) },
         ) {
             Icon(Icons.Default.MoreVert, contentDescription = null)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
-                text = { Text("Rename") },
+                text = { Text(strings.research.renameAction) },
                 onClick = {
                     expanded = false
                     onRename()
                 },
             )
             DropdownMenuItem(
-                text = { Text("Delete") },
+                text = { Text(strings.common.delete) },
                 onClick = {
                     expanded = false
                     onDelete()
@@ -348,6 +354,7 @@ private fun RenameDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     var value by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -364,10 +371,10 @@ private fun RenameDialog(
             TextButton(
                 onClick = { onConfirm(value.trim()) },
                 enabled = value.trim().isNotEmpty(),
-            ) { Text("Rename") }
+            ) { Text(strings.research.renameAction) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.common.cancel) }
         },
     )
 }
@@ -380,6 +387,7 @@ private fun RecolorDialog(
     onPick: (Long?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -394,7 +402,7 @@ private fun RecolorDialog(
                         onClick = { onPick(argb) },
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "Tag color ${argb.toString(16)}" },
+                            .semantics { contentDescription = strings.research.tagColorDesc(argb.toString(16)) },
                     ) {
                         Icon(
                             imageVector = if (selected) Icons.Default.Check else Icons.Default.Add,
@@ -403,11 +411,11 @@ private fun RecolorDialog(
                         )
                     }
                 }
-                TextButton(onClick = { onPick(null) }) { Text("No color") }
+                TextButton(onClick = { onPick(null) }) { Text(strings.research.noColorAction) }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            TextButton(onClick = onDismiss) { Text(strings.common.done) }
         },
     )
 }
@@ -419,15 +427,16 @@ private fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Delete") }
+            TextButton(onClick = onConfirm) { Text(strings.common.delete) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.common.cancel) }
         },
     )
 }

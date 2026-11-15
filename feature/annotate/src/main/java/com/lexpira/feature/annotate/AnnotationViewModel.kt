@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.i18n.AppStrings
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.DefaultEnglishPreferenceSource
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
 import com.lexpira.core.document.DocumentSource
@@ -30,6 +34,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.Locale
+import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -45,7 +51,25 @@ class AnnotationViewModel @Inject constructor(
     private val selectionController: InkSelectionController,
     private val exportService: AnnotationExportService,
     private val timeProvider: TimeProvider,
+    private val preferencesSource: UserPreferenceSource,
 ) : ViewModel() {
+
+    constructor(
+        savedStateHandle: SavedStateHandle,
+        inkRepository: InkRepository,
+        documentRepository: DocumentRepository,
+        selectionController: InkSelectionController,
+        exportService: AnnotationExportService,
+        timeProvider: TimeProvider,
+    ) : this(
+        savedStateHandle = savedStateHandle,
+        inkRepository = inkRepository,
+        documentRepository = documentRepository,
+        selectionController = selectionController,
+        exportService = exportService,
+        timeProvider = timeProvider,
+        preferencesSource = DefaultEnglishPreferenceSource,
+    )
 
     val documentId: String = checkNotNull(savedStateHandle["documentId"]) {
         "AnnotationViewModel requires a documentId nav argument"
@@ -61,6 +85,9 @@ class AnnotationViewModel @Inject constructor(
         val exportState: ExportState = ExportState.Idle,
         val message: String? = null,
         val revision: Long = 0L,
+        val toolSpecsById: Map<String, BrushSpec> = BuiltInBrushPresets.ALL.associateBy { it.presetId },
+        val favoritePresets: List<BrushSpec> = emptyList(),
+        val recentColors: List<Int> = emptyList(),
     )
 
     sealed interface ExportState {
@@ -97,24 +124,97 @@ class AnnotationViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch {
+            inkRepository.brushPresets().collect { presets ->
+                _uiState.update { it.copy(favoritePresets = presets) }
+            }
+        }
     }
 
     // ---- tools -----------------------------------------------------------------
 
     fun setMode(mode: InkToolStateMachine.InkMode) {
-        _uiState.update { it.copy(mode = mode) }
+        _uiState.update { state ->
+            state.copy(
+                mode = mode,
+                selection = if (mode == InkToolStateMachine.InkMode.LASSO) state.selection else emptySet(),
+            )
+        }
     }
 
     fun setBrush(spec: BrushSpec) {
-        _uiState.update { it.copy(brushSpec = spec) }
+        updateActiveBrush(spec)
+    }
+
+    fun selectBuiltInTool(presetId: String) {
+        val target = _uiState.value.toolSpecsById[presetId]
+            ?: BuiltInBrushPresets.byId(presetId)
+            ?: return
+        updateActiveBrush(target)
     }
 
     fun setThickness(points: Float) {
-        _uiState.update { it.copy(brushSpec = it.brushSpec.copy(thickness = points.coerceIn(0.5f, 60f))) }
+        val current = _uiState.value.brushSpec
+        updateActiveBrush(current.copy(thickness = points.coerceIn(0.5f, 60f)))
     }
 
     fun setColor(argb: Int) {
-        _uiState.update { it.copy(brushSpec = it.brushSpec.copy(colorArgb = argb)) }
+        val current = _uiState.value.brushSpec
+        val updatedRecent = (listOf(argb) + _uiState.value.recentColors.filter { it != argb }).take(6)
+        updateActiveBrush(current.copy(colorArgb = argb), updatedRecent)
+    }
+
+    fun setOpacity(opacity: Float) {
+        val current = _uiState.value.brushSpec
+        updateActiveBrush(current.copy(opacity = opacity.coerceIn(0.08f, 1.0f)))
+    }
+
+    fun setPressureSensitivity(sensitivity: Float) {
+        val current = _uiState.value.brushSpec
+        updateActiveBrush(current.copy(pressureSensitivity = sensitivity.coerceIn(0f, 1.0f)))
+    }
+
+    fun setTiltSensitivity(sensitivity: Float) {
+        val current = _uiState.value.brushSpec
+        updateActiveBrush(current.copy(tiltSensitivity = sensitivity.coerceIn(0f, 1.0f)))
+    }
+
+    fun pinCurrentBrushAsFavorite(name: String? = null) {
+        val spec = _uiState.value.brushSpec
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            val label = name?.takeIf { it.isNotBlank() }
+                ?: String.format(strings.locale, "%s %.1f", strings.brushName(spec.presetId, spec.name), spec.thickness)
+            val saved = spec.copy(
+                presetId = "fav_${spec.kind.name.lowercase(Locale.US)}_${UUID.randomUUID()}",
+                name = label,
+            )
+            inkRepository.saveBrushPreset(saved)
+        }
+    }
+
+    fun deleteFavoritePreset(presetId: String) {
+        viewModelScope.launch {
+            inkRepository.deleteBrushPreset(presetId)
+        }
+    }
+
+    private fun updateActiveBrush(
+        spec: BrushSpec,
+        recentColorsOverride: List<Int>? = null,
+    ) {
+        _uiState.update { state ->
+            val updatedTools = if (BuiltInBrushPresets.byId(spec.presetId) != null) {
+                state.toolSpecsById + (spec.presetId to spec)
+            } else {
+                state.toolSpecsById
+            }
+            state.copy(
+                brushSpec = spec,
+                toolSpecsById = updatedTools,
+                recentColors = recentColorsOverride ?: state.recentColors,
+            )
+        }
     }
 
     // ---- stroke actions --------------------------------------------------------
@@ -197,11 +297,12 @@ class AnnotationViewModel @Inject constructor(
 
     fun export(outputUri: Uri, mode: AnnotationExportService.Mode) {
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             _uiState.update { it.copy(exportState = ExportState.Running) }
             val source = when (val resolved = documentRepository.resolveSource(DocumentId(documentId))) {
                 is AppResult.Ok -> resolved.value
                 is AppResult.Err -> {
-                    _uiState.update { it.copy(exportState = ExportState.Failed("Source document unavailable")) }
+                    _uiState.update { it.copy(exportState = ExportState.Failed(strings.annotate.sourceDocumentUnavailable)) }
                     return@launch
                 }
             }
@@ -221,7 +322,7 @@ class AnnotationViewModel @Inject constructor(
                     )
                 }
                 is AppResult.Err -> _uiState.update {
-                    it.copy(exportState = ExportState.Failed(result.error.toUserMessage()))
+                    it.copy(exportState = ExportState.Failed(result.error.toUserMessage(strings)))
                 }
             }
         }
@@ -273,12 +374,12 @@ class AnnotationViewModel @Inject constructor(
         }
     }
 
-    private fun com.lexpira.core.common.AppError.toUserMessage(): String = when (this) {
+    private fun com.lexpira.core.common.AppError.toUserMessage(strings: AppStrings): String = when (this) {
         is com.lexpira.core.common.AppError.Storage -> message
         is com.lexpira.core.common.AppError.PermissionRevoked -> message
         is com.lexpira.core.common.AppError.DocumentProtected -> message
         is com.lexpira.core.common.AppError.DocumentCorrupted -> message
         is com.lexpira.core.common.AppError.FeatureUnavailable -> message
-        else -> "Export failed"
+        else -> strings.annotate.exportFailed
     }
 }

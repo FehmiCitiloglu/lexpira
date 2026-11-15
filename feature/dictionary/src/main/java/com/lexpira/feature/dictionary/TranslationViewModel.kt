@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.lexpira.core.ai.domain.*
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.i18n.AppStrings
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.dictionary.domain.DictionaryLookup
 import com.lexpira.core.dictionary.language.LanguageTools
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,8 +25,11 @@ data class TranslationUiState(
     val message: String? = null,
 )
 @HiltViewModel
-class TranslationViewModel @Inject constructor(private val tools: LanguageTools,
-    private val service: ContextualTranslationService) : ViewModel() {
+class TranslationViewModel @Inject constructor(
+    private val tools: LanguageTools,
+    private val service: ContextualTranslationService,
+    private val preferencesSource: UserPreferenceSource,
+) : ViewModel() {
     private val _state = MutableStateFlow(TranslationUiState())
     val state = _state.asStateFlow()
     private var job: Job? = null
@@ -53,25 +59,19 @@ class TranslationViewModel @Inject constructor(private val tools: LanguageTools,
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     _state.update { it.copy(ai = result.value) }
                 }
-                is AppResult.Err -> _state.update {
-                    it.copy(message = result.error.toTranslationErrorMessage())
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _state.update { it.copy(message = result.error.toTranslationErrorMessage(strings)) }
                 }
             }
         }
     }
 
-    private fun AppError.toTranslationErrorMessage(): String = when (this) {
-        is AppError.TermsNotAccepted -> "EVREN kullanım şartları kabul edilmemiş. AI Ayarlarından onaylayın. ($message)"
-        is AppError.Authentication -> "EVREN API anahtarı eksik veya reddedildi. AI Ayarlarından kontrol edin."
-        is AppError.RateLimited -> "EVREN hız sınırı aşıldı" + (retryAfterMillis?.let { " (${(it / 1000).coerceAtLeast(1)}s sonra tekrar deneyin)." } ?: ".")
-        is AppError.QuotaExceeded -> "EVREN günlük kota doldu: $message"
-        is AppError.Timeout -> "EVREN isteği zaman aşımına uğradı. AI Ayarlarından zaman aşımını (>=60s) artırın veya auto / qwen3-vl-30b seçin."
-        is AppError.Network -> "EVREN sunucusuna ulaşılamıyor: $message"
+    private fun AppError.toTranslationErrorMessage(strings: AppStrings): String = when (this) {
         is AppError.FeatureUnavailable -> message
         is AppError.InvalidResponse -> message
-        is AppError.Http -> "EVREN hatası ($code): $message"
         is AppError.Unknown -> message
-        else -> "AI çevirisi tamamlanamadı."
+        else -> strings.formatAiError(this, strings.common.navAi)
     }
     private fun runAction(action: suspend () -> Unit) {
         if (_state.value.busy) return
@@ -80,7 +80,12 @@ class TranslationViewModel @Inject constructor(private val tools: LanguageTools,
         job = viewModelScope.launch {
             try { action() }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (token == generation) _state.update { it.copy(message = e.message ?: "Language action failed") } }
+            catch (e: Exception) {
+                if (token == generation) {
+                    val fallback = preferencesSource.currentStrings().dictionary.languageActionFailed
+                    _state.update { it.copy(message = e.message ?: fallback) }
+                }
+            }
             finally { if (token == generation) _state.update { it.copy(busy = false) } }
         }
     }

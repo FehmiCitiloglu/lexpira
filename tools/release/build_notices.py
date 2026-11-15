@@ -88,7 +88,7 @@ def build(inventory, cache, fetched, output, fetch=False):
     overrides_file = Path(__file__).with_name("license-overrides.json")
     overrides = json.loads(overrides_file.read_text()) if overrides_file.exists() else {}
     coordinates = sorted(set(line.strip() for line in inventory.read_text().splitlines() if line.strip()))
-    lines = ["Lexpira — third-party runtime dependency report", "Generated from the exact resolved release graph.",
+    lines = ["Tomevo — third-party runtime dependency report", "Generated from the exact resolved release graph.",
              "This metadata/notice inventory is not a legal clearance. SDK terms and model/data licenses also apply.",
              "Google ML Kit: https://developers.google.com/ml-kit/terms", "ML Kit GenAI: https://developers.google.com/ml-kit/genai/terms",
              "Google Translate badge: official attribution ZIP, png/color-regular@3x.png (unmodified).", ""]

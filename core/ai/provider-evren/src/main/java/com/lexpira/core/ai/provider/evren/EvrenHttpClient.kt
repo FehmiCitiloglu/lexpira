@@ -100,12 +100,12 @@ class EvrenHttpClient(
         val baseMessage = errorObj?.message?.takeIf { it.isNotBlank() } ?: "HTTP ${result.code}"
         val evren = errorObj?.evren
         val hintParts = buildList {
-            evren?.alternativeModel?.takeIf { it.isNotBlank() }?.let { add("Alternatif: $it") }
+            evren?.alternativeModel?.takeIf { it.isNotBlank() }?.let { add("Alternative: $it") }
             if (evren?.suggestedModels?.isNotEmpty() == true) {
-                add("Öneri: ${evren.suggestedModels.take(3).joinToString(", ")}")
+                add("Suggested: ${evren.suggestedModels.take(3).joinToString(", ")}")
             }
-            evren?.concurrencyLimit?.let { add("Eşzamanlılık: $it") }
-            evren?.resetsAt?.takeIf { it.isNotBlank() }?.let { add("Sıfırlanma: $it") }
+            evren?.concurrencyLimit?.let { add("Concurrency: $it") }
+            evren?.resetsAt?.takeIf { it.isNotBlank() }?.let { add("Resets at: $it") }
         }
         val message = if (hintParts.isEmpty()) baseMessage else "$baseMessage (${hintParts.joinToString(" · ")})"
         val retryAfter = parseRetryAfter(result.headers[EvrenConfig.HEADER_RETRY_AFTER])

@@ -10,10 +10,14 @@ package com.lexpira.core.ink
 
 enum class InkToolKind {
     BALLPOINT,
+    GEL,
     FOUNTAIN,
+    FINELINER,
     PENCIL,
+    BRUSH,
     MARKER,
     HIGHLIGHTER,
+    DASHED,
 }
 
 /** One raw stylus input. Nullable axes mean "not reported by the device" — never 0-guessed. */

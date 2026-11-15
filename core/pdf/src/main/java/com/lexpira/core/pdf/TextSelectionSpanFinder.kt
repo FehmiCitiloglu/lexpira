@@ -34,6 +34,12 @@ object TextSelectionSpanFinder {
         if (whitespaceMatches.isNotEmpty()) {
             return pickBestMatch(whitespaceMatches, targetOccurrence, preferredCharIndex)
         }
+
+        // Second fallback: cleaned selection (e.g. `firm`, `office`, joined hyphens) matched against raw PDF text.
+        val ligatureMatches = findLigatureTolerantMatches(pageText, needle)
+        if (ligatureMatches.isNotEmpty()) {
+            return pickBestMatch(ligatureMatches, targetOccurrence, preferredCharIndex)
+        }
         return null
     }
 
@@ -188,6 +194,54 @@ object TextSelectionSpanFinder {
         if (parts.isEmpty()) return emptyList()
         val pattern = Regex(parts.joinToString("\\s+") { Regex.escape(it) })
         return pattern.findAll(text).map { TextRange(it.range.first, it.range.last + 1) }.toList()
+    }
+
+    private fun findLigatureTolerantMatches(text: String, needle: String): List<TextRange> {
+        val parts = needle.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return emptyList()
+        val patternStr = parts.joinToString("(?:\\s+|\u00AD\\s*)") { token ->
+            buildLigatureTolerantTokenRegex(token)
+        }
+        return Regex(patternStr).findAll(text)
+            .map { TextRange(it.range.first, it.range.last + 1) }
+            .toList()
+    }
+
+    private fun buildLigatureTolerantTokenRegex(token: String): String {
+        val sb = StringBuilder(token.length * 2)
+        val literal = StringBuilder()
+        fun flushLiteral() {
+            if (literal.isNotEmpty()) {
+                sb.append(Regex.escape(literal.toString()))
+                literal.clear()
+            }
+        }
+        var i = 0
+        while (i < token.length) {
+            val rest = token.substring(i)
+            val alt = when {
+                rest.startsWith("ffi") -> "(?:ffi|\uFB03|\\)|f\\)|f\uFB01)"
+                rest.startsWith("ffl") -> "(?:ffl|\uFB04|\\(|f\\(|f\uFB02)"
+                rest.startsWith("fi") -> "(?:fi|\uFB01|\\))"
+                rest.startsWith("fl") -> "(?:fl|\uFB02|\\()"
+                rest.startsWith("ff") -> "(?:ff|\uFB00)"
+                rest.startsWith("st") -> "(?:st|\uFB05|\uFB06)"
+                else -> null
+            }
+            if (alt != null) {
+                flushLiteral()
+                sb.append(alt)
+                i += when {
+                    rest.startsWith("ffi") || rest.startsWith("ffl") -> 3
+                    else -> 2
+                }
+            } else {
+                literal.append(token[i])
+                i++
+            }
+        }
+        flushLiteral()
+        return sb.toString()
     }
 
     private fun pickBestMatch(

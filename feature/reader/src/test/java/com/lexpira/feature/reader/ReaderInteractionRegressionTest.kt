@@ -289,9 +289,9 @@ class ReaderInteractionRegressionTest {
         assertEquals(0, backgroundClicks)
         assertTrue(interactCalls >= 1)
 
-        compose.onNodeWithText("AI Bağlam").performClick()
-        compose.onNodeWithText("+ Kelime Kartı").performClick()
-        compose.onNodeWithText("Sözlük").performClick()
+        compose.onNodeWithText("AI Context").performClick()
+        compose.onNodeWithText("+ Flashcard").performClick()
+        compose.onNodeWithText("Dictionary").performClick()
         assertEquals(1, aiCalls)
         assertEquals(1, saveCalls)
         assertEquals(1, dictCalls)
@@ -317,7 +317,7 @@ class ReaderInteractionRegressionTest {
         }
         compose.onNodeWithText("Hover").assertIsDisplayed().performClick()
         assertEquals(listOf(true), toggleHistory)
-        compose.onNodeWithText("Hover: Açık").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Hover: On").assertIsDisplayed().performClick()
         assertEquals(listOf(true, false), toggleHistory)
         compose.onNodeWithText("Hover").assertIsDisplayed()
     }
@@ -389,13 +389,13 @@ class ReaderInteractionRegressionTest {
                 )
             }
         }
-        compose.onNodeWithText("2 kelime").assertIsDisplayed()
-        compose.onNodeWithText("+Kelime").performClick()
-        compose.onNodeWithText("Cümle").performClick()
-        compose.onNodeWithText("Paragraf").performClick()
-        compose.onNodeWithText("Sözlük").performClick()
-        compose.onNodeWithText("Alt Çizgi").assertDoesNotExist()
-        compose.onNodeWithText("Üstü Çiz").assertDoesNotExist()
+        compose.onNodeWithText("2 words").assertIsDisplayed()
+        compose.onNodeWithText("+Word").performClick()
+        compose.onNodeWithText("Sentence").performClick()
+        compose.onNodeWithText("Paragraph").performClick()
+        compose.onNodeWithText("Dictionary").performClick()
+        compose.onNodeWithText("Underline").assertDoesNotExist()
+        compose.onNodeWithText("Strikeout").assertDoesNotExist()
 
         assertEquals(1, wordExpands)
         assertEquals(1, sentenceExpands)
@@ -485,7 +485,7 @@ class ReaderInteractionRegressionTest {
     }
 
     @Test
-    fun `ContextualAnnotationToolbar exposes Rengi Kaldır when overlapping marks exist`() {
+    fun `ContextualAnnotationToolbar exposes Remove color when overlapping marks exist`() {
         var removedCount = 0
         compose.setContent {
             MaterialTheme {
@@ -506,7 +506,7 @@ class ReaderInteractionRegressionTest {
                 )
             }
         }
-        compose.onNodeWithText("Rengi Kaldır (2)")
+        compose.onNodeWithText("Remove color (2)")
             .assertIsDisplayed()
             .performClick()
         assertEquals(1, removedCount)
@@ -581,14 +581,190 @@ class ReaderInteractionRegressionTest {
             }
         }
 
-        compose.onNodeWithText("Vurgu · Important").assertIsDisplayed()
+        compose.onNodeWithText("Highlight · Important").assertIsDisplayed()
         compose.onNodeWithText("Definition").performScrollTo().performClick()
         assertEquals(com.lexpira.core.annotation.model.HighlightSemantic.DEFINITION, changedSemantic)
 
-        compose.onNodeWithText("Rengi Kaldır").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Remove color").assertIsDisplayed().performClick()
         assertEquals(importantMark.id, removedPrimary)
 
-        compose.onNodeWithText("Tümünü Kaldır (2)").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Remove all (2)").assertIsDisplayed().performClick()
         assertEquals(1, removedAllCalls)
+    }
+
+    @Test
+    fun `MarginNotesPanel shows contained header, close button, and empty or populated notes`() {
+        var closed = 0
+        var jumpedId: AnnotationId? = null
+        var openedId: AnnotationId? = null
+        val anchor = DocumentTextAnchor(
+            id = AnchorId("a-margin"),
+            documentId = DocumentId("doc-1"),
+            documentRevision = 0,
+            startPageIndex = 2,
+            endPageIndex = 2,
+            selectedText = "Key theorem statement",
+            exactTextHash = "h",
+            prefixText = "",
+            suffixText = "",
+            startTextOffset = 0,
+            endTextOffset = 21,
+            pageGeometry = listOf(PageGeometry(2, listOf(TextQuad(10f, 100f, 120f, 120f)))),
+            extractionMethod = ExtractionMethod.USER_SELECTED_REGION,
+            extractionVersion = 1,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        val marginNote = Annotation(
+            id = AnnotationId("ann-margin"),
+            documentId = DocumentId("doc-1"),
+            documentRevision = 0,
+            type = AnnotationType.MARGIN_NOTE,
+            anchors = listOf(anchor),
+            authorLocalId = "local-user",
+            colorArgb = 0xFFFFE066L,
+            opacity = 1f,
+            title = null,
+            content = "Verify against proof in appendix.",
+            payload = AnnotationPayload.MarginNote(),
+            createdAt = 100L,
+            updatedAt = 100L,
+            deletedAt = null,
+        )
+
+        val notesState = mutableStateOf(emptyList<Annotation>())
+        compose.setContent {
+            MaterialTheme {
+                com.lexpira.feature.annotate.text.MarginNotesPanel(
+                    notes = notesState.value,
+                    viewportTop = 0f,
+                    viewportHeight = 1000f,
+                    anchorYFor = { 100f },
+                    onOpenNote = { openedId = it.id },
+                    onJumpToSource = { jumpedId = it.id },
+                    onClose = { closed++ },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Margin notes").assertIsDisplayed()
+        compose.onNodeWithText("No margin or research notes yet.", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close margin notes").assertIsDisplayed().performClick()
+        assertEquals(1, closed)
+
+        compose.runOnIdle { notesState.value = listOf(marginNote) }
+        compose.onNodeWithText("1").assertIsDisplayed()
+        compose.onNodeWithText("Verify against proof in appendix.").assertIsDisplayed().performClick()
+        assertEquals(marginNote.id, openedId)
+        compose.onNodeWithContentDescription("Jump to source passage").performClick()
+        assertEquals(marginNote.id, jumpedId)
+    }
+
+    @Test
+    fun `ContextualAnnotationToolbar Study overflow keeps unique actions without duplicates`() {
+        var marginCalls = 0
+        var researchCalls = 0
+        compose.setContent {
+            MaterialTheme {
+                com.lexpira.feature.annotate.text.ContextualAnnotationToolbar(
+                    onHighlight = {},
+                    onAddNote = {},
+                    onCopy = {},
+                    onAddTag = {},
+                    onUnderline = {},
+                    onStrikethrough = {},
+                    onResearchNote = { researchCalls++ },
+                    onExplain = {},
+                    onDismiss = {},
+                    onDictionary = {},
+                    onLocalSummary = {},
+                    onMarginNote = { marginCalls++ },
+                    selectedText = "academic study passage",
+                    isStudyMode = true,
+                )
+            }
+        }
+
+        compose.onNodeWithText("AI Context").assertIsDisplayed()
+        compose.onNodeWithText("Summary").assertIsDisplayed()
+        compose.onNodeWithText("Underline").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Strikeout").performScrollTo().assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("More annotation actions").performScrollTo().performClick()
+        compose.onNodeWithText("Add margin note").assertIsDisplayed().performClick()
+        assertEquals(1, marginCalls)
+
+        compose.onNodeWithContentDescription("More annotation actions").performScrollTo().performClick()
+        compose.onNodeWithText("Create research note").assertIsDisplayed().performClick()
+        assertEquals(1, researchCalls)
+    }
+
+    @Test
+    fun `ExplanationCard cleans broken PDF ligature text and shows active custom provider badge`() {
+        val rawCorruptedSelection = "Startups have a similar engine that I call the engine of growth.\n" +
+            "The markets and customers for startups are diverse: a toy\n" +
+            "company,\n" +
+            "a consulting )rm, and a manufacturing plant may not seem\n" +
+            "like\n" +
+            "they have much in common, but, as we'll see, they operate with\n" +
+            "the same engine of growth."
+
+        val anchor = DocumentTextAnchor(
+            id = AnchorId("lean-anchor"),
+            documentId = DocumentId("doc-lean"),
+            documentRevision = 0,
+            startPageIndex = 30,
+            endPageIndex = 30,
+            selectedText = rawCorruptedSelection,
+            exactTextHash = "hash",
+            prefixText = "",
+            suffixText = "",
+            startTextOffset = 0,
+            endTextOffset = rawCorruptedSelection.length,
+            pageGeometry = listOf(PageGeometry(30, listOf(TextQuad(10f, 10f, 200f, 40f)))),
+            extractionMethod = ExtractionMethod.USER_SELECTED_REGION,
+            extractionVersion = 1,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+
+        compose.setContent {
+            MaterialTheme {
+                ExplanationCard(
+                    state = ReaderViewModel.ExplanationUi.Result(
+                        explanation = ContextualExplanation(
+                            word = rawCorruptedSelection,
+                            explanationText = "This passage introduces the 'engine of growth' metaphor.",
+                            modelId = "gpt-4o-mini",
+                            fromCache = false,
+                            usage = null,
+                            responseLanguage = "en",
+                            providerId = "openai",
+                            providerName = "OpenAI",
+                        ),
+                        sourceAnchor = anchor,
+                        sourcePageIndex = 30,
+                        sourceQuote = rawCorruptedSelection,
+                        savedAsResearchNote = false,
+                    ),
+                    onConfirm = {},
+                    onRetry = {},
+                    onOpenAiSettings = {},
+                    onDismiss = {},
+                    providerName = "OpenAI",
+                )
+            }
+        }
+
+        compose.onNodeWithText("AI Context").assertIsDisplayed()
+        compose.onNodeWithText("OpenAI").assertIsDisplayed()
+        compose.onNodeWithText("gpt-4o-mini").assertIsDisplayed()
+        compose.onNodeWithText("Selected Text").assertIsDisplayed()
+        compose.onNodeWithText("Show full").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Collapse").assertIsDisplayed()
+        compose.onNodeWithText("a consulting firm,", substring = true).assertIsDisplayed()
+        compose.onNodeWithText(")rm", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Copy explanation").assertIsDisplayed()
+        compose.onNodeWithText("Save as research note").assertIsDisplayed()
     }
 }

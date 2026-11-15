@@ -3,9 +3,11 @@ package com.lexpira.core.ink
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.View
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import androidx.ink.rendering.android.view.ViewStrokeRenderer
 import androidx.ink.strokes.Stroke
 
 /**
@@ -25,11 +27,22 @@ class CompletedStrokesView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private val renderer: CanvasStrokeRenderer by lazy(LazyThreadSafetyMode.NONE) {
-        CanvasStrokeRenderer.create()
+        CanvasStrokeRenderer.create(LexpiraTextureBitmapStore.shared)
+    }
+    private val viewStrokeRenderer: ViewStrokeRenderer by lazy(LazyThreadSafetyMode.NONE) {
+        ViewStrokeRenderer(renderer, this)
     }
     private val inkCache = HashMap<String, Pair<Long, Stroke>>()
     private val drawMatrix = Matrix()
     private val matrixValues = FloatArray(9)
+    private val clipRect = Rect()
+
+    private var cachedSourceStrokes: List<InkStroke> = emptyList()
+    private var sortedStrokes: List<InkStroke> = emptyList()
+    private var pageTransforms: Map<Int, InkAffineTransform> = emptyMap()
+    private var previewSelectedIds: Set<String> = emptySet()
+    private var previewViewDx: Float = 0f
+    private var previewViewDy: Float = 0f
 
     private data class DrawItem(val domain: InkStroke, val transform: InkAffineTransform)
 
@@ -47,49 +60,137 @@ class CompletedStrokesView @JvmOverloads constructor(
 
     /**
      * Submits strokes with their page->viewport transforms. Rebuilt ink strokes are
-     * cached per (id, updatedAt) so scrolling/zooming redraws without mesh rebuilds.
+     * cached per (id, updatedAt) so scrolling/zooming redraws without mesh rebuilds,
+     * and transform-only updates avoid re-sorting or re-allocating when unchanged.
      */
     fun submit(strokes: List<InkStroke>, transforms: Map<Int, InkAffineTransform>) {
-        items = strokes
-            .sortedBy { it.zOrder }
-            .mapNotNull { stroke ->
-                transforms[stroke.pageIndex]?.let { DrawItem(stroke, it) }
+        val strokesChanged = strokes !== cachedSourceStrokes &&
+            (strokes.size != cachedSourceStrokes.size || strokes != cachedSourceStrokes)
+        if (strokesChanged) {
+            cachedSourceStrokes = strokes
+            sortedStrokes = if (strokes.size <= 1) strokes else strokes.sortedBy { it.zOrder }
+            if (inkCache.size > sortedStrokes.size + 32) {
+                val liveIds = HashSet<String>(sortedStrokes.size * 2)
+                for (s in sortedStrokes) liveIds.add(s.id)
+                inkCache.keys.retainAll(liveIds)
             }
+        }
+        val transformsChanged = transforms != pageTransforms
+        if (!strokesChanged && !transformsChanged) return
+        pageTransforms = transforms
+        rebuildVisibleItems()
+    }
+
+    /** Fast path used during pan/zoom/scroll so stroke lists are not re-sorted per frame. */
+    fun updateTransforms(transforms: Map<Int, InkAffineTransform>) {
+        if (transforms == pageTransforms) return
+        pageTransforms = transforms
+        if (sortedStrokes.isEmpty() && items.isEmpty()) return
+        rebuildVisibleItems()
+    }
+
+    /** Temporarily translates selected strokes at display refresh rate during a canvas lasso drag. */
+    fun setDragPreviewOffset(selectedIds: Set<String>, viewDx: Float, viewDy: Float) {
+        if (previewSelectedIds == selectedIds &&
+            previewViewDx == viewDx &&
+            previewViewDy == viewDy
+        ) {
+            return
+        }
+        previewSelectedIds = selectedIds
+        previewViewDx = viewDx
+        previewViewDy = viewDy
         invalidate()
     }
 
+    private fun rebuildVisibleItems() {
+        val hadItems = items.isNotEmpty()
+        items = if (sortedStrokes.isEmpty() || pageTransforms.isEmpty()) {
+            emptyList()
+        } else {
+            ArrayList<DrawItem>(sortedStrokes.size).apply {
+                for (stroke in sortedStrokes) {
+                    val transform = pageTransforms[stroke.pageIndex] ?: continue
+                    add(DrawItem(stroke, transform))
+                }
+            }
+        }
+        if (hadItems || items.isNotEmpty()) {
+            invalidate()
+        }
+    }
+
     fun release() {
+        cachedSourceStrokes = emptyList()
+        sortedStrokes = emptyList()
+        pageTransforms = emptyMap()
         items = emptyList()
         inkCache.clear()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val drawItems = items
+        if (drawItems.isEmpty()) return
+        val hasClip = canvas.getClipBounds(clipRect)
         val drawOverride = onDrawStrokeOverride
-        for (item in items) {
-            writeMatrix(item.transform, drawMatrix)
-            val saveCount = canvas.save()
-            try {
-                canvas.concat(drawMatrix)
-                if (drawOverride != null) {
+        if (drawOverride != null) {
+            for (item in drawItems) {
+                if (hasClip && !isVisibleInClip(item, clipRect)) continue
+                writeMatrix(item.transform, drawMatrix, applyDragPreview(item.domain.id))
+                val saveCount = canvas.save()
+                try {
+                    canvas.concat(drawMatrix)
                     drawOverride(canvas, item.domain, drawMatrix, darkAppearance)
-                } else {
-                    val stroke = cachedInkStroke(item.domain) ?: continue
-                    renderer.draw(canvas, stroke, drawMatrix)
+                } finally {
+                    canvas.restoreToCount(saveCount)
                 }
-            } finally {
-                canvas.restoreToCount(saveCount)
+            }
+            return
+        }
+
+        viewStrokeRenderer.drawWithStrokes(canvas) { scope ->
+            for (item in drawItems) {
+                if (hasClip && !isVisibleInClip(item, clipRect)) continue
+                val stroke = cachedInkStroke(item.domain) ?: continue
+                writeMatrix(item.transform, drawMatrix, applyDragPreview(item.domain.id))
+                val saveCount = canvas.save()
+                try {
+                    canvas.concat(drawMatrix)
+                    scope.drawStroke(stroke)
+                } finally {
+                    canvas.restoreToCount(saveCount)
+                }
             }
         }
     }
 
-    private fun writeMatrix(transform: InkAffineTransform, target: Matrix) {
+    private fun applyDragPreview(strokeId: String): Boolean =
+        (previewViewDx != 0f || previewViewDy != 0f) && strokeId in previewSelectedIds
+
+    private fun isVisibleInClip(item: DrawItem, clip: Rect): Boolean {
+        val t = item.transform
+        val b = item.domain.bounds
+        val pad = (item.domain.style.baseThickness * t.scaleX).coerceAtLeast(8f)
+        val previewing = applyDragPreview(item.domain.id)
+        val dragX = if (previewing) previewViewDx else 0f
+        val dragY = if (previewing) previewViewDy else 0f
+        val left = b.left * t.scaleX + t.translateX + dragX - pad
+        val top = b.top * t.scaleY + t.translateY + dragY - pad
+        val right = b.right * t.scaleX + t.translateX + dragX + pad
+        val bottom = b.bottom * t.scaleY + t.translateY + dragY + pad
+        return right >= clip.left && left <= clip.right && bottom >= clip.top && top <= clip.bottom
+    }
+
+    private fun writeMatrix(transform: InkAffineTransform, target: Matrix, applyDrag: Boolean) {
+        val dx = if (applyDrag) previewViewDx else 0f
+        val dy = if (applyDrag) previewViewDy else 0f
         matrixValues[0] = transform.scaleX
         matrixValues[1] = 0f
-        matrixValues[2] = transform.translateX
+        matrixValues[2] = transform.translateX + dx
         matrixValues[3] = 0f
         matrixValues[4] = transform.scaleY
-        matrixValues[5] = transform.translateY
+        matrixValues[5] = transform.translateY + dy
         matrixValues[6] = 0f
         matrixValues[7] = 0f
         matrixValues[8] = 1f
@@ -112,7 +213,7 @@ class CompletedStrokesView @JvmOverloads constructor(
     private fun contrastAdjustedBrush(domain: InkStroke): androidx.ink.brush.Brush {
         val spec = StrokeRebuilder.brushFor(domain, null)
         val lifted = contrastAdjustedColor(domain.style.colorArgb, darkAppearance)
-        val isHighlighter = domain.brushPresetId == BuiltInBrushPresets.HIGHLIGHTER.presetId
+        val isHighlighter = BuiltInBrushPresets.forStrokePresetId(domain.brushPresetId)?.kind == InkToolKind.HIGHLIGHTER
         val effectiveOpacity = if (darkAppearance && isHighlighter) {
             domain.style.opacity.coerceAtMost(DARK_HIGHLIGHTER_MAX_OPACITY)
         } else {

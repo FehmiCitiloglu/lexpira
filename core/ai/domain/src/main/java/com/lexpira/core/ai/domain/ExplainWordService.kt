@@ -68,7 +68,7 @@ class ExplainWordService @Inject constructor(
             request
         }
 
-        val systemPrompt = ExplanationPromptBuilder.SYSTEM_PROMPT
+        val systemPrompt = ExplanationPromptBuilder.buildSystemPrompt(effectiveRequest)
         val userPrompt = ExplanationPromptBuilder.buildUserPrompt(effectiveRequest)
         val requestHash = RequestHasher.hash(
             provider.providerId,
@@ -89,6 +89,8 @@ class ExplainWordService @Inject constructor(
                     fromCache = true,
                     usage = null,
                     responseLanguage = hit.responseLanguage,
+                    providerId = provider.providerId,
+                    providerName = provider.displayName,
                 )
             )
         }
@@ -151,6 +153,8 @@ class ExplainWordService @Inject constructor(
                             fromCache = false,
                             usage = result.value.usage,
                             responseLanguage = request.targetLanguage,
+                            providerId = provider.providerId,
+                            providerName = provider.displayName,
                         )
                     )
                 }
@@ -215,6 +219,8 @@ class ExplainWordService @Inject constructor(
                     fromCache = true,
                     usage = null,
                     responseLanguage = hit.responseLanguage,
+                    providerId = provider.providerId,
+                    providerName = provider.displayName,
                 )
             )
         }
@@ -276,6 +282,8 @@ class ExplainWordService @Inject constructor(
                             fromCache = false,
                             usage = result.value.usage,
                             responseLanguage = request.targetLanguage,
+                            providerId = provider.providerId,
+                            providerName = provider.displayName,
                         )
                     )
                 }

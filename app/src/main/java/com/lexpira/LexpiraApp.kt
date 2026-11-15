@@ -7,6 +7,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.lexpira.core.common.preferences.AppLanguage
 import com.lexpira.core.designsystem.LexpiraTheme
 import com.lexpira.feature.aisettings.AiSettingsScreen
 import com.lexpira.feature.library.LibraryScreen
@@ -30,8 +31,11 @@ object Routes {
 }
 
 @Composable
-fun LexpiraApp(navigateToRoute: String? = null) {
-    LexpiraTheme {
+fun LexpiraApp(
+    navigateToRoute: String? = null,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+) {
+    LexpiraTheme(appLanguage = appLanguage) {
         val navController = rememberNavController()
 
         LaunchedEffect(navigateToRoute) {

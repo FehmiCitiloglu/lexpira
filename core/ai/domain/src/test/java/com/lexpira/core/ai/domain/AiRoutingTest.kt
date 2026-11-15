@@ -2,15 +2,21 @@ package com.lexpira.core.ai.domain
 
 import com.lexpira.core.ai.api.AICapability
 import com.lexpira.core.ai.api.AIModel
+import com.lexpira.core.ai.api.AIProvider
 import com.lexpira.core.ai.api.CapabilityClaim
 import com.lexpira.core.ai.api.CapabilityEvidence
+import com.lexpira.core.ai.api.CustomAiProviderFactory
 import com.lexpira.core.ai.api.NoAi
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.preferences.AiPreferences
+import com.lexpira.core.common.preferences.AiProviderProfile
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Optional
 
 class AiRoutingTest {
 
@@ -99,5 +105,53 @@ class AiRoutingTest {
         val autoModel = AIModel(id = "auto", providerId = "fake")
         assertEquals("auto", (routerWith(listOf(ocrModel, chatModel, autoModel)).resolve(AICapability.TEXT_TRANSLATION, null) as AppResult.Ok).value.id)
         assertEquals("qwen3-vl-30b", (routerWith(listOf(ocrModel, chatModel)).resolve(AICapability.TEXT_TRANSLATION, null) as AppResult.Ok).value.id)
+    }
+
+    @Test
+    fun `registry builds, caches, and activates dynamic custom providers from preferences`() = runTest {
+        val openaiProfile = AiProviderProfile(
+            id = "openai",
+            displayName = "OpenAI",
+            baseUrl = "https://api.openai.com/v1",
+            defaultModelId = "gpt-4o-mini",
+        )
+        val groqProfile = AiProviderProfile(
+            id = "groq",
+            displayName = "Groq",
+            baseUrl = "https://api.groq.com/openai/v1",
+            defaultModelId = "llama-3.3-70b-versatile",
+        )
+        val prefs = FakePreferences(
+            AiPreferences(
+                providerId = "openai",
+                customProviders = listOf(openaiProfile),
+            ),
+        )
+        var buildCount = 0
+        val factory = object : CustomAiProviderFactory {
+            override fun create(profile: AiProviderProfile): AIProvider {
+                buildCount++
+                return FakeProvider(providerId = profile.id)
+            }
+        }
+        val registry = DefaultAIProviderRegistry(
+            boundProviders = setOf(FakeProvider(providerId = "evren")),
+            preferencesStore = prefs,
+            customProviderFactory = Optional.of(factory),
+        )
+
+        val firstResolved = registry.active()
+        assertEquals("openai", firstResolved.providerId)
+        assertSame(firstResolved, registry.provider("openai"))
+        assertEquals(1, buildCount)
+
+        // Adding another profile preserves cached instance for unchanged openaiProfile
+        registry.syncProfiles(listOf(openaiProfile, groqProfile))
+        assertEquals(listOf("disabled", "evren", "openai", "groq"), registry.providers().map { it.providerId })
+        assertSame(firstResolved, registry.provider("openai"))
+
+        // Removing profile evicts it from registry
+        registry.syncProfiles(listOf(groqProfile))
+        assertNull(registry.provider("openai"))
     }
 }

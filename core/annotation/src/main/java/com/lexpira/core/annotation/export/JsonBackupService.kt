@@ -38,7 +38,7 @@ class JsonBackupService(
         val backup = try {
             json.decodeFromString(ResearchBackup.serializer(), input)
         } catch (e: Exception) {
-            return AppResult.Err(AppError.Storage("Backup is not valid Lexpira JSON", e))
+            return AppResult.Err(AppError.Storage("Backup is not valid Tomevo JSON", e))
         }
         if (backup.version > ResearchBackup.CURRENT_BACKUP_VERSION) {
             return AppResult.Err(

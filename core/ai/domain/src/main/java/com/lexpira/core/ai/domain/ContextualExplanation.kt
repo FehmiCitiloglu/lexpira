@@ -23,6 +23,8 @@ data class ContextualExplanation(
     val fromCache: Boolean,
     val usage: AIUsageRecord?,
     val responseLanguage: String?,
+    val providerId: String = "",
+    val providerName: String = "",
 )
 
 data class TextSummaryRequest(
@@ -38,6 +40,8 @@ data class TextSummaryResult(
     val fromCache: Boolean,
     val usage: AIUsageRecord?,
     val responseLanguage: String?,
+    val providerId: String = "",
+    val providerName: String = "",
 )
 
 object SummaryPromptBuilder {
@@ -88,14 +92,48 @@ Rules:
 6. Respond only with the explanation text, without headers, JSON, or markdown code blocks.
 """.trimIndent()
 
+    val PASSAGE_SYSTEM_PROMPT: String = """
+You are a careful reading and research assistant inside an academic PDF reader.
+Explain the selected passage clearly to a reader who is studying this text.
+
+Rules:
+1. Explain the core thesis, logic, and contextual meaning of the selected passage.
+2. Briefly unpack any specialized terms, metaphors, or key concepts used in the passage.
+3. When you are not certain, say so explicitly instead of guessing.
+4. Never invent citations, references, page numbers, or sources.
+5. Keep the explanation clear, structured in concise plain paragraphs.
+6. Respond only with the explanation text, without markdown code fences or raw JSON.
+""".trimIndent()
+
+    fun isPassageSelection(selectedText: String): Boolean {
+        val trimmed = selectedText.trim()
+        if (trimmed.length > 65) return true
+        if (trimmed.split(Regex("\\s+")).count { it.isNotEmpty() } > 6) return true
+        return Regex("[.!?…]\\s+").containsMatchIn(trimmed)
+    }
+
+    fun buildSystemPrompt(request: ContextualExplanationRequest): String =
+        if (isPassageSelection(request.selectedWord)) PASSAGE_SYSTEM_PROMPT else SYSTEM_PROMPT
+
     fun buildUserPrompt(request: ContextualExplanationRequest): String {
+        val trimmedSelection = request.selectedWord.trim()
         val target = request.targetLanguage
             ?: request.sourceLanguage
             ?: "the same language as the source text"
+        val isPassage = isPassageSelection(trimmedSelection)
         return buildString {
-            append("Word or phrase: ").appendLine(request.selectedWord.trim())
+            if (isPassage) {
+                appendLine("Selected passage:")
+                appendLine(trimmedSelection)
+            } else {
+                append("Word or phrase: ").appendLine(trimmedSelection)
+            }
             if (!request.sourceSentence.isNullOrBlank()) {
-                append("Sentence: ").appendLine(request.sourceSentence.trim())
+                val sentence = request.sourceSentence.trim()
+                if (!isPassage || sentence != trimmedSelection) {
+                    val label = if (isPassage) "Surrounding context:" else "Sentence:"
+                    append(label).append(' ').appendLine(sentence)
+                }
             }
             if (!request.sourceLanguage.isNullOrBlank()) {
                 append("Source language: ").appendLine(request.sourceLanguage)

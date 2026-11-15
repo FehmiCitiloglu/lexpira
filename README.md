@@ -1,4 +1,4 @@
-# Lexpira
+# Tomevo
 
 An offline-first academic PDF reader, annotation and research workspace for Android —
 built for large-screen tablets and the Samsung S Pen, with an optional bring-your-own-key
@@ -73,13 +73,40 @@ wrapper.
 ./gradlew :app:assembleDebug     # debug APK
 ./gradlew test                   # all JVM unit tests
 ./gradlew :core:ink:test         # a single module
-./gradlew :app:assembleSmoke    # optimized Lexpira Preview (separate app storage)
+./gradlew :app:assembleSmoke    # optimized Tomevo Preview (separate app storage)
 ```
 
 The preview APK is `app/build/outputs/apk/smoke/app-smoke.apk`. Version
 `0.5.0-beta1-smoke` uses a debug certificate for device testing. Production upload
 signing, exact dependency notices, store metadata and the repeatable release check
 are documented in `docs/release/PLAY_RELEASE.md`. No Play submission has been made.
+
+For a previously paired tablet, discover its current Wi-Fi address and port via
+mDNS, or keep reconnecting while the script runs in the foreground:
+
+```bash
+./tools/connect-tablet.sh                       # automatic discovery and connection
+./tools/connect-tablet.sh --install             # discover, build debug APK, install on tablet
+./tools/connect-tablet.sh --install --watch     # install once, then keep reconnecting
+./tools/connect-tablet.sh --watch               # keep connected; Ctrl+C to stop
+./tools/connect-tablet.sh 34879                  # manual port, default IP 192.168.1.22
+./tools/connect-tablet.sh 192.168.1.22:34879     # explicit IP and connection port
+./tools/connect-tablet.sh --pair 192.168.1.22:PAIRING_PORT  # only if pairing is needed
+```
+
+The pairing port comes from **Pair device with pairing code**, and differs from
+the connection port. ADB prompts for the pairing code; then rerun the script with
+the main screen's connection port. Automatic discovery targets tablet serial
+`R52XA02NSFK`; override with `TABLET_SERIAL` for another tablet. The script uses
+the project's SDK and verifies the device is online. If connection fails and no
+device is online, it restarts ADB once to refresh stale network discovery; it
+does not restart ADB while another device is online. `--install` runs
+`:app:assembleDebug` from the project root and installs the APK with `adb install -r`
+on the selected tablet, checking its hardware serial before building and installing.
+It preserves existing app data and stops if the build or installation fails.
+With `--watch`, installation happens once per invocation, even after reconnections.
+Flags can also be combined with a manual connection address. Wireless
+debugging must stay enabled, and the network must allow device-to-device traffic.
 
 Dictionary data is generated and is not included in this checkout. After obtaining
 the Open English WordNet JSON source described in `docs/research/dictionary-data-sources.md`, build a pack:

@@ -66,7 +66,7 @@ class ExportLayerTest {
     @Test
     fun `markdown contains summary sources quotes and tags`() {
         val md = MarkdownExporter.export(bundle())
-        assertTrue(md.startsWith("# Lexpira Research Export"))
+        assertTrue(md.startsWith("# Tomevo Research Export"))
         assertTrue(md.contains("## Summary"))
         assertTrue(md.contains("## Cognitive Learning Theory"))
         assertTrue(md.contains("> Contextual understanding significantly improves long-term retention."))

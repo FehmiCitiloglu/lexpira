@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.lexpira.core.annotation.model.DocumentTextAnchor
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.DefaultEnglishPreferenceSource
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.dictionary.domain.*
 import com.lexpira.core.dictionary.repository.RoomVocabularyCaptureRepository
 import com.lexpira.core.dictionary.extraction.TextWindows
@@ -61,7 +64,22 @@ class DictionaryViewModel @Inject constructor(
     private val time: TimeProvider,
     private val languageTools: com.lexpira.core.dictionary.language.LanguageTools,
     private val languagePreferences: com.lexpira.core.dictionary.language.LanguagePreferences,
+    private val preferencesSource: UserPreferenceSource,
 ) : ViewModel() {
+    constructor(
+        dictionary: DictionaryRepository,
+        vocabulary: RoomVocabularyCaptureRepository,
+        time: TimeProvider,
+        languageTools: com.lexpira.core.dictionary.language.LanguageTools,
+        languagePreferences: com.lexpira.core.dictionary.language.LanguagePreferences,
+    ) : this(
+        dictionary = dictionary,
+        vocabulary = vocabulary,
+        time = time,
+        languageTools = languageTools,
+        languagePreferences = languagePreferences,
+        preferencesSource = DefaultEnglishPreferenceSource,
+    )
     private val _state = MutableStateFlow(DictionaryUiState())
     val state = _state.asStateFlow()
     private var lookupJob: Job? = null
@@ -80,11 +98,12 @@ class DictionaryViewModel @Inject constructor(
             val effective = detected ?: fallback
             val result = dictionary.lookup(request.word, effective)
             if (token != generation) return@launch
+            val strings = if (result is AppResult.Err) preferencesSource.currentStrings() else null
             _state.update {
                 when (result) {
                     is AppResult.Ok -> it.copy(loading = false, lookup = result.value, language = effective,
                         detectedLanguage = detected, rankedSenses = ContextualSenseRanker.rank(result.value, request.sentence))
-                    is AppResult.Err -> it.copy(loading = false, message = "Dictionary lookup failed. Try again.")
+                    is AppResult.Err -> it.copy(loading = false, message = strings?.dictionary?.lookupFailed)
                 }
             }
         }
@@ -104,8 +123,9 @@ class DictionaryViewModel @Inject constructor(
                 request.documentId, request.anchor?.documentRevision ?: 0, request.pageIndex, null,
                 emptyList(), emptyList(), null, listOf(provenance), time.nowMillis())
             val result = vocabulary.saveWithAnchor(capture, request.anchor)
+            val strings = preferencesSource.currentStrings()
             if (token == generation) _state.update { it.copy(saving = false, saved = result is AppResult.Ok,
-                message = if (result is AppResult.Ok) "Interpretation saved with its provenance" else "Could not save. Try again.") }
+                message = if (result is AppResult.Ok) strings.dictionary.interpretationSaved else strings.dictionary.couldNotSaveRetry) }
         }
     }
     fun dismiss() {
@@ -152,11 +172,12 @@ class DictionaryViewModel @Inject constructor(
             )
             val result = vocabulary.saveWithAnchor(capture, request.anchor)
             if (token != generation) return@launch
+            val strings = preferencesSource.currentStrings()
             _state.update {
                 it.copy(
                     saving = false,
                     saved = result is AppResult.Ok,
-                    message = if (result is AppResult.Ok) "Özel kelime kartı kaydedildi" else "Could not save. Try again.",
+                    message = if (result is AppResult.Ok) strings.dictionary.customCardSaved else strings.dictionary.couldNotSaveRetry,
                 )
             }
         }
@@ -191,9 +212,10 @@ class DictionaryViewModel @Inject constructor(
             )
             val result = vocabulary.saveWithAnchor(capture, request.anchor)
             if (token != generation) return@launch
+            val strings = preferencesSource.currentStrings()
             _state.update {
                 it.copy(saving = false, saved = result is AppResult.Ok,
-                    message = if (result is AppResult.Ok) "Saved to vocabulary" else "Could not save. Try again.")
+                    message = if (result is AppResult.Ok) strings.dictionary.savedToVocabulary else strings.dictionary.couldNotSaveRetry)
             }
         }
     }

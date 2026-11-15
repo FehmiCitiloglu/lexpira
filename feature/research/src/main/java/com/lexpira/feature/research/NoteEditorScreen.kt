@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lexpira.core.annotation.model.NoteType
+import com.lexpira.core.designsystem.LocalAppStrings
 
 /**
  * Research note editor.
@@ -97,6 +98,7 @@ fun NoteEditorScreen(
     onDone: () -> Unit,
     viewModel: NoteEditorViewModel = hiltViewModel(),
 ) {
+    val strings = LocalAppStrings.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var previewMode by rememberSaveable { mutableStateOf(false) }
@@ -114,7 +116,7 @@ fun NoteEditorScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Research note") },
+                title = { Text(strings.research.noteEditorTitle) },
                 navigationIcon = {
                     IconButton(
                         onClick = {
@@ -123,7 +125,7 @@ fun NoteEditorScreen(
                         },
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "Return to source" },
+                            .semantics { contentDescription = strings.research.returnToSourceDesc },
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     }
@@ -134,7 +136,7 @@ fun NoteEditorScreen(
                         enabled = state.canUndo,
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "Undo" },
+                            .semantics { contentDescription = strings.common.undo },
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null)
                     }
@@ -143,7 +145,7 @@ fun NoteEditorScreen(
                         enabled = state.canRedo,
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "Redo" },
+                            .semantics { contentDescription = strings.common.redo },
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = null)
                     }
@@ -151,9 +153,9 @@ fun NoteEditorScreen(
                         onClick = viewModel::saveNow,
                         modifier = Modifier
                             .padding(horizontal = 8.dp)
-                            .semantics { contentDescription = "Save note" },
+                            .semantics { contentDescription = strings.research.saveNoteDesc },
                     ) {
-                        Text("Save")
+                        Text(strings.common.save)
                     }
                 },
             )
@@ -175,7 +177,7 @@ fun NoteEditorScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(loadState.message, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = onDone) { Text("Return to source") }
+                TextButton(onClick = onDone) { Text(strings.research.returnToSourceBtn) }
             }
             is NoteEditorViewModel.LoadState.Ready -> Column(
                 modifier = Modifier
@@ -202,16 +204,16 @@ fun NoteEditorScreen(
                     FilterChip(
                         selected = !previewMode,
                         onClick = { previewMode = false },
-                        label = { Text("Write") },
+                        label = { Text(strings.research.writeTab) },
                     )
                     FilterChip(
                         selected = previewMode,
                         onClick = { previewMode = true },
-                        label = { Text("Preview") },
+                        label = { Text(strings.research.previewTab) },
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     TextButton(onClick = { viewModel.saveNow(); onDone() }) {
-                        Text("Return to source")
+                        Text(strings.research.returnToSourceBtn)
                     }
                 }
 
@@ -228,7 +230,7 @@ fun NoteEditorScreen(
                     OutlinedTextField(
                         value = state.text,
                         onValueChange = viewModel::onTextChange,
-                        label = { Text("Note — # heading, ## subheading, - bullet, 1. list, > quote") },
+                        label = { Text(strings.research.markdownInputLabel) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 240.dp)
@@ -260,23 +262,23 @@ fun NoteEditorScreen(
 
                 HorizontalDivider()
 
-                Text("Note type", style = MaterialTheme.typography.labelLarge)
+                Text(strings.research.noteTypeLabel, style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (noteType in NoteType.entries) {
                         FilterChip(
                             selected = state.noteType == noteType,
                             onClick = { viewModel.setNoteType(noteType) },
-                            label = { Text(noteType.name.replace('_', ' ')) },
+                            label = { Text(strings.noteTypeLabel(noteType.name)) },
                         )
                     }
                 }
 
-                Text("Category", style = MaterialTheme.typography.labelLarge)
+                Text(strings.research.categoryLabel, style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = state.categoryId == null,
                         onClick = { viewModel.setCategory(null) },
-                        label = { Text("None") },
+                        label = { Text(strings.common.none) },
                     )
                     for (category in state.categories.sortedBy { it.sortOrder }) {
                         FilterChip(
@@ -322,12 +324,13 @@ private fun SourceContextHeader(
     createdAt: Long?,
     shortCitation: String,
 ) {
+    val strings = LocalAppStrings.current
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("Source", style = MaterialTheme.typography.labelLarge)
+            Text(strings.research.sourceHeader, style = MaterialTheme.typography.labelLarge)
             Text(
                 "$documentTitle · ${displayPage(pageIndex)}",
                 style = MaterialTheme.typography.titleSmall,
@@ -354,7 +357,7 @@ private fun SourceContextHeader(
             }
             createdAt?.let {
                 Text(
-                    "Created ${formatTimestamp(it)}",
+                    strings.research.createdTimestamp(formatTimestamp(it, strings.locale)),
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -365,24 +368,25 @@ private fun SourceContextHeader(
 
 @Composable
 private fun SaveStateLine(saveState: NoteEditorViewModel.SaveState) {
+    val strings = LocalAppStrings.current
     when (saveState) {
         is NoteEditorViewModel.SaveState.Idle -> Text(
-            "Not saved yet",
+            strings.research.notSavedYet,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         is NoteEditorViewModel.SaveState.Saving -> Text(
-            "Saving…",
+            strings.common.saving,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         is NoteEditorViewModel.SaveState.Saved -> Text(
-            "Saved ${formatTimestamp(saveState.savedAt)}",
+            strings.research.savedTimestamp(formatTimestamp(saveState.savedAt, strings.locale)),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
         )
         is NoteEditorViewModel.SaveState.Failed -> Text(
-            "Error: ${saveState.message}",
+            strings.common.errorPrefix(saveState.message),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.error,
         )

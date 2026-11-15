@@ -30,6 +30,7 @@ kotlin {
 }
 
 dependencies {
+    api(project(":core:common"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)

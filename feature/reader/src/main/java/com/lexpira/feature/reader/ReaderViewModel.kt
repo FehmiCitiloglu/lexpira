@@ -12,8 +12,11 @@ import com.lexpira.core.annotation.model.DocumentTextAnchor
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.i18n.AppStrings
+import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.AiPreferences
 import com.lexpira.core.common.preferences.UserPreferenceSource
+import com.lexpira.core.common.text.PdfTextCleaner
 import com.lexpira.core.document.DocumentEngine
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
@@ -103,6 +106,40 @@ class ReaderViewModel @Inject constructor(
     val readerMode: StateFlow<ReaderMode> = _readerMode.asStateFlow()
     fun setReaderMode(mode: ReaderMode) { _readerMode.value = mode }
 
+    @Volatile
+    private var cachedStrings: AppStrings = AppStrings.en
+
+    init {
+        viewModelScope.launch {
+            preferencesStore.preferences.collect { prefs ->
+                cachedStrings = AppStrings.forLanguage(prefs.appLanguage)
+            }
+        }
+    }
+
+    val activeAiProviderName: StateFlow<String> = preferencesStore.preferences
+        .map { prefs ->
+            val strings = AppStrings.forLanguage(prefs.appLanguage)
+            cachedStrings = strings
+            resolveProviderDisplayName(prefs.ai, strings)
+        }
+        .stateIn(
+            viewModelScope,
+            kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000),
+            AppStrings.en.aiSettings.builtInEvrenName,
+        )
+
+    private fun resolveProviderDisplayName(ai: AiPreferences, strings: AppStrings): String {
+        if (ai.providerId == AiPreferences.PROVIDER_DISABLED) return strings.reader.offlineProviderName
+        ai.customProviders.firstOrNull { it.id == ai.providerId }?.let {
+            return strings.aiProviderDisplayName(it.id, it.displayName)
+        }
+        return when (ai.providerId) {
+            "evren" -> strings.aiSettings.builtInEvrenName
+            else -> ai.providerId
+        }
+    }
+
     private val _explanation = MutableStateFlow<ExplanationUi>(ExplanationUi.Hidden)
     val explanation: StateFlow<ExplanationUi> = _explanation.asStateFlow()
 
@@ -136,14 +173,15 @@ class ReaderViewModel @Inject constructor(
         val id = documentId ?: return
         _shareState.value = ShareUi.Working
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
             _shareState.value = when (val result = pdfSharing.prepare(id, annotated)) {
                 is AppResult.Ok -> ShareUi.Ready(result.value)
-                is AppResult.Err -> ShareUi.Error("Could not prepare this PDF. Protected files and unsupported annotations may require sharing the original instead.")
+                is AppResult.Err -> ShareUi.Error(strings.reader.sharePrepareError)
             }
         }
     }
     fun consumeShare() { _shareState.value = ShareUi.Hidden }
-    fun shareUnavailable() { _shareState.value = ShareUi.Error("No installed application accepts PDF sharing.") }
+    fun shareUnavailable() { _shareState.value = ShareUi.Error(cachedStrings.reader.shareNoAppError) }
     sealed interface SummaryUi {
         data object Hidden : SummaryUi
         data class Preview(
@@ -180,7 +218,7 @@ class ReaderViewModel @Inject constructor(
     ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
-            _summary.value = SummaryUi.Error("No text selected for summary")
+            _summary.value = SummaryUi.Error(cachedStrings.reader.noTextForSummary)
             return
         }
         val localValidation = runCatching { com.lexpira.core.dictionary.language.SummaryInputPolicy.validate(trimmed) }
@@ -211,8 +249,10 @@ class ReaderViewModel @Inject constructor(
                 )
             }
             catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                val strings = preferencesStore.currentStrings()
+                val providerLabel = activeAiProviderName.value
                 _summary.value = SummaryUi.Error(
-                    "On-device summarization timed out. Retry when AICore is ready, or summarize with EVREN.",
+                    strings.reader.localSummaryTimeout(providerLabel),
                     originalText = text,
                     sourceAnchor = anchor,
                     sourcePageIndex = pageIndex,
@@ -220,8 +260,10 @@ class ReaderViewModel @Inject constructor(
             }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) {
+                val strings = preferencesStore.currentStrings()
+                val providerLabel = activeAiProviderName.value
                 _summary.value = SummaryUi.Error(
-                    "On-device AICore is unavailable on this device or requires English 401-12000 chars + Google tools opt-in. You can summarize directly with EVREN instead.",
+                    strings.reader.localSummaryUnavailable(providerLabel),
                     originalText = text,
                     sourceAnchor = anchor,
                     sourcePageIndex = pageIndex,
@@ -245,10 +287,13 @@ class ReaderViewModel @Inject constructor(
         _summary.value = SummaryUi.Working
         summaryJob?.cancel()
         summaryJob = viewModelScope.launch {
-            val prefs = preferencesStore.preferences.first().ai
+            val allPrefs = preferencesStore.preferences.first()
+            val prefs = allPrefs.ai
+            val strings = AppStrings.forLanguage(allPrefs.appLanguage)
+            cachedStrings = strings
             if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
                 _summary.value = SummaryUi.Error(
-                    message = "AI is disabled. Select EVREN and enable Cloud processing in AI Settings.",
+                    message = strings.reader.aiDisabledPrompt,
                     originalText = text,
                     canOpenAiSettings = true,
                     sourceAnchor = anchor,
@@ -256,23 +301,27 @@ class ReaderViewModel @Inject constructor(
                 )
                 return@launch
             }
+            val providerName = resolveProviderDisplayName(prefs, strings)
             val request = TextSummaryRequest(
-                selectedText = text,
+                selectedText = PdfTextCleaner.cleanExtractedText(text, preserveParagraphBreaks = true),
                 targetLanguage = prefs.responseLanguage,
                 providerId = prefs.providerId,
                 modelId = prefs.modelId,
             )
             when (val res = explainWordService.summarize(request, documentId = documentId, explicitConsent = true)) {
-                is AppResult.Ok -> _summary.value = SummaryUi.Result(
-                    text = res.value.summaryText,
-                    provenance = "EVREN · ${res.value.modelId}",
-                    isCloud = true,
-                    sourceAnchor = anchor,
-                    sourcePageIndex = pageIndex,
-                    sourceText = text,
-                )
+                is AppResult.Ok -> {
+                    val usedProvider = res.value.providerName.ifBlank { providerName }
+                    _summary.value = SummaryUi.Result(
+                        text = res.value.summaryText,
+                        provenance = "$usedProvider · ${res.value.modelId}",
+                        isCloud = true,
+                        sourceAnchor = anchor,
+                        sourcePageIndex = pageIndex,
+                        sourceText = request.selectedText,
+                    )
+                }
                 is AppResult.Err -> _summary.value = SummaryUi.Error(
-                    message = res.error.toUserMessage(),
+                    message = res.error.toUserMessage(strings, providerName),
                     originalText = text,
                     canOpenAiSettings = res.error.canOpenSettings(),
                     sourceAnchor = anchor,
@@ -287,7 +336,7 @@ class ReaderViewModel @Inject constructor(
 
     fun recognizePage(page: Int) {
         if (!languagePreferences.mlKitEnabled) {
-            _ocr.value = OcrUi(message = "Enable Google language tools in Vocabulary after reviewing the privacy notice.")
+            _ocr.value = OcrUi(message = cachedStrings.reader.enableGoogleToolsForOcr)
             return
         }
         if (_ocr.value.loading) return
@@ -296,6 +345,7 @@ class ReaderViewModel @Inject constructor(
         val id = documentId ?: return
         _ocr.value = OcrUi(loading = true, page = page)
         ocrJob = viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
             try {
                 val document = database.documentDao().getById(id)
                 val key = "$id:${document?.contentHash}:${document?.documentRevision}:$page"
@@ -313,9 +363,9 @@ class ReaderViewModel @Inject constructor(
                 ocrPages[page] = result
                 while (ocrPages.size > 8) ocrPages.remove(ocrPages.keys.first())
                 _ocr.value = OcrUi(page = page, result = result,
-                    message = if (result.words.isEmpty()) "No Latin-script words were recognized on this page." else null)
+                    message = if (result.words.isEmpty()) strings.reader.ocrNoWords else null)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { _ocr.value = OcrUi(page = page, message = "Could not recognize this page. Try again.") }
+            catch (_: Exception) { _ocr.value = OcrUi(page = page, message = strings.reader.ocrFailed) }
         }
     }
     fun dismissOcr() { _ocr.value = OcrUi() }
@@ -516,13 +566,14 @@ class ReaderViewModel @Inject constructor(
     }
     fun repairVocabularySource(id: String, anchor: com.lexpira.core.annotation.model.DocumentTextAnchor) {
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
             try {
                 val validated = com.lexpira.feature.dictionary.selectionDictionaryRequest(anchor.documentId.value, anchor.startPageIndex,
                     anchor.selectedText, pageTextFor(anchor.startPageIndex), anchor).anchor ?: error("Invalid selection")
                 sourceResolver.reanchor(id, validated); locateVocabularySource(id)
             }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { _sourceTarget.value = _sourceTarget.value?.copy(message = "Select the original saved word to re-anchor, then retry.") }
+            catch (_: Exception) { _sourceTarget.value = _sourceTarget.value?.copy(message = strings.reader.reanchorHint) }
         }
     }
     private var positionSaveJob: Job? = null
@@ -533,10 +584,11 @@ class ReaderViewModel @Inject constructor(
         this.pendingJumpToPage = jumpToPage
         viewModelScope.launch {
             _uiState.value = UiState.Loading
+            val strings = preferencesStore.currentStrings()
             val source = when (val resolved = repository.resolveSource(DocumentId(documentId))) {
                 is AppResult.Ok -> resolved.value
                 is AppResult.Err -> {
-                    _uiState.value = resolved.error.toUiError()
+                    _uiState.value = resolved.error.toUiError(strings)
                     return@launch
                 }
             }
@@ -551,6 +603,7 @@ class ReaderViewModel @Inject constructor(
     }
 
     private suspend fun openSession(source: DocumentSource, password: String?) {
+        val strings = preferencesStore.currentStrings()
         when (val opened = engine.open(
             com.lexpira.core.document.OpenDocumentRequest(
                 source = source,
@@ -563,13 +616,13 @@ class ReaderViewModel @Inject constructor(
                 _uiState.value = if (error is AppError.DocumentProtected) {
                     UiState.PasswordRequired(error.message)
                 } else {
-                    error.toUiError()
+                    error.toUiError(strings)
                 }
             }
             is AppResult.Ok -> {
                 val pdfSession = opened.value as? AndroidxPdfSession
                 if (pdfSession == null) {
-                    _uiState.value = UiState.Error("Unexpected engine session", recoverable = false)
+                    _uiState.value = UiState.Error(strings.reader.unexpectedSessionError, recoverable = false)
                     return
                 }
                 session = pdfSession
@@ -577,11 +630,13 @@ class ReaderViewModel @Inject constructor(
                 val doc = (repository.get(DocumentId(id)) as? AppResult.Ok)?.value
                 val position = repository.readingPosition(DocumentId(id))
                 val prefs = preferencesStore.preferences.first()
+                val resolvedStrings = AppStrings.forLanguage(prefs.appLanguage)
+                cachedStrings = resolvedStrings
                 val appearanceId = doc?.appearanceOverrideId ?: prefs.globalAppearanceId
                 repository.markOpened(DocumentId(id), timeProvider.nowMillis())
                 _uiState.value = UiState.Ready(
                     documentId = id,
-                    title = doc?.title ?: "Document",
+                    title = doc?.title ?: resolvedStrings.reader.documentFallbackTitle,
                     pageCount = pdfSession.pageCount,
                     appearance = ReadingAppearance.byId(appearanceId),
                     initialPageIndex = pendingJumpToPage ?: position?.pageIndex ?: 0,
@@ -704,7 +759,7 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    // ---- EVREN explanation ----------------------------------------------------
+    // ---- Contextual AI explanation ---------------------------------------------
 
     private var explainJob: Job? = null
 
@@ -714,7 +769,10 @@ class ReaderViewModel @Inject constructor(
         sentenceHint: String? = null,
         sourceAnchor: DocumentTextAnchor? = null,
     ) {
-        val word = selectedText.trim()
+        val word = PdfTextCleaner.cleanExtractedText(
+            raw = selectedText,
+            preserveParagraphBreaks = true,
+        )
         if (word.isEmpty()) return
         val sourceContext = ExplainSourceContext(
             anchor = sourceAnchor,
@@ -723,20 +781,30 @@ class ReaderViewModel @Inject constructor(
         )
         explainJob?.cancel()
         explainJob = viewModelScope.launch {
-            val prefs = preferencesStore.preferences.first().ai
+            val allPrefs = preferencesStore.preferences.first()
+            val prefs = allPrefs.ai
+            val strings = AppStrings.forLanguage(allPrefs.appLanguage)
+            cachedStrings = strings
             if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
                 _explanation.value = ExplanationUi.Error(
-                    message = "AI is disabled. Select EVREN and enable Cloud processing in AI Settings.",
+                    message = strings.reader.aiDisabledPrompt,
                     canOpenAiSettings = true,
                     sourceContext = sourceContext,
                 )
                 return@launch
             }
+            val providerName = resolveProviderDisplayName(prefs, strings)
 
-            val sentence = if (prefs.sendSelectedTextOnly) {
+            val rawSentence = if (prefs.sendSelectedTextOnly) {
                 null
             } else {
-                sentenceHint?.takeIf { it.isNotBlank() } ?: extractSentence(word, pageIndex)
+                sentenceHint?.takeIf { it.isNotBlank() }
+                    ?.let { PdfTextCleaner.cleanExtractedText(it, preserveParagraphBreaks = false) }
+                    ?: extractSentence(word, pageIndex)
+            }
+            val sentence = rawSentence?.takeIf {
+                it.isNotBlank() &&
+                    PdfTextCleaner.normalizeForMatching(it) != PdfTextCleaner.normalizeForMatching(word)
             }
 
             val request = ContextualExplanationRequest(
@@ -752,12 +820,12 @@ class ReaderViewModel @Inject constructor(
             if (prefs.showDataPreview && !prefs.rememberConsent) {
                 _explanation.value = ExplanationUi.ConsentPreview(
                     word = request.selectedWord,
-                    payloadPreview = buildPayloadPreview(request),
+                    payloadPreview = buildPayloadPreview(request, providerName, strings),
                     pending = request,
                     sourceContext = sourceContext,
                 )
             } else {
-                runExplain(request, sourceContext)
+                runExplain(request, sourceContext, providerName)
             }
         }
     }
@@ -765,14 +833,24 @@ class ReaderViewModel @Inject constructor(
     fun confirmExplain() {
         val preview = _explanation.value as? ExplanationUi.ConsentPreview ?: return
         explainJob?.cancel()
-        explainJob = viewModelScope.launch { runExplain(preview.pending, preview.sourceContext) }
+        explainJob = viewModelScope.launch {
+            val allPrefs = preferencesStore.preferences.first()
+            val strings = AppStrings.forLanguage(allPrefs.appLanguage)
+            cachedStrings = strings
+            runExplain(preview.pending, preview.sourceContext, resolveProviderDisplayName(allPrefs.ai, strings))
+        }
     }
 
     fun retryExplain() {
         val error = _explanation.value as? ExplanationUi.Error ?: return
         val retry = error.retryRequest ?: return
         explainJob?.cancel()
-        explainJob = viewModelScope.launch { runExplain(retry, error.sourceContext) }
+        explainJob = viewModelScope.launch {
+            val allPrefs = preferencesStore.preferences.first()
+            val strings = AppStrings.forLanguage(allPrefs.appLanguage)
+            cachedStrings = strings
+            runExplain(retry, error.sourceContext, resolveProviderDisplayName(allPrefs.ai, strings))
+        }
     }
 
     fun markExplanationSavedAsResearchNote() {
@@ -788,9 +866,11 @@ class ReaderViewModel @Inject constructor(
     private suspend fun runExplain(
         request: ContextualExplanationRequest,
         sourceContext: ExplainSourceContext? = null,
+        providerName: String = activeAiProviderName.value,
     ) {
         _explanation.value = ExplanationUi.Loading
         val id = documentId
+        val strings = preferencesStore.currentStrings()
         when (val result = explainWordService.explain(request, documentId = id, explicitConsent = true)) {
             is AppResult.Ok -> _explanation.value = ExplanationUi.Result(
                 explanation = result.value,
@@ -799,7 +879,7 @@ class ReaderViewModel @Inject constructor(
                 sourceQuote = sourceContext?.quote?.takeIf { it.isNotBlank() } ?: result.value.word,
             )
             is AppResult.Err -> _explanation.value = ExplanationUi.Error(
-                message = result.error.toUserMessage(),
+                message = result.error.toUserMessage(strings, providerName),
                 canOpenAiSettings = result.error.canOpenSettings(),
                 retryRequest = request,
                 sourceContext = sourceContext,
@@ -808,30 +888,51 @@ class ReaderViewModel @Inject constructor(
     }
 
     private suspend fun extractSentence(word: String, pageIndex: Int): String? {
-        val current = session ?: return null
-        val text = (current.textSelection().pageText(pageIndex) as? AppResult.Ok)?.value
-        if (!text.isNullOrBlank()) {
-            val exact = text.indexOf(word, ignoreCase = false)
-            val idx = if (exact >= 0) exact else text.indexOf(word, ignoreCase = true)
-            if (idx >= 0) {
-                return current.textSelection().sentenceContaining(pageIndex, idx).getOrNull()
-                    ?: com.lexpira.core.dictionary.extraction.TextWindows.sentenceAt(text, idx, idx + word.length)
-            }
+        val pageText = pageTextFor(pageIndex)?.let {
+            PdfTextCleaner.cleanExtractedText(it, preserveParagraphBreaks = true)
+        } ?: return null
+        val match = PdfTextCleaner.locateMatchRange(pageText, word) ?: return null
+        val start = match.first
+        val end = match.last + 1
+        val startSentence = com.lexpira.core.dictionary.extraction.TextWindows.sentenceAt(pageText, start, minOf(end, start + 1))
+        val endSentence = if (end > start + 1) {
+            com.lexpira.core.dictionary.extraction.TextWindows.sentenceAt(pageText, (end - 1).coerceAtLeast(start), end)
+        } else {
+            null
         }
-        val ocr = ocrPages[pageIndex]?.text ?: return null
-        val ocrIdx = ocr.indexOf(word, ignoreCase = true)
-        if (ocrIdx < 0) return null
-        return com.lexpira.core.dictionary.extraction.TextWindows.sentenceAt(ocr, ocrIdx, ocrIdx + word.length)
+        val combined = if (endSentence != null && startSentence != endSentence) {
+            buildEnclosingRange(pageText, start, end, startSentence, endSentence)
+        } else {
+            startSentence
+        }
+        return PdfTextCleaner.cleanExtractedText(combined, preserveParagraphBreaks = false)
     }
 
-    private fun buildPayloadPreview(request: ContextualExplanationRequest): String = buildString {
-        appendLine("This exact text will be sent to EVREN:")
+    private fun buildEnclosingRange(
+        pageText: String,
+        matchStart: Int,
+        matchEnd: Int,
+        firstSentence: String,
+        lastSentence: String,
+    ): String {
+        val sIdx = pageText.lastIndexOf(firstSentence, startIndex = matchStart).takeIf { it >= 0 } ?: matchStart
+        val eIdx = pageText.indexOf(lastSentence, startIndex = (matchEnd - lastSentence.length).coerceAtLeast(0))
+            .let { if (it >= 0) it + lastSentence.length else matchEnd }
+        return if (eIdx > sIdx) pageText.substring(sIdx, eIdx) else "$firstSentence $lastSentence"
+    }
+
+    private fun buildPayloadPreview(
+        request: ContextualExplanationRequest,
+        providerName: String,
+        strings: AppStrings,
+    ): String = buildString {
+        appendLine(strings.reader.sendPreviewHeader(providerName))
         appendLine()
-        appendLine("Word: ${request.selectedWord}")
-        request.sourceSentence?.let { appendLine("Sentence: $it") }
-        request.targetLanguage?.let { appendLine("Answer language: $it") }
+        appendLine(strings.reader.sendPreviewSelected(request.selectedWord))
+        request.sourceSentence?.let { appendLine(strings.reader.sendPreviewSentence(it)) }
+        request.targetLanguage?.let { appendLine(strings.reader.sendPreviewLang(it)) }
         appendLine()
-        append("No other pages or document content are transmitted.")
+        append(strings.reader.sendPreviewFooter)
     }
 
     override fun onCleared() {
@@ -840,26 +941,29 @@ class ReaderViewModel @Inject constructor(
         super.onCleared()
     }
 
-    private fun AppError.toUiError(): UiState = when (this) {
+    private fun AppError.toUiError(strings: AppStrings): UiState = when (this) {
         is AppError.DocumentCorrupted -> UiState.Error(message, recoverable = true)
         is AppError.DocumentProtected -> UiState.PasswordRequired(message)
         is AppError.PermissionRevoked -> UiState.Error(message, recoverable = true)
         is AppError.NotFound -> UiState.Error(message, recoverable = true)
-        else -> UiState.Error("Could not open the document", recoverable = true)
+        else -> UiState.Error(strings.reader.openDocFailed, recoverable = true)
     }
 
-    private fun AppError.toUserMessage(): String = when (this) {
-        is AppError.TermsNotAccepted -> "EVREN terms are not accepted yet. Accept them in AI Settings. ($message)"
-        is AppError.Authentication -> "EVREN API key is missing or rejected. Check it in AI Settings. ($message)"
-        is AppError.RateLimited -> "EVREN rate limit reached" + (retryAfterMillis?.let { " — retry in ${(it / 1000).coerceAtLeast(1)}s." } ?: ". Try again shortly.")
-        is AppError.QuotaExceeded -> "EVREN quota exhausted: $message"
-        is AppError.Timeout -> "The EVREN request timed out. Raise timeout (>=60s) in AI Settings or use auto / qwen3-vl-30b."
-        is AppError.Network -> "Cannot reach EVREN: $message"
-        is AppError.FeatureUnavailable -> message
-        is AppError.InvalidResponse -> message
-        is AppError.Http -> "EVREN error ($code): $message"
-        is AppError.Unknown -> message
-        else -> "The explanation could not be produced."
+    private fun AppError.toUserMessage(
+        strings: AppStrings,
+        providerName: String = strings.common.navAi,
+    ): String = when (this) {
+        is AppError.FeatureUnavailable -> message.ifBlank { strings.reader.aiExplanationFailed }
+        is AppError.InvalidResponse -> message.ifBlank { strings.reader.aiExplanationFailed }
+        is AppError.Unknown -> message.ifBlank { strings.reader.aiExplanationFailed }
+        is AppError.Authentication,
+        is AppError.TermsNotAccepted,
+        is AppError.RateLimited,
+        is AppError.QuotaExceeded,
+        is AppError.Timeout,
+        is AppError.Network,
+        is AppError.Http -> strings.formatAiError(this, providerName)
+        else -> strings.reader.aiExplanationFailed
     }
 
     private fun AppError.canOpenSettings(): Boolean = when (this) {
@@ -874,7 +978,7 @@ class ReaderViewModel @Inject constructor(
 
     companion object {
         private const val POSITION_SAVE_DEBOUNCE_MS = 800L
-        const val MAX_SELECTION_CHARS = 1200
-        const val MAX_SENTENCE_CHARS = 1200
+        const val MAX_SELECTION_CHARS = 3000
+        const val MAX_SENTENCE_CHARS = 1500
     }
 }

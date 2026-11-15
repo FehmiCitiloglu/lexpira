@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 
 private val Context.lexpiraDataStore: DataStore<Preferences> by preferencesDataStore(name = "lexpira_prefs")
 
@@ -21,6 +22,7 @@ private val Context.lexpiraDataStore: DataStore<Preferences> by preferencesDataS
 class UserPreferencesStore(private val context: Context) : UserPreferenceSource {
 
     private object Keys {
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
         val GLOBAL_APPEARANCE_ID = stringPreferencesKey("global_appearance_id")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
         val HOVER_PREVIEW_ENABLED = booleanPreferencesKey("hover_preview_enabled")
@@ -36,6 +38,8 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         val AI_MAX_OUTPUT_TOKENS = intPreferencesKey("ai_max_output_tokens")
         val AI_RESPONSE_LANGUAGE = stringPreferencesKey("ai_response_language")
         val AI_CONTEXT_LENGTH_CHARS = intPreferencesKey("ai_context_length_chars")
+        val AI_CUSTOM_PROVIDERS_JSON = stringPreferencesKey("ai_custom_providers_json")
+        val AI_PROVIDER_MODELS_JSON = stringPreferencesKey("ai_provider_models_json")
     }
 
     override val preferences: Flow<UserPreferences> = context.lexpiraDataStore.data.map { prefs ->
@@ -45,20 +49,13 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
                 ?: LibrarySort.RECENTLY_OPENED,
             hoverPreviewEnabled = prefs[Keys.HOVER_PREVIEW_ENABLED] ?: false,
             copyImportedDocuments = prefs[Keys.COPY_IMPORTED_DOCUMENTS] ?: true,
-            ai = AiPreferences(
-                providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiPreferences.PROVIDER_DISABLED,
-                modelId = normalizeModelId(prefs[Keys.AI_MODEL_ID]),
-                cloudProcessingEnabled = prefs[Keys.AI_CLOUD_PROCESSING_ENABLED] ?: false,
-                sendSelectedTextOnly = prefs[Keys.AI_SEND_SELECTED_TEXT_ONLY] ?: true,
-                showDataPreview = prefs[Keys.AI_SHOW_DATA_PREVIEW] ?: true,
-                rememberConsent = prefs[Keys.AI_REMEMBER_CONSENT] ?: false,
-                requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 60_000L,
-                maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 1024,
-                responseLanguage = prefs[Keys.AI_RESPONSE_LANGUAGE],
-                contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
-            ),
+            ai = readAiPreferences(prefs),
+            appLanguage = prefs[Keys.APP_LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
+                ?: AppLanguage.SYSTEM,
         )
     }
+
+    override suspend fun setAppLanguage(language: AppLanguage) = edit { it[Keys.APP_LANGUAGE] = language.name }
 
     suspend fun setGlobalAppearanceId(id: String) = edit { it[Keys.GLOBAL_APPEARANCE_ID] = id }
 
@@ -70,18 +67,7 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
 
     override suspend fun updateAi(transform: (AiPreferences) -> AiPreferences) {
         context.lexpiraDataStore.edit { prefs ->
-            val current = AiPreferences(
-                providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiPreferences.PROVIDER_DISABLED,
-                modelId = normalizeModelId(prefs[Keys.AI_MODEL_ID]),
-                cloudProcessingEnabled = prefs[Keys.AI_CLOUD_PROCESSING_ENABLED] ?: false,
-                sendSelectedTextOnly = prefs[Keys.AI_SEND_SELECTED_TEXT_ONLY] ?: true,
-                showDataPreview = prefs[Keys.AI_SHOW_DATA_PREVIEW] ?: true,
-                rememberConsent = prefs[Keys.AI_REMEMBER_CONSENT] ?: false,
-                requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 60_000L,
-                maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 1024,
-                responseLanguage = prefs[Keys.AI_RESPONSE_LANGUAGE],
-                contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
-            )
+            val current = readAiPreferences(prefs)
             val updated = transform(current)
             prefs[Keys.AI_PROVIDER_ID] = updated.providerId
             if (updated.modelId == null) prefs.remove(Keys.AI_MODEL_ID) else prefs[Keys.AI_MODEL_ID] = updated.modelId
@@ -97,7 +83,44 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
                 prefs[Keys.AI_RESPONSE_LANGUAGE] = updated.responseLanguage
             }
             prefs[Keys.AI_CONTEXT_LENGTH_CHARS] = updated.contextLengthChars
+            if (updated.customProviders.isEmpty()) {
+                prefs.remove(Keys.AI_CUSTOM_PROVIDERS_JSON)
+            } else {
+                prefs[Keys.AI_CUSTOM_PROVIDERS_JSON] = json.encodeToString(updated.customProviders)
+            }
+            if (updated.providerModels.isEmpty()) {
+                prefs.remove(Keys.AI_PROVIDER_MODELS_JSON)
+            } else {
+                prefs[Keys.AI_PROVIDER_MODELS_JSON] = json.encodeToString(updated.providerModels)
+            }
         }
+    }
+
+    private fun readAiPreferences(prefs: Preferences): AiPreferences = AiPreferences(
+        providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiPreferences.PROVIDER_DISABLED,
+        modelId = normalizeModelId(prefs[Keys.AI_MODEL_ID]),
+        cloudProcessingEnabled = prefs[Keys.AI_CLOUD_PROCESSING_ENABLED] ?: false,
+        sendSelectedTextOnly = prefs[Keys.AI_SEND_SELECTED_TEXT_ONLY] ?: true,
+        showDataPreview = prefs[Keys.AI_SHOW_DATA_PREVIEW] ?: true,
+        rememberConsent = prefs[Keys.AI_REMEMBER_CONSENT] ?: false,
+        requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 60_000L,
+        maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 1024,
+        responseLanguage = prefs[Keys.AI_RESPONSE_LANGUAGE],
+        contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
+        customProviders = decodeCustomProviders(prefs[Keys.AI_CUSTOM_PROVIDERS_JSON]),
+        providerModels = decodeProviderModels(prefs[Keys.AI_PROVIDER_MODELS_JSON]),
+    )
+
+    private fun decodeCustomProviders(raw: String?): List<AiProviderProfile> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<AiProviderProfile>>(raw) }
+            .getOrDefault(emptyList())
+    }
+
+    private fun decodeProviderModels(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }
+            .getOrDefault(emptyMap())
     }
 
     private fun normalizeModelId(id: String?): String? {
@@ -110,6 +133,7 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
     }
 
     private companion object {
+        val json = Json { ignoreUnknownKeys = true }
         val RETIRED_MODEL_IDS = setOf(
             "mimo-v2.6-pro",
             "xiaomi/mimo-v2.6-pro",

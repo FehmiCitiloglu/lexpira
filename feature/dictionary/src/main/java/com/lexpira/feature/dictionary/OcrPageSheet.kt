@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.dictionary.language.OcrPage
 import com.lexpira.core.dictionary.language.OcrWord
 
@@ -14,23 +15,24 @@ import com.lexpira.core.dictionary.language.OcrWord
 @Composable
 fun OcrPageSheet(loading: Boolean, page: OcrPage?, message: String?, onWord: (OcrWord) -> Unit,
     onRetry: () -> Unit, onDismiss: () -> Unit, onRepair: ((OcrWord) -> Unit)? = null) {
+    val strings = LocalAppStrings.current
     var query by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 650.dp), contentPadding = PaddingValues(20.dp)) {
             item {
-                Text("Recognized page words", style = MaterialTheme.typography.headlineSmall)
-                Text("On-device Latin-script OCR. Recognition can contain errors; choose a word to look it up. Hover targeting is also available on this page after recognition.")
+                Text(strings.vocabulary.ocrTitle, style = MaterialTheme.typography.headlineSmall)
+                Text(strings.vocabulary.ocrDescription)
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 message?.let { Text(it) }
-                OutlinedTextField(query, { query = it.take(100) }, label = { Text("Find a recognized word") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(query, { query = it.take(100) }, label = { Text(strings.vocabulary.ocrSearchLabel) }, modifier = Modifier.fillMaxWidth())
             }
             val words = page?.words.orEmpty().filter { it.text.contains(query, ignoreCase = true) }
             items(words.take(500)) { word -> Row {
                 TextButton(onClick = { onWord(word) }) { Text(word.text) }
-                if (onRepair != null) TextButton(onClick = { onRepair(word) }) { Text("Re-anchor saved source") }
+                if (onRepair != null) TextButton(onClick = { onRepair(word) }) { Text(strings.vocabulary.ocrReanchorBtn) }
             } }
-            if (words.size > 500) item { Text("Showing the first 500 matches. Search to narrow the list.") }
-            item { TextButton(onClick = onRetry, enabled = !loading) { Text("Recognize current page") } }
+            if (words.size > 500) item { Text(strings.vocabulary.ocrFirst500Notice) }
+            item { TextButton(onClick = onRetry, enabled = !loading) { Text(strings.vocabulary.ocrRecognizeCurrentBtn) } }
         }
     }
 }

@@ -2,7 +2,6 @@ package com.lexpira.feature.aisettings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.lexpira.core.ai.api.AICapability
 import com.lexpira.core.ai.api.AIInferenceRequest
 import com.lexpira.core.ai.api.AIModel
 import com.lexpira.core.ai.api.AIProviderHealth
@@ -13,19 +12,71 @@ import com.lexpira.core.ai.api.ProviderState
 import com.lexpira.core.ai.api.TermsStatus
 import com.lexpira.core.ai.domain.AiResponseCache
 import com.lexpira.core.ai.domain.AiUsageRecorder
+import com.lexpira.core.ai.domain.DefaultAIProviderRegistry
 import com.lexpira.core.ai.domain.RequestHasher
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.i18n.AppStrings
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.AiAuthScheme
 import com.lexpira.core.common.preferences.AiPreferences
+import com.lexpira.core.common.preferences.AiProviderPresetTemplate
+import com.lexpira.core.common.preferences.AiProviderPresets
+import com.lexpira.core.common.preferences.AiProviderProfile
+import com.lexpira.core.common.preferences.AiProviderProtocol
 import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.security.CredentialStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+/**
+ * Rich metadata for a selectable AI provider entry displayed on the AI Settings screen.
+ */
+data class ProviderOptionUi(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+    val isOffline: Boolean = false,
+    val isBuiltInEvren: Boolean = false,
+    val isCustom: Boolean = false,
+    val profile: AiProviderProfile? = null,
+    val hasApiKey: Boolean = false,
+    val requiresApiKey: Boolean = true,
+    val selectedModelId: String? = null,
+)
+
+/**
+ * State for the Add / Edit AI provider modal sheet or dialog.
+ * API key input stays strictly ephemeral in UI state and is written only to Keystore [CredentialStore].
+ */
+data class ProviderEditorState(
+    val editingProviderId: String? = null,
+    val suggestedPresetId: String? = null,
+    val displayName: String = "",
+    val baseUrl: String = "https://",
+    val protocol: AiProviderProtocol = AiProviderProtocol.OPENAI_COMPATIBLE,
+    val authScheme: AiAuthScheme = AiAuthScheme.BEARER,
+    val defaultModelId: String = "",
+    val apiKeyInput: String = "",
+    val apiKeyPlaceholder: String = "",
+    val keyHelpUrl: String? = null,
+    val hasExistingKey: Boolean = false,
+    val requiresApiKey: Boolean = true,
+    val supportsModelDiscovery: Boolean = true,
+    val activateAfterSave: Boolean = true,
+    val keyMatchedPreset: AiProviderPresetTemplate? = null,
+    val validationError: String? = null,
+) {
+    val isEditing: Boolean get() = editingProviderId != null
+}
 
 @HiltViewModel
 class AiSettingsViewModel @Inject constructor(
@@ -39,14 +90,21 @@ class AiSettingsViewModel @Inject constructor(
     data class UiState(
         val providerId: String = AiPreferences.PROVIDER_DISABLED,
         val providerOptions: List<Pair<String, String>> = emptyList(),
+        val providerCards: List<ProviderOptionUi> = emptyList(),
+        val activeProviderName: String = OFFLINE_DISPLAY_NAME,
+        val activeProfile: AiProviderProfile? = null,
+        val isBuiltInEvren: Boolean = false,
+        val activeRequiresApiKey: Boolean = true,
         val hasApiKey: Boolean = false,
         val apiKeyInput: String = "",
+        val suggestedPresetForKey: AiProviderPresetTemplate? = null,
         val health: AIProviderHealth? = null,
         val terms: TermsStatus? = null,
         val termsText: String? = null,
         val models: List<AIModel> = emptyList(),
         val modelsRefreshedAt: Long? = null,
         val selectedModelId: String? = null,
+        val manualModelInput: String = "",
         val requestCount: Int = 0,
         val totalTokens: Int = 0,
         val cacheEntries: Int = 0,
@@ -59,6 +117,10 @@ class AiSettingsViewModel @Inject constructor(
         val responseLanguage: String? = null,
         val contextLengthChars: Int = 600,
         val message: String? = null,
+        val isBusy: Boolean = false,
+        val lastTestSuccess: Boolean? = null,
+        val presetCatalog: List<AiProviderPresetTemplate> = AiProviderPresets.PRESET_TEMPLATES,
+        val editorState: ProviderEditorState? = null,
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -66,34 +128,12 @@ class AiSettingsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            val prefs = preferencesStore.preferences.first()
-            val providerOptions = buildList {
-                add(AiPreferences.PROVIDER_DISABLED to "Disabled (offline only)")
-                registry.providers()
-                    .filter { it !is NoAiProvider }
-                    .forEach { add(it.providerId to it.displayName) }
-            }
-            _uiState.value = _uiState.value.copy(
-                providerId = prefs.ai.providerId,
-                providerOptions = providerOptions,
-                hasApiKey = registry.provider(prefs.ai.providerId)?.let {
-                    credentialStore.hasApiKey(it.providerId)
-                } ?: false,
-                models = registry.provider(prefs.ai.providerId)?.modelDiscovery?.cached()?.models.orEmpty(),
-                modelsRefreshedAt = registry.provider(prefs.ai.providerId)?.modelDiscovery?.cached()?.refreshedAtMillis,
-                selectedModelId = prefs.ai.modelId,
-                cloudEnabled = prefs.ai.cloudProcessingEnabled,
-                sendSelectedOnly = prefs.ai.sendSelectedTextOnly,
-                showDataPreview = prefs.ai.showDataPreview,
-                rememberConsent = prefs.ai.rememberConsent,
-                timeoutMs = prefs.ai.requestTimeoutMs,
-                maxOutputTokens = prefs.ai.maxOutputTokens,
-                responseLanguage = prefs.ai.responseLanguage,
-                contextLengthChars = prefs.ai.contextLengthChars,
-                requestCount = usageRecorder.requestCount(),
-                totalTokens = usageRecorder.totalTokens(),
-                cacheEntries = cache.entryCount(),
-            )
+            reloadUiState(clearStatus = false)
+            preferencesStore.preferences
+                .map { it.appLanguage }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { reloadUiState(clearStatus = false) }
         }
     }
 
@@ -101,40 +141,55 @@ class AiSettingsViewModel @Inject constructor(
 
     fun setProvider(providerId: String) {
         viewModelScope.launch {
-            preferencesStore.updateAi { it.copy(providerId = providerId) }
-            val hasKey = registry.provider(providerId)?.let { credentialStore.hasApiKey(it.providerId) } ?: false
-            _uiState.value = _uiState.value.copy(
-                providerId = providerId,
-                hasApiKey = hasKey,
-                health = null,
-                terms = null,
-                termsText = null,
-                message = null,
-            )
+            preferencesStore.updateAi { prefs ->
+                val targetModel = prefs.providerModels[providerId]
+                    ?: if (prefs.providerId == providerId) prefs.modelId else null
+                prefs.copy(
+                    providerId = providerId,
+                    modelId = targetModel,
+                )
+            }
+            reloadUiState(clearStatus = true)
         }
     }
 
     fun setApiKeyInput(value: String) {
-        _uiState.value = _uiState.value.copy(apiKeyInput = value)
+        val suggestion = AiProviderPresets.suggestTemplateForApiKey(value)
+            ?.takeIf { it.id != _uiState.value.providerId }
+        _uiState.value = _uiState.value.copy(
+            apiKeyInput = value,
+            suggestedPresetForKey = suggestion,
+        )
+    }
+
+    /** Applies a key-prefix preset suggestion, keeping the already-typed key intact for convenience. */
+    fun openSuggestedPresetEditor() {
+        val suggested = _uiState.value.suggestedPresetForKey ?: return
+        val typedKey = _uiState.value.apiKeyInput.trim()
+        openPresetEditor(template = suggested, prefillApiKey = typedKey)
     }
 
     /** Persists the key through the Keystore-backed store. The key is never logged. */
     fun saveApiKey() {
         val state = _uiState.value
         val key = state.apiKeyInput.trim()
-        if (key.isEmpty()) {
-            _uiState.value = state.copy(message = "Enter an API key first")
-            return
-        }
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            if (key.isEmpty()) {
+                _uiState.value = state.copy(message = strings.aiSettings.msgEnterApiKeyFirst)
+                return@launch
+            }
             when (val saved = credentialStore.saveApiKey(state.providerId, key)) {
-                is AppResult.Ok -> _uiState.value = _uiState.value.copy(
-                    apiKeyInput = "",
-                    hasApiKey = true,
-                    message = "API key stored securely",
-                )
+                is AppResult.Ok -> {
+                    reloadUiState(clearStatus = false)
+                    _uiState.value = _uiState.value.copy(
+                        apiKeyInput = "",
+                        suggestedPresetForKey = null,
+                        message = strings.aiSettings.msgApiKeySavedEncrypted,
+                    )
+                }
                 is AppResult.Err -> _uiState.value = _uiState.value.copy(
-                    message = saved.error.toUserMessage(),
+                    message = saved.error.toUserMessage(state.activeProviderName, strings),
                 )
             }
         }
@@ -143,47 +198,69 @@ class AiSettingsViewModel @Inject constructor(
     fun removeApiKey() {
         val state = _uiState.value
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
             credentialStore.deleteApiKey(state.providerId)
+            reloadUiState(clearStatus = false)
             _uiState.value = _uiState.value.copy(
-                hasApiKey = false,
                 apiKeyInput = "",
                 health = null,
-                message = "API key removed",
+                lastTestSuccess = null,
+                message = strings.aiSettings.msgApiKeyRemoved,
             )
         }
     }
 
     fun validateConnection() {
         viewModelScope.launch {
-            val provider = registry.provider(_uiState.value.providerId)
+            val strings = preferencesStore.currentStrings()
+            val prefs = preferencesStore.preferences.first().ai
+            syncRegistry(prefs.customProviders)
+            val state = _uiState.value
+            val provider = registry.provider(state.providerId)
             if (provider == null || provider is NoAiProvider) {
-                _uiState.value = _uiState.value.copy(message = "Select a provider first")
+                _uiState.value = state.copy(message = strings.aiSettings.msgSelectProviderFirst)
                 return@launch
             }
-            _uiState.value = _uiState.value.copy(message = "Checking connection…")
+            _uiState.value = state.copy(
+                isBusy = true,
+                lastTestSuccess = null,
+                message = strings.aiSettings.msgCheckingConnection(provider.displayName),
+            )
             val health = provider.health()
-            val terms = if (health.state == ProviderState.READY || health.state == ProviderState.NEEDS_TERMS_ACCEPTANCE) {
+            val terms = if (
+                provider.providerId == EVREN_PROVIDER_ID &&
+                (health.state == ProviderState.READY || health.state == ProviderState.NEEDS_TERMS_ACCEPTANCE)
+            ) {
                 (provider.termsStatus() as? AppResult.Ok)?.value
-            } else null
+            } else {
+                null
+            }
             val refreshedModels = if (health.state == ProviderState.READY) {
                 (provider.modelDiscovery.refresh() as? AppResult.Ok)?.value
-            } else null
+            } else {
+                null
+            }
             _uiState.value = _uiState.value.copy(
+                isBusy = false,
                 health = health,
                 terms = terms ?: _uiState.value.terms,
                 models = refreshedModels?.models ?: _uiState.value.models,
                 modelsRefreshedAt = refreshedModels?.refreshedAtMillis ?: _uiState.value.modelsRefreshedAt,
+                lastTestSuccess = health.state == ProviderState.READY,
                 message = when (health.state) {
                     ProviderState.READY -> buildString {
-                        append("Connection OK")
-                        if (terms != null && !terms.accepted) append(" — please accept terms below.")
-                        else if (!_uiState.value.cloudEnabled) append(" — enable Cloud Processing below to start.")
+                        append(strings.aiSettings.msgConnectionVerified(provider.displayName))
+                        if (terms != null && !terms.accepted) {
+                            append(strings.aiSettings.msgVerifiedTermsSuffix)
+                        } else if (!_uiState.value.cloudEnabled) {
+                            append(strings.aiSettings.msgVerifiedEnableCloudSuffix)
+                        }
                     }
-                    ProviderState.NOT_CONFIGURED -> "No API key configured"
-                    ProviderState.UNAUTHENTICATED -> health.detail ?: "The API key was rejected"
-                    ProviderState.NEEDS_TERMS_ACCEPTANCE -> "Terms must be accepted before use"
-                    ProviderState.UNAVAILABLE -> health.detail ?: "Provider unavailable"
-                    ProviderState.DISABLED -> "Provider disabled"
+                    ProviderState.NOT_CONFIGURED -> strings.aiSettings.msgNoApiKeyConfigured(provider.displayName)
+                    ProviderState.UNAUTHENTICATED -> health.detail ?: strings.aiSettings.msgApiKeyRejected
+                    ProviderState.NEEDS_TERMS_ACCEPTANCE -> strings.aiSettings.msgTermsAcceptanceNeeded
+                    ProviderState.UNAVAILABLE -> health.detail ?: strings.aiSettings.msgProviderUnavailable(provider.displayName)
+                    ProviderState.DISABLED -> strings.aiSettings.msgProviderDisabled
                 },
             )
         }
@@ -191,35 +268,320 @@ class AiSettingsViewModel @Inject constructor(
 
     fun testChatCompletion() {
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            val prefs = preferencesStore.preferences.first().ai
+            syncRegistry(prefs.customProviders)
             val state = _uiState.value
             val provider = registry.provider(state.providerId)
             if (provider == null || provider is NoAiProvider) {
-                _uiState.value = state.copy(message = "Select EVREN as provider first")
+                _uiState.value = state.copy(message = strings.aiSettings.msgSelectProviderFirst)
                 return@launch
             }
-            _uiState.value = state.copy(message = "Sending test prompt to ${state.selectedModelId ?: "auto"}…")
             val testModel = state.selectedModelId
-            val reqHash = RequestHasher.hash("settings-probe", provider.providerId, testModel, System.currentTimeMillis().toString())
+            val displayModel = testModel ?: state.activeProfile?.defaultModelId ?: "auto"
+            _uiState.value = state.copy(
+                isBusy = true,
+                lastTestSuccess = null,
+                message = strings.aiSettings.msgTestingConnection(provider.displayName, displayModel),
+            )
+            val reqHash = RequestHasher.hash(
+                "settings-probe",
+                provider.providerId,
+                testModel,
+                System.currentTimeMillis().toString(),
+            )
             val res = provider.complete(
                 AIInferenceRequest(
                     requestType = AIRequestType.GENERIC_CHAT,
                     providerId = provider.providerId,
                     modelId = testModel,
-                    systemPrompt = "Reply in one short sentence.",
-                    userContent = "Say EVREN OK.",
+                    systemPrompt = "Reply briefly with OK.",
+                    userContent = "Say OK.",
                     maxOutputTokens = maxOf(state.maxOutputTokens, 512),
                     requestHash = reqHash,
                     contextHash = reqHash,
-                )
+                ),
             )
             _uiState.value = when (res) {
                 is AppResult.Ok -> _uiState.value.copy(
-                    message = "Chat test OK (${res.value.modelId}, ${res.value.latencyMillis}ms): ${res.value.text.take(80)}",
+                    isBusy = false,
+                    lastTestSuccess = true,
+                    message = strings.aiSettings.msgTestSuccess(
+                        res.value.modelId,
+                        res.value.latencyMillis,
+                        res.value.text.take(80),
+                    ),
                 )
                 is AppResult.Err -> _uiState.value.copy(
-                    message = res.error.toUserMessage(),
+                    isBusy = false,
+                    lastTestSuccess = false,
+                    message = res.error.toUserMessage(provider.displayName, strings),
                 )
             }
+        }
+    }
+
+    // ---- custom & preset providers ---------------------------------------------
+
+    /**
+     * Opens the Add / Edit dialog prefilled from a preset catalog template.
+     * If a profile with [AiProviderPresetTemplate.id] already exists, opens it for editing instead
+     * (unless explicitly starting from [AiProviderPresets.CUSTOM_OPENAI_TEMPLATE]).
+     */
+    fun openPresetEditor(
+        template: AiProviderPresetTemplate,
+        prefillApiKey: String = "",
+    ) {
+        viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            val prefs = preferencesStore.preferences.first().ai
+            val existing = if (template.id != AiProviderPresets.CUSTOM_OPENAI_TEMPLATE.id) {
+                prefs.customProviders.firstOrNull { it.id == template.id }
+            } else {
+                null
+            }
+            if (existing != null) {
+                openEditProviderEditor(existing, prefillApiKey)
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    editorState = ProviderEditorState(
+                        editingProviderId = null,
+                        suggestedPresetId = template.id,
+                        displayName = if (template.id == AiProviderPresets.CUSTOM_OPENAI_TEMPLATE.id) {
+                            ""
+                        } else {
+                            template.displayName
+                        },
+                        baseUrl = template.baseUrl,
+                        protocol = template.protocol,
+                        authScheme = template.authScheme,
+                        defaultModelId = template.defaultModelId.orEmpty(),
+                        apiKeyInput = prefillApiKey,
+                        apiKeyPlaceholder = strings.aiPresetKeyPlaceholder(template.id, template.apiKeyPlaceholder),
+                        keyHelpUrl = template.keyHelpUrl,
+                        hasExistingKey = false,
+                        requiresApiKey = template.requiresApiKey,
+                        supportsModelDiscovery = template.supportsModelDiscovery,
+                        activateAfterSave = true,
+                        keyMatchedPreset = null,
+                        validationError = null,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun openCustomProviderEditor() {
+        openPresetEditor(AiProviderPresets.CUSTOM_OPENAI_TEMPLATE)
+    }
+
+    fun openEditProviderEditor(
+        profile: AiProviderProfile,
+        prefillApiKey: String = "",
+    ) {
+        viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            val template = AiProviderPresets.findTemplate(profile.id)
+            val hasKey = credentialStore.hasApiKey(profile.id)
+            _uiState.value = _uiState.value.copy(
+                editorState = ProviderEditorState(
+                    editingProviderId = profile.id,
+                    suggestedPresetId = template?.id,
+                    displayName = profile.displayName,
+                    baseUrl = profile.baseUrl,
+                    protocol = profile.protocol,
+                    authScheme = profile.authScheme,
+                    defaultModelId = profile.defaultModelId.orEmpty(),
+                    apiKeyInput = prefillApiKey,
+                    apiKeyPlaceholder = template?.let {
+                        strings.aiPresetKeyPlaceholder(it.id, it.apiKeyPlaceholder)
+                    } ?: strings.aiSettings.presetCustomPlaceholder,
+                    keyHelpUrl = template?.keyHelpUrl,
+                    hasExistingKey = hasKey,
+                    requiresApiKey = profile.requiresApiKey,
+                    supportsModelDiscovery = profile.supportsModelDiscovery,
+                    activateAfterSave = true,
+                    keyMatchedPreset = null,
+                    validationError = null,
+                ),
+            )
+        }
+    }
+
+    fun dismissProviderEditor() {
+        _uiState.value = _uiState.value.copy(editorState = null)
+    }
+
+    fun updateEditorDraft(transform: (ProviderEditorState) -> ProviderEditorState) {
+        val current = _uiState.value.editorState ?: return
+        val updated = transform(current).copy(validationError = null)
+        val detectedPreset = AiProviderPresets.suggestTemplateForApiKey(updated.apiKeyInput)
+            ?.takeIf { !updated.isEditing && it.baseUrl != updated.baseUrl.trim().trimEnd('/') }
+        _uiState.value = _uiState.value.copy(
+            editorState = updated.copy(keyMatchedPreset = detectedPreset),
+        )
+    }
+
+    fun applyDetectedPresetInEditor() {
+        val current = _uiState.value.editorState ?: return
+        val detected = current.keyMatchedPreset ?: return
+        viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            _uiState.value = _uiState.value.copy(
+                editorState = current.copy(
+                    suggestedPresetId = detected.id,
+                    displayName = detected.displayName,
+                    baseUrl = detected.baseUrl,
+                    protocol = detected.protocol,
+                    authScheme = detected.authScheme,
+                    defaultModelId = detected.defaultModelId.orEmpty(),
+                    apiKeyPlaceholder = strings.aiPresetKeyPlaceholder(detected.id, detected.apiKeyPlaceholder),
+                    keyHelpUrl = detected.keyHelpUrl,
+                    requiresApiKey = detected.requiresApiKey,
+                    supportsModelDiscovery = detected.supportsModelDiscovery,
+                    keyMatchedPreset = null,
+                    validationError = null,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Validates and persists the provider currently held in [UiState.editorState].
+     * Any entered API key is written exclusively to Keystore [CredentialStore] and never stored
+     * inside [AiProviderProfile] or [UserPreferences].
+     */
+    fun submitProviderEditor() {
+        val editor = _uiState.value.editorState ?: return
+        val cleanName = editor.displayName.trim()
+        val validatedUrl = AiProviderPresets.validateEndpointUrl(editor.baseUrl)
+        val cleanDefaultModel = editor.defaultModelId.trim().ifEmpty { null }
+        val cleanKey = editor.apiKeyInput.trim()
+
+        viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            if (cleanName.isEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    editorState = editor.copy(validationError = strings.aiSettings.msgProviderNameRequired),
+                )
+                return@launch
+            }
+            if (validatedUrl == null) {
+                _uiState.value = _uiState.value.copy(
+                    editorState = editor.copy(
+                        validationError = strings.aiSettings.msgInvalidBaseUrl,
+                    ),
+                )
+                return@launch
+            }
+
+            val prefs = preferencesStore.preferences.first().ai
+            val existingIds = prefs.customProviders.map { it.id }.toSet() + setOf(
+                AiPreferences.PROVIDER_DISABLED,
+                EVREN_PROVIDER_ID,
+            )
+            val targetId = editor.editingProviderId ?: run {
+                val presetId = editor.suggestedPresetId
+                    ?.takeIf { it != AiProviderPresets.CUSTOM_OPENAI_TEMPLATE.id }
+                if (presetId != null && presetId !in existingIds) {
+                    presetId
+                } else {
+                    AiProviderPresets.generateCustomId(cleanName, existingIds)
+                }
+            }
+
+            if (cleanKey.isNotEmpty()) {
+                when (val saved = credentialStore.saveApiKey(targetId, cleanKey)) {
+                    is AppResult.Err -> {
+                        _uiState.value = _uiState.value.copy(
+                            editorState = editor.copy(validationError = saved.error.toUserMessage(cleanName, strings)),
+                        )
+                        return@launch
+                    }
+                    is AppResult.Ok -> Unit
+                }
+            }
+
+            val profile = AiProviderProfile(
+                id = targetId,
+                displayName = cleanName,
+                baseUrl = validatedUrl,
+                protocol = editor.protocol,
+                authScheme = editor.authScheme,
+                defaultModelId = cleanDefaultModel,
+                supportsModelDiscovery = editor.supportsModelDiscovery,
+                requiresApiKey = editor.requiresApiKey && editor.authScheme != AiAuthScheme.NONE,
+                isBuiltInPreset = AiProviderPresets.findTemplate(targetId) != null,
+            )
+
+            preferencesStore.updateAi { current ->
+                val withoutTarget = current.customProviders.filterNot { it.id == targetId }
+                val updatedProfiles = withoutTarget + profile
+                val updatedModels = current.providerModels.toMutableMap()
+                if (targetId !in updatedModels && cleanDefaultModel != null) {
+                    updatedModels[targetId] = cleanDefaultModel
+                }
+                val nextProviderId = if (editor.activateAfterSave) targetId else current.providerId
+                val nextModelId = if (editor.activateAfterSave) updatedModels[targetId] else current.modelId
+                current.copy(
+                    providerId = nextProviderId,
+                    modelId = nextModelId,
+                    customProviders = updatedProfiles,
+                    providerModels = updatedModels,
+                )
+            }
+
+            reloadUiState(clearStatus = false)
+            _uiState.value = _uiState.value.copy(
+                editorState = null,
+                apiKeyInput = "",
+                suggestedPresetForKey = null,
+                health = null,
+                lastTestSuccess = null,
+                message = strings.aiSettings.msgProviderSaved(
+                    cleanName,
+                    editor.activateAfterSave,
+                    cleanKey.isNotEmpty(),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Deletes a user-added or preset provider configuration along with its Keystore API key.
+     */
+    fun deleteCustomProvider(providerId: String) {
+        if (providerId == AiPreferences.PROVIDER_DISABLED || providerId == EVREN_PROVIDER_ID) return
+        viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            credentialStore.deleteApiKey(providerId)
+            preferencesStore.updateAi { current ->
+                val remaining = current.customProviders.filterNot { it.id == providerId }
+                val updatedModels = current.providerModels - providerId
+                val nextProviderId = if (current.providerId == providerId) {
+                    EVREN_PROVIDER_ID
+                } else {
+                    current.providerId
+                }
+                val nextModelId = if (current.providerId == providerId) {
+                    updatedModels[nextProviderId]
+                } else {
+                    current.modelId
+                }
+                current.copy(
+                    providerId = nextProviderId,
+                    modelId = nextModelId,
+                    customProviders = remaining,
+                    providerModels = updatedModels,
+                )
+            }
+            reloadUiState(clearStatus = false)
+            _uiState.value = _uiState.value.copy(
+                editorState = null,
+                health = null,
+                lastTestSuccess = null,
+                message = strings.aiSettings.msgProviderAndKeyRemoved,
+            )
         }
     }
 
@@ -227,27 +589,62 @@ class AiSettingsViewModel @Inject constructor(
 
     fun refreshModels() {
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            val prefs = preferencesStore.preferences.first().ai
+            syncRegistry(prefs.customProviders)
             val provider = registry.provider(_uiState.value.providerId)
             if (provider == null || provider is NoAiProvider) return@launch
-            _uiState.value = _uiState.value.copy(message = "Refreshing models…")
+            _uiState.value = _uiState.value.copy(
+                isBusy = true,
+                message = strings.aiSettings.msgRefreshingModels(provider.displayName),
+            )
             when (val result = provider.modelDiscovery.refresh()) {
                 is AppResult.Ok -> _uiState.value = _uiState.value.copy(
+                    isBusy = false,
                     models = result.value.models,
                     modelsRefreshedAt = result.value.refreshedAtMillis,
-                    message = "${result.value.models.size} models available",
+                    message = strings.aiSettings.msgModelsListed(result.value.models.size),
                 )
                 is AppResult.Err -> _uiState.value = _uiState.value.copy(
-                    message = result.error.toUserMessage(),
+                    isBusy = false,
+                    message = result.error.toUserMessage(provider.displayName, strings),
                 )
             }
         }
     }
 
-    /** null = auto routing mode (never a particular foundation model). */
-    fun selectModel(modelId: String?) {
+    fun setManualModelInput(value: String) {
+        _uiState.value = _uiState.value.copy(manualModelInput = value)
+    }
+
+    fun applyManualModelId() {
+        val clean = _uiState.value.manualModelInput.trim().ifEmpty { null }
         viewModelScope.launch {
-            preferencesStore.updateAi { it.copy(modelId = modelId) }
-            _uiState.value = _uiState.value.copy(selectedModelId = modelId)
+            val strings = preferencesStore.currentStrings()
+            _uiState.value = _uiState.value.copy(
+                message = clean?.let { strings.aiSettings.msgModelSelected(it) } ?: strings.aiSettings.msgModelAuto,
+            )
+        }
+        selectModel(clean)
+    }
+
+    /** null = auto routing mode (uses provider default or capability routing). */
+    fun selectModel(modelId: String?) {
+        val clean = modelId?.trim()?.ifEmpty { null }
+        viewModelScope.launch {
+            preferencesStore.updateAi { current ->
+                val updatedMap = current.providerModels.toMutableMap()
+                if (clean == null) {
+                    updatedMap.remove(current.providerId)
+                } else {
+                    updatedMap[current.providerId] = clean
+                }
+                current.copy(
+                    modelId = clean,
+                    providerModels = updatedMap,
+                )
+            }
+            reloadUiState(clearStatus = false)
         }
     }
 
@@ -255,13 +652,18 @@ class AiSettingsViewModel @Inject constructor(
 
     fun loadTerms() {
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
             val provider = registry.provider(_uiState.value.providerId) ?: return@launch
             val status = provider.termsStatus()
             val text = provider.termsText()
             _uiState.value = _uiState.value.copy(
                 terms = (status as? AppResult.Ok)?.value,
                 termsText = (text as? AppResult.Ok)?.value,
-                message = if (status is AppResult.Err) status.error.toUserMessage() else null,
+                message = if (status is AppResult.Err) {
+                    status.error.toUserMessage(provider.displayName, strings)
+                } else {
+                    null
+                },
             )
         }
     }
@@ -269,14 +671,15 @@ class AiSettingsViewModel @Inject constructor(
     /** Explicit user acceptance only — never automatic. */
     fun acceptTerms() {
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
             val provider = registry.provider(_uiState.value.providerId) ?: return@launch
             when (val result = provider.acceptTerms()) {
                 is AppResult.Ok -> _uiState.value = _uiState.value.copy(
                     terms = result.value,
-                    message = "Terms accepted (version ${result.value.version})",
+                    message = strings.aiSettings.msgTermsAccepted(result.value.version.orEmpty()),
                 )
                 is AppResult.Err -> _uiState.value = _uiState.value.copy(
-                    message = result.error.toUserMessage(),
+                    message = result.error.toUserMessage(provider.displayName, strings),
                 )
             }
         }
@@ -302,8 +705,12 @@ class AiSettingsViewModel @Inject constructor(
         updateAi { it.copy(rememberConsent = value) }
         if (!value) {
             viewModelScope.launch {
+                val strings = preferencesStore.currentStrings()
                 cache.clearAll()
-                _uiState.value = _uiState.value.copy(cacheEntries = 0, message = "Consent revoked and AI cache cleared")
+                _uiState.value = _uiState.value.copy(
+                    cacheEntries = 0,
+                    message = strings.aiSettings.msgConsentCleared,
+                )
             }
         }
     }
@@ -316,8 +723,12 @@ class AiSettingsViewModel @Inject constructor(
 
     fun clearAiCache() {
         viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
             cache.clearAll()
-            _uiState.value = _uiState.value.copy(cacheEntries = 0, message = "AI cache cleared")
+            _uiState.value = _uiState.value.copy(
+                cacheEntries = 0,
+                message = strings.aiSettings.msgCacheCleared,
+            )
         }
     }
 
@@ -328,34 +739,133 @@ class AiSettingsViewModel @Inject constructor(
     private fun updateAi(transform: (AiPreferences) -> AiPreferences) {
         viewModelScope.launch {
             preferencesStore.updateAi(transform)
-            val prefs = preferencesStore.preferences.first().ai
-            _uiState.value = _uiState.value.copy(
-                cloudEnabled = prefs.cloudProcessingEnabled,
-                sendSelectedOnly = prefs.sendSelectedTextOnly,
-                showDataPreview = prefs.showDataPreview,
-                rememberConsent = prefs.rememberConsent,
-                timeoutMs = prefs.requestTimeoutMs,
-                maxOutputTokens = prefs.maxOutputTokens,
-                responseLanguage = prefs.responseLanguage,
-                contextLengthChars = prefs.contextLengthChars,
-                selectedModelId = prefs.modelId,
-            )
+            reloadUiState(clearStatus = false)
         }
     }
 
-    private fun AppError.toUserMessage(): String = when (this) {
-        is AppError.Authentication -> "Authentication failed: $message"
-        is AppError.TermsNotAccepted -> "Terms not accepted yet — tap Show terms & Accept terms: $message"
-        is AppError.RateLimited -> "Rate limited by EVREN" + (retryAfterMillis?.let { " (retry in ${(it / 1000).coerceAtLeast(1)}s)" } ?: "")
-        is AppError.QuotaExceeded -> "EVREN quota exceeded: $message"
-        is AppError.Timeout -> "Request timed out — increase timeout >= 60s or select auto / qwen3-vl-30b"
-        is AppError.Network -> "Cannot reach EVREN: $message"
+    private suspend fun reloadUiState(clearStatus: Boolean) {
+        val allPrefs = preferencesStore.preferences.first()
+        val prefs = allPrefs.ai
+        val strings = AppStrings.forLanguage(allPrefs.appLanguage)
+        syncRegistry(prefs.customProviders)
+
+        val customById = prefs.customProviders.associateBy { it.id }
+        val activeProfile = customById[prefs.providerId]
+        val resolvedProvider = registry.provider(prefs.providerId)
+        val effectiveModelId = prefs.effectiveModelIdFor(prefs.providerId)
+
+        val providerOptions = buildList {
+            add(AiPreferences.PROVIDER_DISABLED to strings.aiSettings.offlineName)
+            registry.providers()
+                .filter { it !is NoAiProvider }
+                .forEach { add(it.providerId to it.displayName) }
+        }
+
+        val providerCards = buildList {
+            add(
+                ProviderOptionUi(
+                    id = AiPreferences.PROVIDER_DISABLED,
+                    displayName = strings.aiSettings.offlineName,
+                    subtitle = strings.aiSettings.offlineSubtitle,
+                    isOffline = true,
+                    hasApiKey = true,
+                    requiresApiKey = false,
+                ),
+            )
+            registry.providers()
+                .filter { it !is NoAiProvider }
+                .forEach { provider ->
+                    val custom = customById[provider.providerId]
+                    val isEvren = provider.providerId == EVREN_PROVIDER_ID && custom == null
+                    val requiresKey = custom?.requiresApiKey ?: true
+                    add(
+                        ProviderOptionUi(
+                            id = provider.providerId,
+                            displayName = provider.displayName,
+                            subtitle = when {
+                                isEvren -> strings.aiSettings.builtInEvrenSubtitle
+                                custom != null -> "${custom.protocol.shortLabel(strings)} · ${custom.baseUrl}"
+                                else -> strings.aiSettings.configuredProviderSubtitle
+                            },
+                            isOffline = false,
+                            isBuiltInEvren = isEvren,
+                            isCustom = custom != null,
+                            profile = custom,
+                            hasApiKey = credentialStore.hasApiKey(provider.providerId),
+                            requiresApiKey = requiresKey,
+                            selectedModelId = prefs.providerModels[provider.providerId]
+                                ?: custom?.defaultModelId,
+                        ),
+                    )
+                }
+        }
+
+        val activeName = when {
+            prefs.providerId == AiPreferences.PROVIDER_DISABLED -> strings.aiSettings.offlineName
+            activeProfile != null -> strings.aiProviderDisplayName(activeProfile.id, activeProfile.displayName)
+            resolvedProvider != null -> resolvedProvider.displayName
+            else -> prefs.providerId
+        }
+
+        val cachedModels = resolvedProvider?.modelDiscovery?.cached()
+        val prev = _uiState.value
+        _uiState.value = prev.copy(
+            providerId = prefs.providerId,
+            providerOptions = providerOptions,
+            providerCards = providerCards,
+            activeProviderName = activeName,
+            activeProfile = activeProfile,
+            isBuiltInEvren = prefs.providerId == EVREN_PROVIDER_ID && activeProfile == null,
+            activeRequiresApiKey = activeProfile?.requiresApiKey ?: true,
+            hasApiKey = if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
+                false
+            } else {
+                credentialStore.hasApiKey(prefs.providerId)
+            },
+            health = if (clearStatus) null else prev.health,
+            terms = if (clearStatus) null else prev.terms,
+            termsText = if (clearStatus) null else prev.termsText,
+            lastTestSuccess = if (clearStatus) null else prev.lastTestSuccess,
+            message = if (clearStatus) null else prev.message,
+            models = cachedModels?.models.orEmpty(),
+            modelsRefreshedAt = cachedModels?.refreshedAtMillis,
+            selectedModelId = effectiveModelId,
+            manualModelInput = effectiveModelId.orEmpty(),
+            cloudEnabled = prefs.cloudProcessingEnabled,
+            sendSelectedOnly = prefs.sendSelectedTextOnly,
+            showDataPreview = prefs.showDataPreview,
+            rememberConsent = prefs.rememberConsent,
+            timeoutMs = prefs.requestTimeoutMs,
+            maxOutputTokens = prefs.maxOutputTokens,
+            responseLanguage = prefs.responseLanguage,
+            contextLengthChars = prefs.contextLengthChars,
+            requestCount = usageRecorder.requestCount(),
+            totalTokens = usageRecorder.totalTokens(),
+            cacheEntries = cache.entryCount(),
+        )
+    }
+
+    private fun syncRegistry(profiles: List<AiProviderProfile>) {
+        (registry as? DefaultAIProviderRegistry)?.syncProfiles(profiles)
+    }
+
+    private fun AppError.toUserMessage(providerName: String, strings: AppStrings): String = when (this) {
         is AppError.Security -> message
         is AppError.NotFound -> message
         is AppError.InvalidResponse -> message
         is AppError.FeatureUnavailable -> message
-        is AppError.Http -> "EVREN error ($code): $message"
         is AppError.Unknown -> message
-        else -> "Operation failed"
+        else -> strings.formatAiError(this, providerName)
     }
+
+    companion object {
+        const val EVREN_PROVIDER_ID = "evren"
+        const val OFFLINE_DISPLAY_NAME = "Offline (AI Disabled)"
+    }
+}
+
+private fun AiProviderProtocol.shortLabel(strings: AppStrings): String = when (this) {
+    AiProviderProtocol.EVREN -> "EVREN"
+    AiProviderProtocol.OPENAI_COMPATIBLE -> strings.aiSettings.protocolOpenAi
+    AiProviderProtocol.ANTHROPIC_MESSAGES -> strings.aiSettings.protocolAnthropic
 }

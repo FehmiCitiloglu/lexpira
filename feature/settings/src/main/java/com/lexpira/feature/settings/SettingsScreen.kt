@@ -1,12 +1,10 @@
 package com.lexpira.feature.settings
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,10 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,14 +33,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.common.preferences.AppLanguage
+import com.lexpira.core.designsystem.LocalAppStrings
 
 /**
  * Settings: reading appearance defaults, document storage, privacy controls and
  * the stylus diagnostics entry point. Every control changes real persisted state.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
@@ -49,16 +55,17 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val prefs by viewModel.preferences.collectAsState()
+    val strings = LocalAppStrings.current
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.common.back)
                     }
                 },
-                title = { Text("Settings") },
+                title = { Text(strings.settings.title) },
             )
         },
     ) { padding ->
@@ -70,10 +77,28 @@ fun SettingsScreen(
                 .selectableGroup()
                 .padding(horizontal = 20.dp),
         ) {
-            SectionTitle("Reading appearance")
-            androidx.compose.material3.TextButton(onClick = onOpenAbout) { Text("Privacy, AI disclosure & third-party licenses") }
+            SectionTitle(strings.settings.languageSection)
+            Text(strings.settings.languageTitle, style = MaterialTheme.typography.bodyLarge)
+            Text(strings.settings.languageSubtitle, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AppLanguage.entries.forEach { option ->
+                    FilterChip(
+                        selected = prefs.appLanguage == option,
+                        onClick = { viewModel.setAppLanguage(option) },
+                        label = { Text(strings.languageOptionLabel(option)) },
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            SectionTitle(strings.settings.readingAppearanceSection)
+            androidx.compose.material3.TextButton(onClick = onOpenAbout) { Text(strings.settings.privacyAiDisclosureBtn) }
             Text(
-                "Default appearance for new documents. Documents can override it individually.",
+                strings.settings.readingAppearanceHint,
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(Modifier.height(8.dp))
@@ -90,46 +115,49 @@ fun SettingsScreen(
                         selected = prefs.globalAppearanceId == appearance.id,
                         onClick = null,
                     )
-                    Text(appearance.displayName, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        strings.appearanceName(appearance.id, appearance.displayName),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                 }
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-            SectionTitle("Documents")
+            SectionTitle(strings.settings.documentsSection)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Copy imported PDFs into Lexpira storage", style = MaterialTheme.typography.bodyLarge)
+                    Text(strings.settings.copyImportedTitle, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Recommended: reading keeps working if the original file moves or its permission is revoked.",
+                        strings.settings.copyImportedSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 Switch(
-                    modifier = Modifier.semantics { contentDescription = "Copy imported PDFs into Lexpira storage" },
+                    modifier = Modifier.semantics { contentDescription = strings.settings.copyImportedTitle },
                     checked = prefs.copyImportedDocuments,
                     onCheckedChange = viewModel::setCopyImportedDocuments,
                 )
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-            SectionTitle("Privacy")
+            SectionTitle(strings.settings.privacySection)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("S Pen hover word preview", style = MaterialTheme.typography.bodyLarge)
+                    Text(strings.settings.hoverPreviewTitle, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Shows the word under the stylus. Runs fully on-device — no network requests.",
+                        strings.settings.hoverPreviewSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 Switch(
                     checked = prefs.hoverPreviewEnabled,
-                    modifier = Modifier.semantics { contentDescription = "Show S Pen hover word previews" },
+                    modifier = Modifier.semantics { contentDescription = strings.settings.hoverPreviewDesc },
                     onCheckedChange = viewModel::setHoverPreviewEnabled,
                 )
             }
@@ -141,17 +169,17 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("AI provider & cloud processing", style = MaterialTheme.typography.bodyLarge)
+                    Text(strings.settings.aiProviderTitle, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Configure EVREN, credentials, models and what may be sent.",
+                        strings.settings.aiProviderSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Text("Open", style = MaterialTheme.typography.labelLarge)
+                Text(strings.common.open, style = MaterialTheme.typography.labelLarge)
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-            SectionTitle("Input devices")
+            SectionTitle(strings.settings.inputDevicesSection)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -160,13 +188,13 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Stylus diagnostics", style = MaterialTheme.typography.bodyLarge)
+                    Text(strings.settings.stylusDiagnosticsTitle, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Shows capabilities and events actually observed on this device.",
+                        strings.settings.stylusDiagnosticsSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Text("Open", style = MaterialTheme.typography.labelLarge)
+                Text(strings.common.open, style = MaterialTheme.typography.labelLarge)
             }
 
             Spacer(Modifier.height(24.dp))

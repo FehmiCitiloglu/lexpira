@@ -74,6 +74,7 @@ ink-geometry = { module = "androidx.ink:ink-geometry", version.ref = "ink" }
 ink-authoring = { module = "androidx.ink:ink-authoring", version.ref = "ink" }
 ink-rendering = { module = "androidx.ink:ink-rendering-android", version.ref = "ink" }
 ink-storage = { module = "androidx.ink:ink-storage", version.ref = "ink" }
+input-motionprediction = { module = "androidx.input:input-motionprediction", version = "1.0.0" }
 androidx-pdf-viewer = { module = "androidx.pdf:pdf-viewer", version.ref = "androidxPdf" }
 androidx-pdf-document-service = { module = "androidx.pdf:pdf-document-service", version.ref = "androidxPdf" }
 androidx-pdf-ink = { module = "androidx.pdf:pdf-ink", version.ref = "androidxPdf" }

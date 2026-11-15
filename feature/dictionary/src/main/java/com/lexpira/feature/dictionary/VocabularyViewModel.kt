@@ -4,7 +4,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.LibrarySort
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.dictionary.domain.*
 import com.lexpira.core.dictionary.pack.DictionaryPackImporter
 import com.lexpira.core.document.DocumentRepository
@@ -49,6 +51,7 @@ class VocabularyViewModel @Inject constructor(
     private val tools: LanguageTools,
     private val languagePreferences: LanguagePreferences,
     private val time: TimeProvider,
+    private val preferencesSource: UserPreferenceSource,
 ) : ViewModel() {
     private val _state = MutableStateFlow(VocabularyUiState())
     val state = _state.asStateFlow()
@@ -61,7 +64,10 @@ class VocabularyViewModel @Inject constructor(
         viewModelScope.launch {
             combine(vocabulary.observeAll(), documents.observeLibrary(LibrarySort.RECENTLY_OPENED)) { words, docs ->
                 words to docs.associateBy { it.id.value }
-            }.catch { _state.update { it.copy(loading = false, message = "Could not load vocabulary. Reopen this screen to retry.") } }
+            }.catch {
+                val strings = preferencesSource.currentStrings()
+                _state.update { it.copy(loading = false, message = strings.vocabulary.vocabLoadFailed) }
+            }
                 .collect { (words, docs) -> _state.update { it.copy(words = words, documents = docs, loading = false) } }
         }
         viewModelScope.launch { packs.installed() }
@@ -72,23 +78,25 @@ class VocabularyViewModel @Inject constructor(
         if (_state.value.importing) return
         _state.update { it.copy(importing = true, message = null) }
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             try {
                 val result = importer.import(uri, updateId)
                 _state.update { it.copy(importing = false, message = when (result) {
-                    is AppResult.Ok -> "Installed ${result.value.displayName}"
-                    is AppResult.Err -> "Could not install this pack. It must be a valid Lexpira dictionary database and must not already be installed."
+                    is AppResult.Ok -> strings.vocabulary.packInstalled(result.value.displayName)
+                    is AppResult.Err -> strings.vocabulary.packInstallInvalid
                 }) }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
-                _state.update { it.copy(importing = false, message = "Could not install this dictionary pack.") }
+                _state.update { it.copy(importing = false, message = strings.vocabulary.packInstallFailed) }
             }
         }
     }
     fun delete(id: String) {
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val result = vocabulary.delete(id)
-            _state.update { it.copy(message = if (result is AppResult.Ok) "Word removed. Its research reference is kept in the notebook."
-                else "Could not remove this word. Try again.") }
+            _state.update { it.copy(message = if (result is AppResult.Ok) strings.vocabulary.wordRemovedNote
+                else strings.vocabulary.wordRemoveFailed) }
         }
     }
     fun clearMessage() { _state.update { it.copy(message = null) } }
@@ -108,13 +116,17 @@ class VocabularyViewModel @Inject constructor(
         viewModelScope.launch {
             try { action(); val models = tools.models(); _state.update { it.copy(models = models) } }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { _state.update { it.copy(message = "Language model operation failed. Check your connection and try again.") } }
+            catch (_: Exception) {
+                val strings = preferencesSource.currentStrings()
+                _state.update { it.copy(message = strings.vocabulary.languageModelFailed) }
+            }
             finally { _state.update { it.copy(modelBusy = false) } }
         }
     }
     fun removePack(id: PackId) { viewModelScope.launch {
+        val strings = preferencesSource.currentStrings()
         val result = packs.remove(id)
-        _state.update { it.copy(message = if (result is AppResult.Ok) "Dictionary removed; saved words are kept." else "Could not remove dictionary.") }
+        _state.update { it.copy(message = if (result is AppResult.Ok) strings.vocabulary.packRemovedNote else strings.vocabulary.packRemoveFailed) }
     } }
     fun grade(id: String, grade: RecallGrade) {
         if (_state.value.grading) return
@@ -122,7 +134,10 @@ class VocabularyViewModel @Inject constructor(
         viewModelScope.launch {
             try { study.grade(id, grade) }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { _state.update { it.copy(message = "Could not record this review. Please retry.") } }
+            catch (_: Exception) {
+                val strings = preferencesSource.currentStrings()
+                _state.update { it.copy(message = strings.vocabulary.reviewRecordFailed) }
+            }
             finally { _state.update { it.copy(grading = false, now = time.nowMillis()) } }
         }
     }

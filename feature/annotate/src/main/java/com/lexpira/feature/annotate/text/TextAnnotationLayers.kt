@@ -35,6 +35,7 @@ import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationPayload
 import com.lexpira.core.annotation.model.AnnotationType
 import com.lexpira.core.annotation.model.TextQuad
+import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.pdf.PdfReaderView
 import androidx.pdf.PdfPoint
 import kotlin.math.roundToInt
@@ -511,12 +512,13 @@ private fun SelectionDragHandleBox(
     val latestOnHandleDrag by rememberUpdatedState(onHandleDrag)
 
     var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val strings = LocalAppStrings.current
 
     Box(
         modifier = Modifier
             .size(48.dp)
             .semantics {
-                contentDescription = if (isStart) "Selection start handle" else "Selection end handle"
+                contentDescription = if (isStart) strings.annotate.selectionStartDesc else strings.annotate.selectionEndDesc
             }
             .onGloballyPositioned { handleCoords = it }
             .pointerInput(readerView, isStart) {

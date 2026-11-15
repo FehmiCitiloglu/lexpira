@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.lexpira.core.common.i18n.StylusStrings
+import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.input.AndroidStylusInputSource
 import com.lexpira.core.input.StylusCapabilities
 import com.lexpira.core.input.StylusEvent
@@ -48,6 +50,8 @@ import com.lexpira.core.input.StylusGestureController
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StylusDiagnosticsScreen(onBack: () -> Unit) {
+    val strings = LocalAppStrings.current
+    val s = strings.stylus
     val source = remember { AndroidStylusInputSource() }
     val controller = remember { StylusGestureController() }
 
@@ -60,10 +64,10 @@ fun StylusDiagnosticsScreen(onBack: () -> Unit) {
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.common.back)
                     }
                 },
-                title = { Text("Stylus diagnostics") },
+                title = { Text(s.title) },
             )
         },
     ) { padding ->
@@ -75,9 +79,7 @@ fun StylusDiagnosticsScreen(onBack: () -> Unit) {
                 .padding(16.dp),
         ) {
             Text(
-                "Touch, draw and hover with the S Pen inside the pad below. " +
-                    "Everything listed here is observed on this device; unobserved features " +
-                    "stay off and are never assumed.",
+                s.intro,
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(Modifier.height(12.dp))
@@ -104,18 +106,18 @@ fun StylusDiagnosticsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Observed device capabilities", style = MaterialTheme.typography.titleSmall)
+                    Text(s.observedCapabilitiesTitle, style = MaterialTheme.typography.titleSmall)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    CapabilityRow("Device", capabilities.deviceName)
-                    CapabilityRow("Tool kinds", capabilities.toolKinds.joinToString { it.name }.ifEmpty { "none yet" })
-                    CapabilityRow("Pressure", capabilities.hasPressure.toStatus(capabilities.maxPressure))
-                    CapabilityRow("Tilt", capabilities.hasTilt.toStatus())
-                    CapabilityRow("Orientation", capabilities.hasOrientation.toStatus())
-                    CapabilityRow("Distance (hover depth)", capabilities.hasDistance.toStatus())
-                    CapabilityRow("Hover events", capabilities.hasHover.toStatus())
-                    CapabilityRow("Stylus buttons", capabilities.hasButtons.toStatus())
-                    CapabilityRow("Eraser tool", capabilities.hasEraser.toStatus())
-                    CapabilityRow("Historical batch points", capabilities.hasHistoricalEvents.toStatus())
+                    CapabilityRow(s.deviceLabel, capabilities.deviceName)
+                    CapabilityRow(s.toolKindsLabel, capabilities.toolKinds.joinToString { it.name }.ifEmpty { s.noneYet })
+                    CapabilityRow(s.pressureLabel, capabilities.hasPressure.toStatus(s, capabilities.maxPressure))
+                    CapabilityRow(s.tiltLabel, capabilities.hasTilt.toStatus(s))
+                    CapabilityRow(s.orientationLabel, capabilities.hasOrientation.toStatus(s))
+                    CapabilityRow(s.distanceLabel, capabilities.hasDistance.toStatus(s))
+                    CapabilityRow(s.hoverEventsLabel, capabilities.hasHover.toStatus(s))
+                    CapabilityRow(s.stylusButtonsLabel, capabilities.hasButtons.toStatus(s))
+                    CapabilityRow(s.eraserToolLabel, capabilities.hasEraser.toStatus(s))
+                    CapabilityRow(s.historicalBatchLabel, capabilities.hasHistoricalEvents.toStatus(s))
                 }
             }
 
@@ -123,15 +125,15 @@ fun StylusDiagnosticsScreen(onBack: () -> Unit) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row {
-                        Text("Recent events", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        Text(s.recentEventsTitle, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         Button(onClick = {
                             recentEvents.clear()
                             recentEffects.clear()
-                        }) { Text("Clear") }
+                        }) { Text(strings.common.clear) }
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                     if (recentEvents.isEmpty()) {
-                        Text("No input observed yet.", style = MaterialTheme.typography.bodySmall)
+                        Text(s.noInputYet, style = MaterialTheme.typography.bodySmall)
                     }
                     recentEvents.forEach { event ->
                         Text(
@@ -140,7 +142,7 @@ fun StylusDiagnosticsScreen(onBack: () -> Unit) {
                                 "p=${"%.2f".format(event.pressure)} · " +
                                 "tilt=${"%.2f".format(event.tiltRadians)} · " +
                                 "hist=${event.historical.size}" +
-                                if (event.cancelled) " · CANCELLED" else "",
+                                if (event.cancelled) s.cancelledSuffix else "",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -150,13 +152,13 @@ fun StylusDiagnosticsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Gesture arbitration", style = MaterialTheme.typography.titleSmall)
+                    Text(s.gestureArbitrationTitle, style = MaterialTheme.typography.titleSmall)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                     if (recentEffects.isEmpty()) {
-                        Text("No gestures yet.", style = MaterialTheme.typography.bodySmall)
+                        Text(s.noGesturesYet, style = MaterialTheme.typography.bodySmall)
                     }
                     recentEffects.forEach { effect ->
-                        Text(effect.describe(), style = MaterialTheme.typography.bodySmall)
+                        Text(effect.describe(s), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -165,21 +167,20 @@ fun StylusDiagnosticsScreen(onBack: () -> Unit) {
     }
 }
 
-private fun Boolean.toStatus(extra: Float? = null): String = when {
-    this && extra != null -> "observed (max=$extra)"
-    this -> "observed"
-    else -> "not observed"
+private fun Boolean.toStatus(s: StylusStrings, extra: Float? = null): String = when {
+    this && extra != null -> s.observedWithMax(extra.toString())
+    this -> s.observed
+    else -> s.notObserved
 }
 
-private fun StylusGestureController.Effect.describe(): String = when (this) {
-    is StylusGestureController.Effect.HoverSessionStarted -> "hover started"
-    is StylusGestureController.Effect.HoverMoved ->
-        "hover moved" + if (wordLookupEligible) " (word lookup)" else ""
-    is StylusGestureController.Effect.HoverSessionEnded -> "hover ended ($reason)"
-    is StylusGestureController.Effect.StrokeStarted -> "stroke started (${toolKind})"
-    is StylusGestureController.Effect.StrokeProgress -> "stroke points: ${points.size}"
-    is StylusGestureController.Effect.StrokeEnded -> "stroke ended" + if (cancelled) " (cancelled)" else ""
-    is StylusGestureController.Effect.InputRejected -> "input rejected (palm rejection, $toolKind)"
+private fun StylusGestureController.Effect.describe(s: StylusStrings): String = when (this) {
+    is StylusGestureController.Effect.HoverSessionStarted -> s.effectHoverStarted
+    is StylusGestureController.Effect.HoverMoved -> s.effectHoverMoved(wordLookupEligible)
+    is StylusGestureController.Effect.HoverSessionEnded -> s.effectHoverEnded(reason.toString())
+    is StylusGestureController.Effect.StrokeStarted -> s.effectStrokeStarted(toolKind.toString())
+    is StylusGestureController.Effect.StrokeProgress -> s.effectStrokeProgress(points.size)
+    is StylusGestureController.Effect.StrokeEnded -> s.effectStrokeEnded(cancelled)
+    is StylusGestureController.Effect.InputRejected -> s.effectInputRejected(toolKind.toString())
 }
 
 @Composable

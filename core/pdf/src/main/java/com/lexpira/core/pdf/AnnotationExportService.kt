@@ -19,6 +19,7 @@ import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.ink.InkStroke
+import com.lexpira.core.ink.LexpiraTextureBitmapStore
 import com.lexpira.core.ink.StrokeRebuilder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -83,7 +84,11 @@ class AnnotationExportService @Inject constructor(
                     AppError.FeatureUnavailable("This build of the PDF engine does not support editing")
                 )
 
-            val stampRenderer = if (mode == Mode.APPEARANCE_STAMPS) CanvasStrokeRenderer.create() else null
+            val stampRenderer = if (mode == Mode.APPEARANCE_STAMPS) {
+                CanvasStrokeRenderer.create(LexpiraTextureBitmapStore.shared)
+            } else {
+                null
+            }
             for ((pageIndex, strokes) in strokesByPage) {
                 if (strokes.isEmpty()) continue
                 when (mode) {
@@ -142,7 +147,7 @@ class AnnotationExportService @Inject constructor(
 @OptIn(ExperimentalPdfApi::class, androidx.ink.brush.ExperimentalInkCustomBrushApi::class)
 internal fun InkStroke.toStampAnnotation(
     pageIndex: Int,
-    renderer: CanvasStrokeRenderer = CanvasStrokeRenderer.create(),
+    renderer: CanvasStrokeRenderer = CanvasStrokeRenderer.create(LexpiraTextureBitmapStore.shared),
 ): StampAnnotation {
     val inkStroke = StrokeRebuilder.toInkStroke(this, StrokeRebuilder.brushFor(this, null))
     val paddedBounds = computeStampBounds(this)

@@ -14,6 +14,7 @@ import androidx.pdf.content.PdfPageContent
 import androidx.pdf.content.PdfPageTextContent
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.text.PdfTextCleaner
 import com.lexpira.core.document.DocumentEngine
 import com.lexpira.core.document.DocumentEngineCapabilities
 import com.lexpira.core.document.DocumentMetadataReader
@@ -148,7 +149,12 @@ internal class AndroidxTextSelectionProvider(
     override suspend fun pageText(pageIndex: Int): AppResult<String> = try {
         val content = pdfDocument.getPageContent(pageIndex)
             ?: return AppResult.Err(AppError.NotFound("No content for page $pageIndex"))
-        AppResult.Ok(content.textContents.joinToString(separator = " ") { it.text })
+        AppResult.Ok(
+            PdfTextCleaner.joinSegments(
+                segments = content.textContents.map { it.text },
+                preserveParagraphBreaks = true,
+            ),
+        )
     } catch (e: Exception) {
         AppResult.Err(AppError.Unknown("Text extraction failed: ${e.message}", e))
     }
@@ -210,11 +216,14 @@ internal class AndroidxTextSelectionProvider(
     private fun PageSelection.toWordHit(pageIndex: Int): WordHit? {
         val textParts = selectedContents.filterIsInstance<PdfPageTextContent>()
         if (textParts.isEmpty()) return null
-        val rawWord = textParts.joinToString(" ") { it.text }.trim()
-        if (rawWord.isEmpty()) return null
+        val cleaned = PdfTextCleaner.joinSegments(
+            segments = textParts.map { it.text },
+            preserveParagraphBreaks = false,
+        )
+        if (cleaned.isEmpty()) return null
         // Engine selects "the word at that point"; if a multi-run join produced extra
         // tokens, keep the first non-empty token rather than showing a wrong phrase.
-        val word = rawWord.split(Regex("\\s+")).firstOrNull { it.isNotBlank() } ?: return null
+        val word = cleaned.split(Regex("\\s+")).firstOrNull { it.isNotBlank() } ?: return null
 
         val bounds = textParts.flatMap { it.bounds }
         if (bounds.isEmpty()) return null
@@ -244,15 +253,67 @@ internal class AndroidxTextSelectionProvider(
     }
 
     private fun extractSentence(text: String, charIndex: Int): String? {
-        var start = charIndex
-        while (start > 0 && !isSentenceBoundary(text[start - 1])) start--
-        var end = charIndex
-        while (end < text.length && !isSentenceBoundary(text[end])) end++
-        val sentence = text.substring(start, end).trim()
+        var start = charIndex.coerceIn(0, text.length)
+        while (start > 0) {
+            if (isParagraphSeparatorBefore(text, start)) break
+            if (isSentenceEnd(text, start - 1)) break
+            start--
+        }
+        while (start < charIndex && text[start].isWhitespace()) start++
+
+        var end = charIndex.coerceIn(start, text.length)
+        while (end < text.length) {
+            if (isParagraphSeparatorAfter(text, end)) break
+            val ch = text[end]
+            end++
+            if (isSentenceEnd(text, end - 1)) {
+                while (end < text.length && (text[end] == '"' || text[end] == '”' || text[end] == '\'' || text[end] == '’' || text[end] == ')')) {
+                    end++
+                }
+                break
+            }
+            if (ch == '\n' && isParagraphSeparatorAfter(text, end - 1)) break
+        }
+        val sentence = PdfTextCleaner.cleanExtractedText(
+            raw = text.substring(start, end),
+            preserveParagraphBreaks = false,
+        )
         return sentence.ifBlank { null }
     }
 
-    private fun isSentenceBoundary(c: Char): Boolean = c == '.' || c == '!' || c == '?' || c == '\n'
+    private fun isSentenceEnd(text: String, idx: Int): Boolean {
+        val ch = text.getOrNull(idx) ?: return false
+        if (ch != '.' && ch != '!' && ch != '?' && ch != '…') return false
+        if (ch == '.') {
+            val prev = text.getOrNull(idx - 1)
+            val next = text.getOrNull(idx + 1)
+            if (prev != null && prev.isDigit() && next != null && next.isDigit()) return false
+            if (next != null && !next.isWhitespace() && next != '"' && next != '”' && next != ')' && next != '\'') {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun isParagraphSeparatorBefore(text: String, idx: Int): Boolean {
+        var i = idx - 1
+        var newlines = 0
+        while (i >= 0 && text[i].isWhitespace()) {
+            if (text[i] == '\n') newlines++
+            i--
+        }
+        return newlines >= 2
+    }
+
+    private fun isParagraphSeparatorAfter(text: String, idx: Int): Boolean {
+        var i = idx
+        var newlines = 0
+        while (i < text.length && text[i].isWhitespace()) {
+            if (text[i] == '\n') newlines++
+            i++
+        }
+        return newlines >= 2
+    }
 
     private fun contextAround(text: String, start: Int, end: Int, radius: Int = 60): String {
         val from = (start - radius).coerceAtLeast(0)

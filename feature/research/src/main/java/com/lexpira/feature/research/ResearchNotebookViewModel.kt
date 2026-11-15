@@ -26,6 +26,9 @@ import com.lexpira.core.annotation.repository.TagRepository
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.i18n.AppStrings
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -64,6 +67,7 @@ class ResearchNotebookViewModel @Inject constructor(
     private val documentRepository: DocumentRepository,
     private val exportApi: ResearchExportApi,
     private val timeProvider: TimeProvider,
+    private val preferencesSource: UserPreferenceSource,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -199,13 +203,14 @@ class ResearchNotebookViewModel @Inject constructor(
     fun selectRow(annotationId: AnnotationId) {
         _uiState.update { it.copy(selection = SelectionState.Loading) }
         viewModelScope.launch(Dispatchers.IO) {
+            val strings = preferencesSource.currentStrings()
             val annotation = when (val result = annotationRepository.get(annotationId)) {
                 is AppResult.Ok -> result.value
                 is AppResult.Err -> {
                     _uiState.update {
                         it.copy(
                             selection = SelectionState.None,
-                            message = result.error.toUserMessage("Note not found"),
+                            message = result.error.toUserMessage(strings, strings.research.noteNotFound),
                         )
                     }
                     return@launch
@@ -213,7 +218,7 @@ class ResearchNotebookViewModel @Inject constructor(
             }
             if (annotation == null) {
                 _uiState.update {
-                    it.copy(selection = SelectionState.None, message = "Note not found")
+                    it.copy(selection = SelectionState.None, message = strings.research.noteNotFound)
                 }
                 return@launch
             }
@@ -255,9 +260,10 @@ class ResearchNotebookViewModel @Inject constructor(
      */
     fun deleteNote(annotationId: AnnotationId) {
         viewModelScope.launch(Dispatchers.IO) {
+            val strings = preferencesSource.currentStrings()
             val existing = annotationRepository.get(annotationId).getOrNull()
                 ?: run {
-                    _uiState.update { it.copy(message = "Note not found") }
+                    _uiState.update { it.copy(message = strings.research.noteNotFound) }
                     return@launch
                 }
             when (val result = annotationRepository.softDelete(annotationId)) {
@@ -266,13 +272,13 @@ class ResearchNotebookViewModel @Inject constructor(
                         it.copy(
                             pendingUndo = existing,
                             selection = SelectionState.None,
-                            message = "Note deleted",
+                            message = strings.research.noteDeleted,
                         )
                     }
                     refreshNow()
                 }
                 is AppResult.Err -> _uiState.update {
-                    it.copy(message = result.error.toUserMessage("Delete failed"))
+                    it.copy(message = result.error.toUserMessage(strings, strings.research.deleteFailed))
                 }
             }
         }
@@ -282,12 +288,13 @@ class ResearchNotebookViewModel @Inject constructor(
     fun undoDelete() {
         val deleted = _uiState.value.pendingUndo ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            val strings = preferencesSource.currentStrings()
             when (annotationRepository.upsert(deleted.copy(deletedAt = null))) {
                 is AppResult.Ok -> _uiState.update {
-                    it.copy(pendingUndo = null, message = "Note restored")
+                    it.copy(pendingUndo = null, message = strings.research.noteRestored)
                 }
                 is AppResult.Err -> _uiState.update {
-                    it.copy(pendingUndo = null, message = "Could not restore note")
+                    it.copy(pendingUndo = null, message = strings.research.couldNotRestoreNote)
                 }
             }
             refreshNow()
@@ -302,8 +309,11 @@ class ResearchNotebookViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (val result = tagRepository.create(name, colorArgb, timeProvider.nowMillis())) {
                 is AppResult.Ok -> loadTaxonomy()
-                is AppResult.Err -> _uiState.update {
-                    it.copy(message = result.error.toUserMessage("Could not create tag"))
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update {
+                        it.copy(message = result.error.toUserMessage(strings, strings.research.couldNotCreateTag))
+                    }
                 }
             }
         }
@@ -313,7 +323,10 @@ class ResearchNotebookViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (tagRepository.rename(tagId, newName)) {
                 is AppResult.Ok -> loadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not rename tag") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotRenameTag) }
+                }
             }
         }
     }
@@ -322,7 +335,10 @@ class ResearchNotebookViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (tagRepository.setColor(tagId, colorArgb)) {
                 is AppResult.Ok -> loadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not recolor tag") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotRecolorTag) }
+                }
             }
         }
     }
@@ -331,7 +347,10 @@ class ResearchNotebookViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (tagRepository.delete(tagId)) {
                 is AppResult.Ok -> loadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not delete tag") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotDeleteTag) }
+                }
             }
         }
     }
@@ -349,7 +368,10 @@ class ResearchNotebookViewModel @Inject constructor(
             }
             when (result) {
                 is AppResult.Ok -> selectRow(annotationId)
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not update tags") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotUpdateTags) }
+                }
             }
         }
     }
@@ -358,7 +380,10 @@ class ResearchNotebookViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (collectionRepository.create(name, description, timeProvider.nowMillis())) {
                 is AppResult.Ok -> loadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not create collection") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotCreateCollection) }
+                }
             }
         }
     }
@@ -367,7 +392,10 @@ class ResearchNotebookViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (collectionRepository.rename(collectionId, newName)) {
                 is AppResult.Ok -> loadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not rename collection") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotRenameCollection) }
+                }
             }
         }
     }
@@ -376,7 +404,10 @@ class ResearchNotebookViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             when (collectionRepository.delete(collectionId)) {
                 is AppResult.Ok -> loadTaxonomy()
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not delete collection") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotDeleteCollection) }
+                }
             }
         }
     }
@@ -394,7 +425,10 @@ class ResearchNotebookViewModel @Inject constructor(
             }
             when (result) {
                 is AppResult.Ok -> selectRow(annotationId)
-                is AppResult.Err -> _uiState.update { it.copy(message = "Could not update collection") }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotUpdateCollection) }
+                }
             }
         }
     }
@@ -409,6 +443,7 @@ class ResearchNotebookViewModel @Inject constructor(
     /** Assembles the export bundle and renders it in [format]. */
     fun prepareExport(format: ExportFormat) {
         viewModelScope.launch(Dispatchers.IO) {
+            val strings = preferencesSource.currentStrings()
             _uiState.update { it.copy(exportState = ExportState.Assembling) }
             runCatching {
                 val bundle = assembleBundle()
@@ -421,7 +456,7 @@ class ResearchNotebookViewModel @Inject constructor(
                 }
             }.onFailure { error ->
                 _uiState.update {
-                    it.copy(exportState = ExportState.Failed(error.message ?: "Export failed"))
+                    it.copy(exportState = ExportState.Failed(error.message ?: strings.research.exportFailed))
                 }
             }
         }
@@ -436,20 +471,21 @@ class ResearchNotebookViewModel @Inject constructor(
     fun writeToUri(uri: Uri, format: ExportFormat) {
         val ready = _uiState.value.exportState as? ExportState.Ready
         viewModelScope.launch(Dispatchers.IO) {
+            val strings = preferencesSource.currentStrings()
             _uiState.update { it.copy(exportState = ExportState.Writing) }
             val text = ready?.takeIf { it.format == format }?.text ?: run {
                 assembleBundleText(format)
             }
             val outcome = runCatching {
                 val stream = appContext.contentResolver.openOutputStream(uri)
-                    ?: error("Could not open destination")
+                    ?: error(strings.research.couldNotOpenDestination)
                 stream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
             }
             _uiState.update {
                 it.copy(
                     exportState = outcome.fold(
                         onSuccess = { ExportState.Written(ready?.fileName ?: exportFileName(format)) },
-                        onFailure = { e -> ExportState.Failed(e.message ?: "Write failed") },
+                        onFailure = { e -> ExportState.Failed(e.message ?: strings.research.writeFailed) },
                     )
                 )
             }
@@ -463,6 +499,7 @@ class ResearchNotebookViewModel @Inject constructor(
      */
     fun importFromUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
+            val strings = preferencesSource.currentStrings()
             val text = runCatching {
                 appContext.contentResolver.openInputStream(uri)
                     ?.bufferedReader(Charsets.UTF_8)
@@ -470,18 +507,18 @@ class ResearchNotebookViewModel @Inject constructor(
             }.getOrNull()
             if (text == null) {
                 _uiState.update {
-                    it.copy(restoreReport = RestoreReport(0, 0, listOf("Could not read the selected file")))
+                    it.copy(restoreReport = RestoreReport(0, 0, listOf(strings.research.couldNotReadFile)))
                 }
                 return@launch
             }
-            val report = restoreFromJson(text)
+            val report = restoreFromJson(text, strings)
             _uiState.update {
                 it.copy(
                     restoreReport = report,
                     message = if (report.errors.isEmpty()) {
-                        "Restored ${report.importedCount} items"
+                        strings.research.restoredItems(report.importedCount)
                     } else {
-                        "Restore finished with ${report.errors.size} error(s)"
+                        strings.research.restoreFinishedWithErrors(report.errors.size)
                     },
                 )
             }
@@ -525,7 +562,8 @@ class ResearchNotebookViewModel @Inject constructor(
             }
         }
         if (rows == null) {
-            _uiState.update { it.copy(results = ResultsState.Failed("Search failed")) }
+            val strings = preferencesSource.currentStrings()
+            _uiState.update { it.copy(results = ResultsState.Failed(strings.research.searchFailed)) }
             return
         }
         val sorted = NotebookReducer.sortRows(rows, sort)
@@ -597,16 +635,20 @@ class ResearchNotebookViewModel @Inject constructor(
     }
 
     /** Parses + restores a JSON backup, collecting per-entity errors. */
-    private suspend fun restoreFromJson(text: String): RestoreReport = withContext(Dispatchers.IO) {
+    private suspend fun restoreFromJson(text: String, strings: AppStrings): RestoreReport = withContext(Dispatchers.IO) {
         val errors = mutableListOf<String>()
         var imported = 0
         var skipped = 0
         when (val parsed = exportApi.parseBackup(text)) {
-            is AppResult.Err -> RestoreReport(0, 0, listOf(parsed.error.toUserMessage("Invalid backup file")))
+            is AppResult.Err -> RestoreReport(
+                0,
+                0,
+                listOf(parsed.error.toUserMessage(strings, strings.research.invalidBackupFile)),
+            )
             is AppResult.Ok -> when (val converted = exportApi.toBundle(parsed.value)) {
                 is AppResult.Err -> RestoreReport(
                     0, 0,
-                    converted.error.toUserMessage("Invalid backup content").let(::listOf),
+                    converted.error.toUserMessage(strings, strings.research.invalidBackupContent).let(::listOf),
                 )
                 is AppResult.Ok -> {
                     val bundle = converted.value
@@ -621,7 +663,7 @@ class ResearchNotebookViewModel @Inject constructor(
                             is AppResult.Ok -> imported++
                             is AppResult.Err -> {
                                 skipped++
-                                errors.add("Collection '${collection.name}' was not imported")
+                                errors.add(strings.research.collectionNotImported(collection.name))
                             }
                         }
                     }
@@ -630,7 +672,7 @@ class ResearchNotebookViewModel @Inject constructor(
                             is AppResult.Ok -> imported++
                             is AppResult.Err -> {
                                 skipped++
-                                errors.add("Note '${annotation.title ?: annotation.id.value}' was not imported")
+                                errors.add(strings.research.noteNotImported(annotation.title ?: annotation.id.value))
                             }
                         }
                     }
@@ -659,16 +701,11 @@ class ResearchNotebookViewModel @Inject constructor(
             .toString()
             .replace(":", "")
             .replace(".", "")
-        return "lexpira-research-$stamp.${format.fileExtension}"
+        return "tomevo-research-$stamp.${format.fileExtension}"
     }
 
-    private fun AppError.toUserMessage(fallback: String): String = when (this) {
-        is AppError.Storage -> message
-        is AppError.NotFound -> message
-        is AppError.InvalidResponse -> message
-        is AppError.PermissionRevoked -> message
-        else -> fallback
-    }
+    private fun AppError.toUserMessage(strings: AppStrings, fallback: String): String =
+        strings.formatAppError(this, fallback)
 
     companion object {
         /** Debounce applied before every search/browse query. */

@@ -125,7 +125,7 @@ class EvrenModelDiscovery internal constructor(
 
     private fun formatDisplayName(id: String, normalizedTask: String?): String = when {
         id.equals("auto", ignoreCase = true) -> "Auto (EVREN routing)"
-        normalizedTask == "vision_chat" -> "$id (Hızlı + Görsel)"
+        normalizedTask == "vision_chat" -> "$id (Fast + Vision)"
         else -> id
     }
 

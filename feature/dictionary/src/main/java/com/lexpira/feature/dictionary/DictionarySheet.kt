@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.dictionary.domain.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -22,6 +23,7 @@ fun DictionarySheet(
     onSaveCustom: (meaning: String, synonyms: String, alternatives: String) -> Unit = { _, _, _ -> },
 ) {
     val request = state.request ?: return
+    val strings = LocalAppStrings.current
     var showCustomComposer by remember(request.word, request.pageIndex) { mutableStateOf(false) }
     var customMeaning by remember(request.word, request.pageIndex) { mutableStateOf("") }
     var customSynonyms by remember(request.word, request.pageIndex) { mutableStateOf("") }
@@ -31,25 +33,24 @@ fun DictionarySheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Text(request.word, style = MaterialTheme.typography.headlineSmall)
-                Text("Offline dictionary · Tureng & Academic", style = MaterialTheme.typography.labelMedium)
+                Text(strings.dictionary.subtitle, style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = state.language == "en", onClick = { onLanguage("en") }, label = { Text("English") })
-                    FilterChip(selected = state.language == "tr", onClick = { onLanguage("tr") }, label = { Text("Türkçe") })
+                    FilterChip(selected = state.language == "en", onClick = { onLanguage("en") }, label = { Text(strings.dictionary.langEnglish) })
+                    FilterChip(selected = state.language == "tr", onClick = { onLanguage("tr") }, label = { Text(strings.dictionary.langTurkish) })
                 }
                 Text(request.sentence, style = MaterialTheme.typography.bodyMedium)
-                Text("Choose the meaning that fits this passage.", style = MaterialTheme.typography.bodySmall)
-                state.detectedLanguage?.let { Text("Detected language: $it") }
+                Text(strings.dictionary.chooseMeaningHint, style = MaterialTheme.typography.bodySmall)
+                state.detectedLanguage?.let { Text(strings.dictionary.detectedLanguage(it)) }
             }
             item { languageContent() }
             if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.message?.let { message -> item { Text(message) } }
             if (!state.loading && state.lookup == null && state.message != null) item {
-                TextButton(onClick = { onLanguage(state.language) }) { Text("Retry lookup") }
+                TextButton(onClick = { onLanguage(state.language) }) { Text(strings.dictionary.retryLookup) }
             }
             val lookup = state.lookup
             if (lookup != null && lookup.entries.isEmpty()) item {
-                Text(if (lookup.packMissing) "No dictionary pack is installed for this language. Import a Lexpira dictionary pack in Vocabulary."
-                    else "This word or phrase was not found in the installed packs.")
+                Text(if (lookup.packMissing) strings.dictionary.packMissing else strings.dictionary.wordNotFound)
             }
             lookup?.entries?.forEach { entry ->
                 item {
@@ -68,7 +69,7 @@ fun DictionarySheet(
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("#${idx + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                    sense.partOfSpeech?.let { Text(it.name.lowercase(), style = MaterialTheme.typography.labelMedium) }
+                                    sense.partOfSpeech?.let { Text(strings.partOfSpeechLabel(it.name), style = MaterialTheme.typography.labelMedium) }
                                     sense.domain?.takeIf {
                                         it != AcademicDomain.GENERAL_ACADEMIC && it != AcademicDomain.OTHER
                                     }?.let { dom ->
@@ -77,16 +78,25 @@ fun DictionarySheet(
                                     }
                                 }
                                 sense.translatedGlosses.filter { it.targetLanguage == "tr" }.forEach {
-                                    Text("Türkçe: ${it.text}", style = MaterialTheme.typography.titleSmall)
+                                    Text(strings.dictionary.turkishPrefix(it.text), style = MaterialTheme.typography.titleSmall)
                                 }
                                 Text(sense.gloss)
                                 state.rankedSenses.firstOrNull { it.sense.id == sense.id }?.let { candidate ->
-                                    Text("Context: ${candidate.certainty.name.lowercase()}" +
-                                        candidate.evidenceNotes.joinToString(prefix = if (candidate.evidenceNotes.isEmpty()) "" else " · "),
-                                        style = MaterialTheme.typography.labelSmall)
+                                    val notes = candidate.evidenceNotes.joinToString(
+                                        prefix = if (candidate.evidenceNotes.isEmpty()) "" else " · ",
+                                    )
+                                    Text(
+                                        strings.dictionary.contextPrefix(strings.certaintyLabel(candidate.certainty.name), notes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
                                 }
-                                if (sense.synonyms.isNotEmpty()) Text("Synonyms: " + sense.synonyms
-                                    .filter { it.relationKind == RelationKind.SYNONYM }.joinToString { it.text })
+                                if (sense.synonyms.isNotEmpty()) {
+                                    Text(
+                                        strings.dictionary.synonymsPrefix(
+                                            sense.synonyms.filter { it.relationKind == RelationKind.SYNONYM }.joinToString { it.text },
+                                        ),
+                                    )
+                                }
                                 sense.examples.take(2).forEach { ex ->
                                     Text("• ${ex.text}", style = MaterialTheme.typography.bodySmall)
                                     ex.translation?.let { trEx ->
@@ -94,7 +104,13 @@ fun DictionarySheet(
                                     }
                                 }
                                 TextButton(onClick = { onSave(entry, sense) }, enabled = !state.saving && !state.saved) {
-                                    Text(if (state.saved) "Saved" else if (state.saving) "Saving…" else "Save this meaning")
+                                    Text(
+                                        when {
+                                            state.saved -> strings.dictionary.savedMeaning
+                                            state.saving -> strings.common.saving
+                                            else -> strings.dictionary.saveThisMeaning
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -103,40 +119,40 @@ fun DictionarySheet(
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = onOpenVocabulary) { Text("Open vocabulary & dictionary packs") }
+                    TextButton(onClick = onOpenVocabulary) { Text(strings.dictionary.openVocabularyAndPacks) }
                     if (lookup != null && !showCustomComposer) {
                         OutlinedButton(onClick = { showCustomComposer = true }) {
-                            Text("+ Özel kelime kartı ekle (bağlam + eş anlamlı)")
+                            Text(strings.dictionary.addCustomCardToggle)
                         }
                     }
                     if (showCustomComposer) {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Özel Kelime Kartı Oluştur", style = MaterialTheme.typography.titleSmall)
+                                Text(strings.dictionary.createCustomCardTitle, style = MaterialTheme.typography.titleSmall)
                                 OutlinedTextField(
                                     value = customMeaning,
                                     onValueChange = { customMeaning = it },
-                                    label = { Text("Bağlamsal Türkçe / akademik anlamı") },
+                                    label = { Text(strings.dictionary.customMeaningLabel) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 OutlinedTextField(
                                     value = customSynonyms,
                                     onValueChange = { customSynonyms = it },
-                                    label = { Text("Eş anlamlılar (virgülle ayırın)") },
+                                    label = { Text(strings.dictionary.customSynonymsLabel) },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
                                 )
                                 OutlinedTextField(
                                     value = customAlternatives,
                                     onValueChange = { customAlternatives = it },
-                                    label = { Text("Diğer anlamlar (opsiyonel, virgülle)") },
+                                    label = { Text(strings.dictionary.customAlternativesLabel) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Button(
                                     onClick = { onSaveCustom(customMeaning, customSynonyms, customAlternatives) },
                                     enabled = customMeaning.isNotBlank() && !state.saving && !state.saved,
                                 ) {
-                                    Text(if (state.saved) "Kart kaydedildi ✓" else "Kelime Kartı Olarak Kaydet")
+                                    Text(if (state.saved) strings.common.savedWithCheck else strings.dictionary.saveAsCardBtn)
                                 }
                             }
                         }
@@ -149,11 +165,14 @@ fun DictionarySheet(
 
 @Composable
 internal fun ProvenanceLabel(provenance: LexicalProvenance) {
+    val strings = LocalAppStrings.current
     Text(when (provenance) {
         is LexicalProvenance.Dataset -> "${provenance.sourceId} ${provenance.sourceVersion} · ${provenance.licenseId}\n${provenance.attribution}"
-        is LexicalProvenance.AiGenerated -> "AI-generated · ${provenance.providerId}"
-        is LexicalProvenance.MachineTranslated -> "Machine translation · ${if (provenance.engineId == "mlkit") "Google Translate" else provenance.engineId}"
-        is LexicalProvenance.UserAuthored -> "User-authored"
+        is LexicalProvenance.AiGenerated -> strings.dictionary.provenanceAiGenerated(provenance.providerId)
+        is LexicalProvenance.MachineTranslated -> strings.dictionary.provenanceMachineTranslated(
+            if (provenance.engineId == "mlkit") strings.dictionary.googleTranslate else provenance.engineId,
+        )
+        is LexicalProvenance.UserAuthored -> strings.dictionary.provenanceUserAuthored
     }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (provenance is LexicalProvenance.MachineTranslated && provenance.engineId == "mlkit") GoogleTranslateAttribution()
 }

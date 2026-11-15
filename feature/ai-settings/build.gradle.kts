@@ -51,6 +51,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(project(":core:database"))
     implementation(project(":core:security"))
     implementation(project(":core:ai:api"))
     implementation(project(":core:ai:domain"))

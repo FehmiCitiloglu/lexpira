@@ -1,4 +1,4 @@
-Lexpira — third-party runtime dependency report
+Tomevo — third-party runtime dependency report
 Generated from the exact resolved release graph.
 This metadata/notice inventory is not a legal clearance. SDK terms and model/data licenses also apply.
 Google ML Kit: https://developers.google.com/ml-kit/terms
