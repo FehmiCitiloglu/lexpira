@@ -23,11 +23,21 @@ object Routes {
     const val STYLUS_DIAGNOSTICS = "stylus_diagnostics"
     const val RESEARCH_NOTEBOOK = "research"
     const val VOCABULARY = "vocabulary"
+    const val DICTIONARY_PACKS = "dictionary_packs"
+    const val STUDY_SESSION = "study_session?deckId={deckId}&resume={resume}"
+    const val CARD_EDITOR = "card_editor/{noteId}"
+    const val LEARNING_SETTINGS = "learning_settings"
     const val ABOUT = "about"
     const val NOTE_EDITOR = "note_editor/{annotationId}"
 
     fun reader(documentId: String, page: Int? = null, captureId: String? = null): String =
         "reader/$documentId?page=${page ?: -1}&captureId=${android.net.Uri.encode(captureId.orEmpty())}"
+
+    fun studySession(deckId: String? = null, resume: Boolean = true): String =
+        "study_session?deckId=${android.net.Uri.encode(deckId.orEmpty())}&resume=$resume"
+
+    fun cardEditor(noteId: String): String =
+        "card_editor/${android.net.Uri.encode(noteId)}"
 }
 
 @Composable
@@ -92,11 +102,67 @@ fun LexpiraApp(
             }
             composable(Routes.ABOUT) { AboutScreen(onBack = { navController.popBackStack() }) }
             composable(Routes.VOCABULARY) {
+                com.lexpira.feature.learning.ui.VocabularyStudioScreen(
+                    onBack = { navController.popBackStack() },
+                    onStartReview = { deckId, resume ->
+                        navController.navigate(Routes.studySession(deckId, resume))
+                    },
+                    onEditNote = { noteId ->
+                        navController.navigate(Routes.cardEditor(noteId))
+                    },
+                    onOpenSettingsAndExport = {
+                        navController.navigate(Routes.LEARNING_SETTINGS)
+                    },
+                    onOpenDictionaryPacks = {
+                        navController.navigate(Routes.DICTIONARY_PACKS)
+                    },
+                    onOpenSource = { documentId, pageIndex, captureId ->
+                        navController.navigate(Routes.reader(documentId, pageIndex, captureId))
+                    },
+                )
+            }
+            composable(Routes.DICTIONARY_PACKS) {
                 com.lexpira.feature.dictionary.VocabularyScreen(
                     onBack = { navController.popBackStack() },
                     onOpenSource = { documentId, pageIndex, captureId ->
                         navController.navigate(Routes.reader(documentId, pageIndex, captureId))
                     },
+                )
+            }
+            composable(
+                route = Routes.STUDY_SESSION,
+                arguments = listOf(
+                    navArgument("deckId") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("resume") { type = NavType.BoolType; defaultValue = true },
+                ),
+            ) { entry ->
+                val deckId = entry.arguments?.getString("deckId")?.takeIf { it.isNotEmpty() }
+                val resume = entry.arguments?.getBoolean("resume") ?: true
+                com.lexpira.feature.learning.ui.StudySessionScreen(
+                    deckId = deckId,
+                    resumeExisting = resume,
+                    onBack = { navController.popBackStack() },
+                    onOpenSource = { documentId, pageIndex, captureId ->
+                        navController.navigate(Routes.reader(documentId, pageIndex, captureId))
+                    },
+                    onEditNote = { noteId ->
+                        navController.navigate(Routes.cardEditor(noteId))
+                    },
+                )
+            }
+            composable(
+                route = Routes.CARD_EDITOR,
+                arguments = listOf(navArgument("noteId") { type = NavType.StringType }),
+            ) { entry ->
+                val noteId = entry.arguments?.getString("noteId").orEmpty()
+                com.lexpira.feature.learning.ui.CardEditorScreen(
+                    noteId = noteId,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.LEARNING_SETTINGS) {
+                com.lexpira.feature.learning.ui.LearningSettingsAndExportScreen(
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(Routes.AI_SETTINGS) {

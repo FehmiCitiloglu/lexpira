@@ -196,6 +196,36 @@ class HoverWordPipelineTest {
         pipeline.dispose()
     }
 
+    @Test
+    fun `cancelPendingLookup cancels active dwell lookup silently without emitting PopupDismissed`() = runTest {
+        var resolveCalls = 0
+        val pipeline = pipeline(this) { _, _ ->
+            resolveCalls++
+            HoverWordResult.Candidate("example", null, 12f, 18f)
+        }
+        pipeline.outputs.test {
+            pipeline.onEvent(
+                StylusEvent(
+                    type = StylusEvent.Type.HOVER_ENTER,
+                    x = 12f,
+                    y = 18f,
+                    eventTimeMillis = 0L,
+                    toolKind = StylusToolKind.STYLUS,
+                )
+            )
+            advanceTimeBy(60L)
+            runCurrent()
+            pipeline.cancelPendingLookup()
+
+            advanceTimeBy(400L)
+            runCurrent()
+            assertEquals(0, resolveCalls)
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+        pipeline.dispose()
+    }
+
     private fun pipeline(
         scope: TestScope,
         resolver: suspend (Float, Float) -> HoverWordResult,

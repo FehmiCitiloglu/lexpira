@@ -1,13 +1,13 @@
-# Release preparation — 0.5.0-beta1
+# Release preparation — 0.5.0-beta3
 
 This is a preparation packet, not a Play submission or legal clearance.
 Device acceptance is intentionally left to the project owner after Phase 5.
 
 ## Artifacts and signing
 
-- `app/build/outputs/apk/debug/app-debug.apk`: development build, package `com.lexpira`.
+- `app/build/outputs/apk/debug/app-debug.apk`: development build, package `com.tomevo.app`.
 - `app/build/outputs/apk/smoke/app-smoke.apk`: R8/resource-shrunk device-test build,
-  debug certificate, package `com.lexpira.smoke`, launcher name **Lexpira Preview**.
+  debug certificate, package `com.tomevo.app.smoke`, launcher name **Tomevo Preview**.
   Installs separately and does not share documents/keys with the development app.
 - `app/build/outputs/bundle/release/app-release.aab`: optimized production bundle.
   It is **unsigned unless upload signing is configured**. Never publish the smoke
@@ -43,7 +43,7 @@ than blanket keep-all or blanket missing-class suppression.
 
 ## Play metadata draft
 
-Application id: `com.lexpira`. Version code: `5`. Version: `0.5.0-beta1`.
+Application id: `com.tomevo.app`. Version code: `7`. Version: `0.5.0-beta3`.
 Target SDK: 36; compile SDK: 37; minimum SDK: 28. Target 36 matches the
 [current Play target requirement](https://support.google.com/googleplay/android-developer/answer/11926878).
 The target is pinned deliberately; upgrade-to-latest tooling/SDK lint warnings are
@@ -59,7 +59,7 @@ Short English description (draft):
 
 English description (draft):
 
-> Lexpira brings PDF reading, handwritten and text annotations, research notes and
+> Tomevo brings PDF reading, handwritten and text annotations, research notes and
 > vocabulary study into one local workspace. Read two imported PDFs in a split
 > workspace, switch between Read and Study modes, and use desktop keyboard shortcuts.
 >
@@ -69,30 +69,67 @@ English description (draft):
 > model. Google Translate powers machine translation. Supported AICore devices can
 > summarize selected English passages using the optional on-device AI action.
 >
-> EVREN cloud AI is optional and requires your own API key, provider terms acceptance
-> and cloud-processing consent. Your provider may charge separately. AI outputs are
-> labeled and can be inaccurate. No whole-document cloud upload happens automatically.
+> Cloud or external AI (built-in EVREN, or bring-your-own-key OpenAI, Gemini, Claude,
+> OpenRouter, Groq, DeepSeek, Mistral, custom OpenAI-compatible endpoints, or local
+> Ollama servers) is optional and requires configuration, provider terms acceptance
+> where applicable, and explicit consent. Your provider may charge separately. AI
+> outputs are labeled and can be inaccurate. No whole-document cloud upload happens
+> automatically.
 >
 > PDFs, notes and learning data remain in app-private storage. Explicit exports and
 > Android share actions let you choose a destination. The app has no advertising or
-> account system. Interface language is currently English. Dictionary corpus and
-> offline speech voices are supplied separately. Device capability and model
-> availability affect optional pen/AI/language features.
+> account system. Interface supports English and Turkish (System default, English,
+> or Türkçe in Settings). Dictionary corpus and offline speech voices are supplied
+> separately. Device capability and model availability affect optional pen/AI/language
+> features.
 
 Short Turkish description (draft):
 
 > PDF okuma, kalem notları ve kelime çalışması için çevrimdışı çalışma alanı.
 
-The Turkish listing must explicitly say that the current UI is English and that
-EVREN requires a user-provided key; do not imply that the dictionary already ships
-an EN–TR dataset or that every Galaxy tablet supports AICore.
+Turkish description note & draft highlights:
+
+- Arayüz artık hem **İngilizce** hem **Türkçe** olarak kullanılabilir (Ayarlar → Dil üzerinden Sistem varsayılanı, English veya Türkçe).
+- Mağaza açıklamasında bulut/harici AI özelliklerinin isteğe bağlı olduğu ve kullanıcı anahtarı (BYOK) gerektirdiği açıkça belirtilmeli; sözlük veri setinin varsayılan olarak gömülü olmadığı veya her tablette AICore bulunmadığı net yazılmalıdır.
+
+### Release notes ("What's new") — 0.5.0-beta3
+
+English (`en-US`):
+
+> • Multi-language translation across 50+ languages with automatic source detection, target language picker, and configurable AI explanation language
+> • Tiered hover and selection translation combining offline dictionary, on-device ML Kit models, AI contextual translation, optional HTTPS web lookup, and System / Galaxy AI Translate fallback
+> • Lasso & selected-area OCR to recognize printed PDF text or handwritten ink with instant word lookup, translation, and research note saving
+> • Bug fixes across lasso selection, ink rendering, hover dispatch, and contextual annotation tools
+
+Turkish (`tr-TR`):
+
+> • 50'den fazla dilde otomatik kaynak dil algılama, hedef dil seçici ve ayarlanabilir AI açıklama dili ile çok dilli çeviri desteği
+> • Çevrimdışı sözlük, cihaz içi ML Kit modelleri, bağlamsal AI çevirisi, isteğe bağlı HTTPS web sözlük araması ve Sistem / Galaxy AI Çeviri yedeğini birleştiren kademeli çeviri akışı
+> • Kement (lasso) ile seçili PDF alanı veya el yazısı mürekkep için cihaz içi OCR metin tanıma, anında çeviri ve araştırma notuna kaydetme
+> • Kement seçimi, mürekkep çizimi, S Pen hover ve bağlamsal araç çubuğunda hata düzeltmeleri ve akıcılık iyileştirmeleri
+
+### Release notes ("What's new") — 0.5.0-beta2
+
+English (`en-US`):
+
+> • Full English and Turkish (Türkçe) interface support with an instant Language selector in Settings (System default, English, or Türkçe)
+> • Unified Tomevo branding across all screens and dialogs
+> • Multi-provider AI settings supporting OpenAI, Gemini, Claude, OpenRouter, Groq, DeepSeek, Mistral, Ollama, and custom OpenAI-compatible endpoints alongside EVREN
+> • Improved brush previews, S Pen hover/selection tools, and reader UI polish
+
+Turkish (`tr-TR`):
+
+> • Ayarlar altında anlık geçişli İngilizce ve Türkçe arayüz desteği (Sistem varsayılanı, English, Türkçe)
+> • Tüm ekran ve pencerelerde birleştirilmiş Türkçe/İngilizce dil tutarlılığı ve Tomevo marka güncellemesi
+> • EVREN yanında OpenAI, Gemini, Claude, OpenRouter, Groq, DeepSeek, Mistral, Ollama ve özel OpenAI uyumlu uç noktalar için çoklu AI sağlayıcı desteği
+> • Geliştirilmiş fırça önizlemeleri, S Pen vurgulu seçim ve okuyucu arayüz iyileştirmeleri
 
 ## Privacy and Data Safety inputs
 
 The exact in-app policy is `app/src/main/assets/legal/privacy.txt`, reachable through
-Settings → Privacy, AI disclosure & third-party licenses. The publisher must provide
-an actual developer contact and a public, accessible policy URL before submission.
-This work does not invent either, publish a policy or accept store terms.
+Settings → Privacy, AI disclosure & third-party licenses. Published policy URL:
+`https://fehmicitiloglu.github.io/tomevo-privacy-policy/` (contact: `fehmi@kaizokuoni.com`).
+Verify Play Console Developer contact and Data Safety answers match this release.
 
 Review the exact SDK versions/build against Google's [ML Kit Android disclosure](https://developers.google.com/ml-kit/android-data-disclosure)
 and [ML Kit GenAI terms](https://developers.google.com/ml-kit/genai/terms). Starting points:

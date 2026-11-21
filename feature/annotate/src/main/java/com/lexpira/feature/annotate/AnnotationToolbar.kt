@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.MenuBook
@@ -118,6 +119,7 @@ fun AnnotationToolbar(
     onPinFavorite: () -> Unit = {},
     onDeleteFavorite: (String) -> Unit = {},
     onSelectionColorChange: (Int) -> Unit = {},
+    onRecognizeSelectionOcr: (() -> Unit)? = null,
     darkAppearance: Boolean = false,
 ) {
     var activePopover by remember { mutableStateOf(StudioPopover.NONE) }
@@ -135,17 +137,20 @@ fun AnnotationToolbar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // ---- Active Lasso Selection floating action bar -----------------------
+        val hasArea = state.lassoRegion != null
         AnimatedVisibility(
-            visible = state.selection.isNotEmpty(),
+            visible = state.selection.isNotEmpty() || hasArea,
             enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
             exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
         ) {
             SelectionActionCard(
                 count = state.selection.size,
+                hasArea = hasArea,
                 onRecolor = onSelectionColorChange,
                 onDuplicate = onDuplicateSelection,
                 onDelete = onDeleteSelection,
                 onClear = onClearSelection,
+                onRecognizeOcr = onRecognizeSelectionOcr,
             )
         }
 
@@ -1210,10 +1215,12 @@ private fun ExportAndSessionPopoverCard(
 @Composable
 private fun SelectionActionCard(
     count: Int,
+    hasArea: Boolean,
     onRecolor: (Int) -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onClear: () -> Unit,
+    onRecognizeOcr: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     Surface(
@@ -1230,43 +1237,77 @@ private fun SelectionActionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = strings.annotate.lassoSelectedCount(count),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            // Quick selection recolor dots
-            listOf(
-                0xFF1B3A6B.toInt(),
-                0xFFDC2626.toInt(),
-                0xFF15803D.toInt(),
-                0xFF7C3AED.toInt(),
-                0xFFFACC15.toInt(),
-            ).forEach { argb ->
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(Color(argb))
-                        .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-                        .clickable { onRecolor(argb) },
+            if (count > 0) {
+                Text(
+                    text = strings.annotate.lassoSelectedCount(count),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
-            }
-            FilledTonalButton(
-                onClick = onDuplicate,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(strings.annotate.duplicate, style = MaterialTheme.typography.labelMedium)
-            }
-            OutlinedButton(
-                onClick = onDelete,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(strings.common.delete, style = MaterialTheme.typography.labelMedium)
+                // Quick selection recolor dots
+                listOf(
+                    0xFF1B3A6B.toInt(),
+                    0xFFDC2626.toInt(),
+                    0xFF15803D.toInt(),
+                    0xFF7C3AED.toInt(),
+                    0xFFFACC15.toInt(),
+                ).forEach { argb ->
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                            .clickable { onRecolor(argb) },
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onDuplicate,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.annotate.duplicate, style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onDelete,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.common.delete, style = MaterialTheme.typography.labelMedium)
+                }
+                if (hasArea && onRecognizeOcr != null) {
+                    FilledTonalButton(
+                        onClick = onRecognizeOcr,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.annotate.recognizeOcrShort, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Default.DocumentScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                    text = strings.annotate.lassoAreaSelected,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                if (onRecognizeOcr != null) {
+                    FilledTonalButton(
+                        onClick = onRecognizeOcr,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.annotate.recognizeOcr, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
             TextButton(onClick = onClear) {
                 Text(strings.common.clear, style = MaterialTheme.typography.labelMedium)

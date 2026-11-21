@@ -301,4 +301,78 @@ class AiSettingsViewModelTest {
         assertTrue(prefs.currentAi.customProviders.isEmpty())
         assertFalse(creds.hasApiKey("groq"))
     }
+
+    @Test
+    fun `preset activation auto-enables cloud and hover translation unless unchecked`() = runTest(testDispatcher) {
+        val (vm, prefs, _) = buildVm(
+            FakePreferencesSource(
+                AiPreferences(
+                    providerId = "evren",
+                    cloudProcessingEnabled = false,
+                    sendSelectedTextOnly = true,
+                    rememberConsent = false,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        vm.openPresetEditor(AiProviderPresets.findTemplate("openai")!!)
+        vm.updateEditorDraft { it.copy(apiKeyInput = "sk-test-openai-key") }
+        vm.submitProviderEditor()
+        advanceUntilIdle()
+
+        assertEquals("openai", prefs.currentAi.providerId)
+        assertTrue(prefs.currentAi.cloudProcessingEnabled)
+        assertFalse(prefs.currentAi.sendSelectedTextOnly)
+        assertTrue(prefs.currentAi.rememberConsent)
+
+        // When unchecked, existing disabled cloud flags stay untouched.
+        val (vmUnchecked, prefsUnchecked, _) = buildVm(
+            FakePreferencesSource(
+                AiPreferences(
+                    providerId = "evren",
+                    cloudProcessingEnabled = false,
+                    sendSelectedTextOnly = true,
+                    rememberConsent = false,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        vmUnchecked.openPresetEditor(AiProviderPresets.findTemplate("openai")!!)
+        vmUnchecked.updateEditorDraft {
+            it.copy(
+                apiKeyInput = "sk-test-openai-key",
+                enableCloudAndHoverTranslation = false,
+            )
+        }
+        vmUnchecked.submitProviderEditor()
+        advanceUntilIdle()
+
+        assertEquals("openai", prefsUnchecked.currentAi.providerId)
+        assertFalse(prefsUnchecked.currentAi.cloudProcessingEnabled)
+        assertTrue(prefsUnchecked.currentAi.sendSelectedTextOnly)
+        assertFalse(prefsUnchecked.currentAi.rememberConsent)
+    }
+
+    @Test
+    fun `saving API key on active provider enables cloud processing and disableSelectedOnly`() = runTest(testDispatcher) {
+        val (vm, prefs, _) = buildVm(
+            FakePreferencesSource(
+                AiPreferences(
+                    providerId = "evren",
+                    cloudProcessingEnabled = false,
+                    sendSelectedTextOnly = true,
+                    rememberConsent = false,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        vm.setApiKeyInput("evren-secret-key")
+        vm.saveApiKey()
+        advanceUntilIdle()
+
+        assertTrue(prefs.currentAi.cloudProcessingEnabled)
+        assertFalse(prefs.currentAi.sendSelectedTextOnly)
+    }
 }

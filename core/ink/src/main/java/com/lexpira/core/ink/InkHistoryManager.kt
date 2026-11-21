@@ -86,6 +86,23 @@ sealed interface InkCommand {
         override val affectedStrokeIds: Set<String> = before.map { it.id }.toSet()
     }
 
+    /**
+     * Updates styles per stroke so mixed selections (e.g. ballpoint + highlighter) keep each
+     * stroke's individual opacity, thickness, and pressure sensitivity.
+     */
+    data class ChangeStrokeStyles(
+        val before: List<InkStroke>,
+        val after: List<InkStroke>,
+    ) : InkCommand {
+        init {
+            require(before.size == after.size) { "before and after lists must have equal size" }
+        }
+
+        override fun apply(store: InkStrokeStore) = after.forEach { store.replace(it) }
+        override fun revert(store: InkStrokeStore) = before.forEach { store.replace(it) }
+        override val affectedStrokeIds: Set<String> = before.map { it.id }.toSet()
+    }
+
     data class DeleteSelection(val strokes: List<InkStroke>) : InkCommand {
         override fun apply(store: InkStrokeStore) = strokes.forEach { store.remove(it.id) }
         override fun revert(store: InkStrokeStore) = strokes.forEach { store.add(it) }

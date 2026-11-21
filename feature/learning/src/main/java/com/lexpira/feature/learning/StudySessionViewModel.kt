@@ -1,0 +1,247 @@
+package com.lexpira.feature.learning
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.lexpira.core.common.AppResult
+import com.lexpira.core.document.DocumentRepository
+import com.lexpira.core.learning.domain.LearningSettings
+import com.lexpira.core.learning.domain.LearningSettingsRepository
+import com.lexpira.core.learning.domain.StudyCardWithDetails
+import com.lexpira.core.learning.domain.StudySession
+import com.lexpira.core.learning.domain.StudySessionStatus
+import com.lexpira.core.learning.evaluation.AnswerEvaluationEngine
+import com.lexpira.core.learning.evaluation.AnswerEvaluationResult
+import com.lexpira.core.learning.review.LearningSessionManager
+import com.lexpira.core.learning.scheduler.IntervalPreview
+import com.lexpira.core.learning.scheduler.RecallGrade
+import com.lexpira.core.learning.scheduler.StudyDayClock
+import com.lexpira.core.learning.templates.CardTemplateRenderer
+import com.lexpira.core.learning.templates.RenderedStudyCard
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+import javax.inject.Inject
+
+data class StudySessionUiState(
+    val loading: Boolean = true,
+    val session: StudySession? = null,
+    val currentCard: StudyCardWithDetails? = null,
+    val renderedCard: RenderedStudyCard? = null,
+    val intervalPreviews: Map<RecallGrade, IntervalPreview> = emptyMap(),
+    val revealed: Boolean = false,
+    val grading: Boolean = false,
+    val canUndo: Boolean = false,
+    val sourceDocumentAvailable: Boolean = false,
+    val sourceDocumentTitle: String? = null,
+    val showHandwritingPad: Boolean = false,
+    val distractionFreeMode: Boolean = false,
+    val showKeyboardShortcuts: Boolean = false,
+    val showGradingOnboarding: Boolean = false,
+    val typedAnswer: String = "",
+    val typedEvaluation: AnswerEvaluationResult? = null,
+    val settings: LearningSettings = LearningSettings(),
+    val pendingEventId: String = UUID.randomUUID().toString(),
+    val cardShownAtMillis: Long = 0L,
+    val message: String? = null,
+) {
+    val isComplete: Boolean
+        get() = session != null && (session.status == StudySessionStatus.COMPLETED || session.status == StudySessionStatus.TERMINATED || currentCard == null)
+}
+
+@HiltViewModel
+class StudySessionViewModel @Inject constructor(
+    private val sessionManager: LearningSessionManager,
+    private val renderer: CardTemplateRenderer,
+    private val evaluator: AnswerEvaluationEngine,
+    private val documentRepository: DocumentRepository,
+    private val settingsRepository: LearningSettingsRepository,
+    private val clock: StudyDayClock,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(StudySessionUiState())
+    val state: StateFlow<StudySessionUiState> = _state.asStateFlow()
+
+    private var initializedKey: String? = null
+
+    fun startOrResume(deckId: String? = null, resumeExisting: Boolean = true) {
+        val key = "${deckId.orEmpty()}:$resumeExisting"
+        if (initializedKey == key && _state.value.session != null) return
+        initializedKey = key
+
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, message = null) }
+            val settings = settingsRepository.getSettings()
+            val open = if (resumeExisting) {
+                sessionManager.getOpenSession()?.takeIf { it.deckId == deckId || deckId == null }
+            } else {
+                null
+            }
+
+            val session = if (open != null) {
+                if (open.status == StudySessionStatus.PAUSED) {
+                    (sessionManager.resumeSession(open.id) as? AppResult.Ok)?.value ?: open
+                } else {
+                    open
+                }
+            } else {
+                when (val started = sessionManager.startSession(deckId = deckId)) {
+                    is AppResult.Ok -> started.value
+                    is AppResult.Err -> {
+                        _state.update {
+                            it.copy(
+                                loading = false,
+                                settings = settings,
+                                message = started.error.displayMessage(),
+                            )
+                        }
+                        return@launch
+                    }
+                }
+            }
+            loadCurrentCardForSession(session, settings)
+        }
+    }
+
+    private suspend fun loadCurrentCardForSession(
+        session: StudySession,
+        settings: LearningSettings = _state.value.settings,
+    ) {
+        val details = sessionManager.currentCard(session.id)
+        val rendered = details?.let { renderer.render(it.card, it.note) }
+        val previews = if (details != null) sessionManager.previewIntervalsForCurrentCard(session.id) else emptyMap()
+        val doc = details?.note?.documentId?.let { documentRepository.get(com.lexpira.core.document.DocumentId(it)).getOrNull() }
+        val docAvailable = doc != null && !doc.accessRevoked
+        val docTitle = doc?.title ?: details?.note?.documentTitleSnapshot
+
+        _state.update {
+            it.copy(
+                loading = false,
+                session = session,
+                currentCard = details,
+                renderedCard = rendered,
+                intervalPreviews = previews,
+                revealed = false,
+                grading = false,
+                canUndo = session.reviewsCompleted > 0,
+                sourceDocumentAvailable = docAvailable,
+                sourceDocumentTitle = docTitle,
+                typedAnswer = "",
+                typedEvaluation = null,
+                settings = settings,
+                showGradingOnboarding = !settings.gradingOnboardingSeen && details != null,
+                pendingEventId = UUID.randomUUID().toString(),
+                cardShownAtMillis = clock.nowMillis(),
+            )
+        }
+    }
+
+    fun revealAnswer() {
+        val current = _state.value
+        if (current.revealed || current.currentCard == null) return
+        val typed = current.typedAnswer.trim()
+        val eval = if (typed.isNotEmpty()) {
+            val details = current.currentCard
+            val expected = current.renderedCard?.back?.primaryText ?: details.note.contextualMeaning
+            val alts = (details.card.frontConfig.acceptedAnswers + details.note.alternativeMeanings).distinct()
+            evaluator.evaluate(typed, expected, alts, details.note.targetLanguage)
+        } else {
+            null
+        }
+        _state.update { it.copy(revealed = true, typedEvaluation = eval) }
+    }
+
+    fun updateTypedAnswer(text: String) {
+        _state.update { it.copy(typedAnswer = text) }
+    }
+
+    fun grade(grade: RecallGrade) {
+        val snap = _state.value
+        val session = snap.session ?: return
+        val details = snap.currentCard ?: return
+        if (!snap.revealed || snap.grading) return
+
+        val durationMs = (clock.nowMillis() - snap.cardShownAtMillis).coerceAtLeast(0L)
+        _state.update { it.copy(grading = true, message = null) }
+
+        viewModelScope.launch {
+            val res = sessionManager.submitGrade(
+                sessionId = session.id,
+                cardId = details.card.id,
+                grade = grade,
+                responseDurationMs = durationMs,
+                eventId = snap.pendingEventId,
+            )
+            when (res) {
+                is AppResult.Ok -> loadCurrentCardForSession(res.value.session)
+                is AppResult.Err -> _state.update { it.copy(grading = false, message = res.error.displayMessage()) }
+            }
+        }
+    }
+
+    fun undoLastGrade() {
+        val snap = _state.value
+        val session = snap.session ?: return
+        if (snap.grading || !snap.canUndo) return
+        _state.update { it.copy(grading = true, message = null) }
+        viewModelScope.launch {
+            when (val res = sessionManager.undoLastGrade(session.id)) {
+                is AppResult.Ok -> {
+                    loadCurrentCardForSession(res.value.session)
+                    _state.update { it.copy(message = "Undid last rating and restored previous FSRS schedule.") }
+                }
+                is AppResult.Err -> _state.update { it.copy(grading = false, message = res.error.displayMessage()) }
+            }
+        }
+    }
+
+    fun togglePause() {
+        val session = _state.value.session ?: return
+        viewModelScope.launch {
+            val res = if (session.status == StudySessionStatus.PAUSED) {
+                sessionManager.resumeSession(session.id)
+            } else {
+                sessionManager.pauseSession(session.id)
+            }
+            if (res is AppResult.Ok) {
+                _state.update { it.copy(session = res.value) }
+            }
+        }
+    }
+
+    fun terminateSession() {
+        val session = _state.value.session ?: return
+        viewModelScope.launch {
+            val res = sessionManager.terminateSession(session.id)
+            if (res is AppResult.Ok) {
+                _state.update { it.copy(session = res.value, currentCard = null, renderedCard = null) }
+            }
+        }
+    }
+
+    fun toggleHandwritingPad() {
+        _state.update { it.copy(showHandwritingPad = !it.showHandwritingPad) }
+    }
+
+    fun toggleDistractionFreeMode() {
+        _state.update { it.copy(distractionFreeMode = !it.distractionFreeMode) }
+    }
+
+    fun setShowKeyboardShortcuts(show: Boolean) {
+        _state.update { it.copy(showKeyboardShortcuts = show) }
+    }
+
+    fun dismissGradingOnboarding() {
+        _state.update { it.copy(showGradingOnboarding = false) }
+        viewModelScope.launch {
+            settingsRepository.updateSettings { it.copy(gradingOnboardingSeen = true) }
+        }
+    }
+
+    fun clearMessage() {
+        _state.update { it.copy(message = null) }
+    }
+}

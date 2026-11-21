@@ -28,10 +28,12 @@ import com.lexpira.core.pdf.AndroidxPdfSession
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -45,13 +47,13 @@ class ReaderViewModel @Inject constructor(
     private val preferencesStore: UserPreferenceSource,
     private val timeProvider: TimeProvider,
     private val languageTools: com.lexpira.core.dictionary.language.LanguageTools,
-    private val dictionaryRepository: com.lexpira.core.dictionary.domain.DictionaryRepository,
     private val sourceResolver: com.lexpira.core.dictionary.repository.VocabularySourceResolver,
     private val database: com.lexpira.core.database.LexpiraDatabase,
     private val languagePreferences: com.lexpira.core.dictionary.language.LanguagePreferences,
     private val pdfSharing: PdfShareService,
     private val localSummary: com.lexpira.core.dictionary.language.LocalSummaryService,
     private val vocabularyCaptureRepository: com.lexpira.core.dictionary.repository.RoomVocabularyCaptureRepository,
+    private val hoverOrchestrator: HoverTranslationOrchestrator,
 ) : ViewModel() {
 
     sealed interface UiState {
@@ -116,6 +118,14 @@ class ReaderViewModel @Inject constructor(
             }
         }
     }
+
+    val aiPreferences: StateFlow<AiPreferences> = preferencesStore.preferences
+        .map { it.ai }
+        .stateIn(
+            viewModelScope,
+            kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000),
+            AiPreferences(),
+        )
 
     val activeAiProviderName: StateFlow<String> = preferencesStore.preferences
         .map { prefs ->
@@ -332,7 +342,6 @@ class ReaderViewModel @Inject constructor(
     }
     fun dismissSummary() { summaryJob?.cancel(); _summary.value = SummaryUi.Hidden }
     private var ocrJob: Job? = null
-    private var hoverLanguage: String? = null
 
     fun recognizePage(page: Int) {
         if (!languagePreferences.mlKitEnabled) {
@@ -383,6 +392,233 @@ class ReaderViewModel @Inject constructor(
         return com.lexpira.feature.dictionary.DictionaryRequest(id, page, word.text,
             com.lexpira.core.dictionary.extraction.TextWindows.sentenceAt(content.text, word.start, word.end), anchor)
     }
+
+    sealed interface RegionOcrUi {
+        data object Hidden : RegionOcrUi
+        data class ConsentRequired(
+            val region: com.lexpira.core.ink.LassoRegion,
+            val strokes: List<com.lexpira.core.ink.InkStroke>,
+        ) : RegionOcrUi
+
+        data class Loading(val region: com.lexpira.core.ink.LassoRegion) : RegionOcrUi
+        data class Ready(
+            val region: com.lexpira.core.ink.LassoRegion,
+            val result: com.lexpira.core.dictionary.language.OcrPage,
+            val fromInkFallback: Boolean = false,
+        ) : RegionOcrUi
+
+        data class Empty(
+            val region: com.lexpira.core.ink.LassoRegion,
+            val message: String,
+        ) : RegionOcrUi
+    }
+
+    private val _regionOcr = MutableStateFlow<RegionOcrUi>(RegionOcrUi.Hidden)
+    val regionOcr: StateFlow<RegionOcrUi> = _regionOcr.asStateFlow()
+    private var regionOcrJob: Job? = null
+    private var lastRegionOcrRequest: Pair<com.lexpira.core.ink.LassoRegion, List<com.lexpira.core.ink.InkStroke>>? = null
+
+    /** Runs on-device ML Kit OCR over a lasso-selected PDF region (with handwritten ink fallback). */
+    fun recognizeRegion(
+        region: com.lexpira.core.ink.LassoRegion,
+        pageStrokes: List<com.lexpira.core.ink.InkStroke> = emptyList(),
+        selectedStrokeIds: Set<String> = emptySet(),
+    ) {
+        regionOcrJob?.cancel()
+        val regionStrokes = RegionOcrHelper.strokesInRegion(region, pageStrokes, selectedStrokeIds)
+        lastRegionOcrRequest = region to regionStrokes
+        if (!languagePreferences.mlKitEnabled) {
+            _regionOcr.value = RegionOcrUi.ConsentRequired(region, regionStrokes)
+            return
+        }
+        val current = session ?: return
+        val id = documentId ?: return
+        val page = region.pageIndex
+        if (page !in 0 until current.pageCount) return
+        _regionOcr.value = RegionOcrUi.Loading(region)
+        regionOcrJob = viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            try {
+                val size = current.pageSizePoints(page)
+                val spec = RegionOcrHelper.computeTileSpec(size.widthPoints, size.heightPoints, region.bounds)
+                if (spec == null) {
+                    _regionOcr.value = RegionOcrUi.Empty(region, strings.reader.regionOcrNoText)
+                    return@launch
+                }
+                val document = database.documentDao().getById(id)
+                val baseKey = "$id:${document?.contentHash}:${document?.documentRevision}:$page:" +
+                    "region:${spec.tileLeft},${spec.tileTop},${spec.tileRight},${spec.tileBottom}@" +
+                    "${spec.fullScaledWidth}x${spec.fullScaledHeight}"
+
+                val pdfTileOcr = languageTools.cachedOcr(baseKey) ?: run {
+                    val rawTile = current.engineDocument.getPageBitmapSource(page).use { source ->
+                        source.getBitmap(spec.toFullSize(), spec.toTileRect())
+                    }
+                    val prepared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        RegionOcrHelper.ensureMinOcrBitmap(rawTile, spec.scale)
+                    }
+                    try {
+                        languageTools.recognize(prepared.bitmap, prepared.widthPoints, prepared.heightPoints, baseKey)
+                    } finally {
+                        if (prepared.ownsBitmap) prepared.bitmap.recycle()
+                        rawTile.recycle()
+                    }
+                }
+                val mappedPdf = RegionOcrHelper.mapAndFilterResult(region, pdfTileOcr, spec.originPageX, spec.originPageY)
+                if (mappedPdf.text.isNotBlank()) {
+                    _regionOcr.value = RegionOcrUi.Ready(region = region, result = mappedPdf, fromInkFallback = false)
+                    return@launch
+                }
+
+                if (regionStrokes.isNotEmpty()) {
+                    val inkKey = "$baseKey:ink:${RegionOcrHelper.inkContentFingerprint(regionStrokes)}"
+                    val inkTileOcr = languageTools.cachedOcr(inkKey) ?: run {
+                        val (rawInk, prepared) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val raw = RegionOcrHelper.renderInkStrokesForOcr(regionStrokes, spec)
+                            raw to RegionOcrHelper.ensureMinOcrBitmap(raw, spec.scale)
+                        }
+                        try {
+                            languageTools.recognize(prepared.bitmap, prepared.widthPoints, prepared.heightPoints, inkKey)
+                        } finally {
+                            if (prepared.ownsBitmap) prepared.bitmap.recycle()
+                            rawInk.recycle()
+                        }
+                    }
+                    val mappedInk = RegionOcrHelper.mapAndFilterResult(region, inkTileOcr, spec.originPageX, spec.originPageY)
+                    if (mappedInk.text.isNotBlank()) {
+                        _regionOcr.value = RegionOcrUi.Ready(region = region, result = mappedInk, fromInkFallback = true)
+                        return@launch
+                    }
+                }
+
+                _regionOcr.value = RegionOcrUi.Empty(region, strings.reader.regionOcrNoText)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _regionOcr.value = RegionOcrUi.Empty(region, strings.reader.ocrFailed)
+            }
+        }
+    }
+
+    /** Records explicit user consent for on-device ML Kit OCR and runs the queued region request. */
+    fun enableMlKitAndRecognizePendingRegion() {
+        val pending = _regionOcr.value as? RegionOcrUi.ConsentRequired ?: return
+        languagePreferences.mlKitEnabled = true
+        recognizeRegion(
+            region = pending.region,
+            pageStrokes = pending.strokes,
+            selectedStrokeIds = pending.strokes.mapTo(HashSet(pending.strokes.size)) { it.id },
+        )
+    }
+
+    fun retryRegionOcr() {
+        val (region, strokes) = lastRegionOcrRequest ?: return
+        recognizeRegion(
+            region = region,
+            pageStrokes = strokes,
+            selectedStrokeIds = strokes.mapTo(HashSet(strokes.size)) { it.id },
+        )
+    }
+
+    fun dismissRegionOcr() {
+        regionOcrJob?.cancel()
+        _regionOcr.value = RegionOcrUi.Hidden
+    }
+
+    /** Builds a persistent [DocumentTextAnchor] anchored to the recognized lasso region. */
+    fun regionOcrAnchor(textOverride: String? = null): DocumentTextAnchor? {
+        val ready = _regionOcr.value as? RegionOcrUi.Ready ?: return null
+        val id = documentId ?: return null
+        val page = ready.region.pageIndex
+        val anchorText = textOverride?.trim()?.takeIf { it.isNotEmpty() } ?: ready.result.text.trim()
+        if (anchorText.isEmpty()) return null
+        val bounds = ready.region.bounds
+        val quads = if (textOverride == null && ready.result.words.isNotEmpty()) {
+            ready.result.words.map { w ->
+                com.lexpira.core.annotation.model.TextQuad(w.left, w.top, w.right, w.bottom)
+            }
+        } else {
+            listOf(com.lexpira.core.annotation.model.TextQuad(bounds.left, bounds.top, bounds.right, bounds.bottom))
+        }
+        return com.lexpira.core.annotation.anchor.AnchorBuilder(
+            { "ocr-${java.util.UUID.randomUUID()}" },
+            timeProvider::nowMillis,
+        ).build(
+            DocumentId(id),
+            0,
+            listOf(
+                com.lexpira.core.annotation.anchor.SelectedPageSegment(
+                    pageIndex = page,
+                    pageText = anchorText,
+                    startOffset = 0,
+                    endOffset = anchorText.length,
+                    quads = quads,
+                    prefixText = "",
+                    suffixText = "",
+                )
+            ),
+            com.lexpira.core.annotation.model.ExtractionMethod.OCR_TEXT,
+        )
+    }
+
+    /** Builds a [DictionaryRequest] for a tapped word inside the region OCR result sheet. */
+    fun regionOcrWordRequest(word: com.lexpira.core.dictionary.language.OcrWord): com.lexpira.feature.dictionary.DictionaryRequest? {
+        val ready = _regionOcr.value as? RegionOcrUi.Ready ?: return null
+        val id = documentId ?: return null
+        val page = ready.region.pageIndex
+        val content = ready.result
+        if (word.start < 0 || word.end > content.text.length || word.start > word.end) return null
+        val anchor = com.lexpira.core.annotation.anchor.AnchorBuilder(
+            { "ocr-${java.util.UUID.randomUUID()}" },
+            timeProvider::nowMillis,
+        ).build(
+            DocumentId(id),
+            0,
+            listOf(
+                com.lexpira.core.annotation.anchor.SelectedPageSegment(
+                    pageIndex = page,
+                    pageText = content.text,
+                    startOffset = word.start,
+                    endOffset = word.end,
+                    quads = listOf(com.lexpira.core.annotation.model.TextQuad(word.left, word.top, word.right, word.bottom)),
+                    prefixText = content.text.substring(maxOf(0, word.start - 64), word.start),
+                    suffixText = content.text.substring(word.end, minOf(content.text.length, word.end + 64)),
+                )
+            ),
+            com.lexpira.core.annotation.model.ExtractionMethod.OCR_TEXT,
+        )
+        return com.lexpira.feature.dictionary.DictionaryRequest(
+            id,
+            page,
+            word.text,
+            com.lexpira.core.dictionary.extraction.TextWindows.sentenceAt(content.text, word.start, word.end),
+            anchor,
+        )
+    }
+    enum class HoverTranslationSource { NONE, AI_CONTEXTUAL, OFFLINE_DICTIONARY, ML_KIT }
+
+    enum class HoverAiActionState { IDLE, LOADING, READY, NEEDS_OPT_IN, NEEDS_PROVIDER, FAILED }
+
+    enum class HoverActionCommand { AUTO, ENABLE_AI_AND_TRANSLATE, RETRY_AI, ENABLE_AND_DOWNLOAD_MLKIT, WEB_SEARCH_TRANSLATE }
+
+    data class HoverAiTranslation(
+        val wordMeaning: String,
+        val sentenceTranslation: String?,
+        val certainty: String,
+        val lemma: String? = null,
+        val partOfSpeech: String? = null,
+        val ipa: String? = null,
+        val alternativeMeanings: List<String> = emptyList(),
+        val synonyms: List<String> = emptyList(),
+        val selectedSenseId: String? = null,
+        val providerName: String,
+        val modelId: String,
+        val fromCache: Boolean,
+        val generatedAtMillis: Long,
+        val detectedSourceLanguage: String? = null,
+        val webSources: List<com.lexpira.core.ai.domain.TranslationWebSource> = emptyList(),
+    )
+
     data class HoverSenseItem(
         val senseId: String,
         val partOfSpeech: String?,
@@ -392,6 +628,7 @@ class ReaderViewModel @Inject constructor(
         val synonyms: List<String>,
         val example: String?,
         val evidenceNote: String?,
+        val provenance: com.lexpira.core.dictionary.domain.LexicalProvenance? = null,
     )
 
     data class HoverLexicalPreview(
@@ -403,82 +640,48 @@ class ReaderViewModel @Inject constructor(
         val translatedWord: String?,
         val translatedSentence: String?,
         val senses: List<HoverSenseItem>,
+        val targetLanguage: String = "tr",
+        val activeSource: HoverTranslationSource = when {
+            senses.isNotEmpty() -> HoverTranslationSource.OFFLINE_DICTIONARY
+            !translatedWord.isNullOrBlank() -> HoverTranslationSource.ML_KIT
+            else -> HoverTranslationSource.NONE
+        },
+        val aiTranslation: HoverAiTranslation? = null,
+        val aiActionState: HoverAiActionState = HoverAiActionState.IDLE,
+        val aiProviderDisplayName: String? = null,
+        val aiStatusMessage: String? = null,
+        val mlKitAvailable: Boolean = false,
+        val mlKitNeedsModelDownload: Boolean = false,
+        val mlKitDownloading: Boolean = false,
+        val mlKitStatusMessage: String? = null,
+        val packMissing: Boolean = false,
+        val targetLanguagePreference: String? = null,
+        val detectedSourceLanguage: String? = null,
+        val webSources: List<com.lexpira.core.ai.domain.TranslationWebSource> = emptyList(),
+        val webSearchEnabled: Boolean = false,
     ) {
         fun summaryText(): String? =
-            senses.firstOrNull()?.let { it.turkishGloss ?: it.englishGloss } ?: translatedWord
+            aiTranslation?.wordMeaning?.takeIf { it.isNotBlank() }
+                ?: senses.firstOrNull()?.let { it.turkishGloss ?: it.englishGloss }
+                ?: translatedWord
     }
+
+    fun observeHoverPreview(
+        candidate: HoverWordResult.Candidate,
+        command: HoverActionCommand = HoverActionCommand.AUTO,
+    ): Flow<HoverLexicalPreview> = hoverOrchestrator.observe(
+        documentId = documentId,
+        candidate = candidate,
+        command = command,
+        resolveProviderName = ::resolveProviderDisplayName,
+        onStringsResolved = { cachedStrings = it },
+    )
 
     suspend fun hoverPreview(candidate: HoverWordResult.Candidate): String? =
         hoverLexicalPreview(candidate).summaryText()
 
-    suspend fun hoverLexicalPreview(candidate: HoverWordResult.Candidate): HoverLexicalPreview {
-        if (hoverLanguage == null) {
-            hoverLanguage = (if (languagePreferences.autoDetect && !candidate.sentence.isNullOrBlank()) {
-                try {
-                    languageTools.detect(candidate.sentence!!)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-            } else null) ?: "en"
-        }
-        val lang = hoverLanguage ?: "en"
-        val lookup = dictionaryRepository.lookup(candidate.word, lang).getOrNull()
-        val ranked = lookup?.let {
-            com.lexpira.core.dictionary.domain.ContextualSenseRanker.rank(it, candidate.sentence.orEmpty())
-        }.orEmpty()
-        val primaryEntry = lookup?.entries?.firstOrNull()
-        val senseItems = ranked.take(4).map { sc ->
-            val domainLabel = sc.sense.domain
-                ?.takeIf {
-                    it != com.lexpira.core.dictionary.domain.AcademicDomain.GENERAL_ACADEMIC &&
-                        it != com.lexpira.core.dictionary.domain.AcademicDomain.OTHER
-                }
-                ?.name?.lowercase()?.replace('_', ' ')
-            HoverSenseItem(
-                senseId = sc.sense.id.value,
-                partOfSpeech = sc.sense.partOfSpeech?.name?.lowercase()?.replace('_', ' '),
-                domain = domainLabel,
-                englishGloss = sc.sense.gloss,
-                turkishGloss = sc.sense.translatedGlosses
-                    .firstOrNull { it.targetLanguage.equals("tr", ignoreCase = true) }?.text
-                    ?: sc.sense.translatedGlosses.firstOrNull()?.text,
-                synonyms = sc.sense.synonyms.map { it.text }.distinct().take(4),
-                example = sc.sense.examples.firstOrNull()?.text,
-                evidenceNote = sc.evidenceNotes.firstOrNull(),
-            )
-        }
-        val mlKitActive = languagePreferences.mlKitEnabled
-        val translatedWord = if (mlKitActive && senseItems.none { !it.turkishGloss.isNullOrBlank() }) {
-            try {
-                languageTools.translate(candidate.word, lang, "tr").takeIf { it.isNotBlank() }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-        } else null
-        val translatedSentence = if (mlKitActive && !candidate.sentence.isNullOrBlank()) {
-            try {
-                languageTools.translate(candidate.sentence!!, lang, "tr").takeIf { it.isNotBlank() }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-        } else null
-        return HoverLexicalPreview(
-            surfaceForm = candidate.word,
-            lemma = primaryEntry?.lemma ?: lookup?.lemmas?.lastOrNull() ?: candidate.word.lowercase(),
-            language = primaryEntry?.language ?: lang,
-            ipa = primaryEntry?.pronunciation?.ipa,
-            contextSentence = candidate.sentence?.takeIf { it.isNotBlank() },
-            translatedWord = translatedWord,
-            translatedSentence = translatedSentence,
-            senses = senseItems,
-        )
-    }
+    suspend fun hoverLexicalPreview(candidate: HoverWordResult.Candidate): HoverLexicalPreview =
+        observeHoverPreview(candidate).last()
 
     fun quickSaveHoverWord(
         candidate: HoverWordResult.Candidate,
@@ -491,36 +694,76 @@ class ReaderViewModel @Inject constructor(
                 onResult(false)
                 return@launch
             }
+            val ai = preview.aiTranslation
             val primary = preview.senses.firstOrNull()
-            val primaryMeaning = listOfNotNull(primary?.turkishGloss, primary?.englishGloss)
-                .distinct()
-                .joinToString(" — ")
-                .ifBlank { preview.translatedWord ?: candidate.word }
-            val alternatives = preview.senses.drop(1).mapNotNull { sense ->
-                listOfNotNull(sense.turkishGloss, sense.englishGloss)
+            val primaryMeaning = ai?.wordMeaning?.takeIf { it.isNotBlank() }
+                ?: listOfNotNull(primary?.turkishGloss, primary?.englishGloss)
                     .distinct()
                     .joinToString(" — ")
-                    .takeIf { it.isNotBlank() }
-            }.take(4)
-            val synonyms = preview.senses.flatMap { it.synonyms }.distinct().take(8)
+                    .ifBlank { preview.translatedWord ?: candidate.word }
+            val alternatives = if (ai != null) {
+                val dictAlternatives = preview.senses
+                    .filter { it.senseId != ai.selectedSenseId }
+                    .mapNotNull { sense ->
+                        listOfNotNull(sense.turkishGloss, sense.englishGloss)
+                            .distinct()
+                            .joinToString(" — ")
+                            .takeIf { it.isNotBlank() }
+                    }
+                (ai.alternativeMeanings + dictAlternatives).distinct().take(4)
+            } else {
+                preview.senses.drop(1).mapNotNull { sense ->
+                    listOfNotNull(sense.turkishGloss, sense.englishGloss)
+                        .distinct()
+                        .joinToString(" — ")
+                        .takeIf { it.isNotBlank() }
+                }.take(4)
+            }
+            val synonyms = (ai?.synonyms.orEmpty() + preview.senses.flatMap { it.synonyms })
+                .distinct()
+                .take(8)
+            val provenance = buildList {
+                if (ai != null) {
+                    add(
+                        com.lexpira.core.dictionary.domain.LexicalProvenance.AiGenerated(
+                            providerId = ai.providerName,
+                            modelId = ai.modelId,
+                            generatedAt = ai.generatedAtMillis,
+                        ),
+                    )
+                }
+                primary?.provenance?.let(::add)
+                if (
+                    preview.activeSource == HoverTranslationSource.ML_KIT ||
+                    (ai == null && primary == null && !preview.translatedWord.isNullOrBlank())
+                ) {
+                    add(
+                        com.lexpira.core.dictionary.domain.LexicalProvenance.MachineTranslated(
+                            engineId = "mlkit",
+                            engineVersion = "17.0.3",
+                        ),
+                    )
+                }
+            }
             val capture = com.lexpira.core.dictionary.domain.VocabularyCapture(
                 id = java.util.UUID.randomUUID().toString(),
                 surfaceForm = candidate.word,
-                lemma = preview.lemma,
-                sourceLanguage = preview.language,
-                targetLanguage = "tr",
-                selectedSenseId = primary?.senseId?.let { com.lexpira.core.dictionary.domain.SenseId(it) },
+                lemma = ai?.lemma?.takeIf { it.isNotBlank() } ?: preview.lemma,
+                sourceLanguage = (preview.detectedSourceLanguage ?: preview.language).ifBlank { "en" },
+                targetLanguage = preview.targetLanguage.ifBlank { "tr" },
+                selectedSenseId = (ai?.selectedSenseId ?: primary?.senseId)
+                    ?.let { com.lexpira.core.dictionary.domain.SenseId(it) },
                 contextualMeaning = primaryMeaning,
                 sourceSentence = candidate.sentence?.takeIf { it.isNotBlank() } ?: candidate.word,
-                translatedSentence = preview.translatedSentence,
+                translatedSentence = ai?.sentenceTranslation ?: preview.translatedSentence,
                 documentId = request.documentId,
                 documentRevision = 0,
                 pageIndex = candidate.pageIndex,
                 documentAnchorId = request.anchor?.id?.value,
                 alternativeMeanings = alternatives,
                 selectedSynonyms = synonyms,
-                pronunciation = preview.ipa?.let { com.lexpira.core.dictionary.domain.Pronunciation(it) },
-                providerProvenance = emptyList(),
+                pronunciation = (preview.ipa ?: ai?.ipa)?.let { com.lexpira.core.dictionary.domain.Pronunciation(it) },
+                providerProvenance = provenance,
                 savedAt = timeProvider.nowMillis(),
             )
             val result = vocabularyCaptureRepository.saveWithAnchor(capture, request.anchor)
@@ -534,6 +777,11 @@ class ReaderViewModel @Inject constructor(
 
     fun setHoverPreviewEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesStore.setHoverPreviewEnabled(enabled) }
+    }
+
+    fun setTranslationTargetLanguage(languageCode: String?) {
+        val normalized = com.lexpira.core.common.i18n.SupportedLanguages.normalizeTag(languageCode)
+        viewModelScope.launch { preferencesStore.setTranslationTargetLanguage(normalized) }
     }
     fun hoverRequest(candidate: HoverWordResult.Candidate): com.lexpira.feature.dictionary.DictionaryRequest? {
         val id = documentId ?: return null
@@ -762,6 +1010,7 @@ class ReaderViewModel @Inject constructor(
     // ---- Contextual AI explanation ---------------------------------------------
 
     private var explainJob: Job? = null
+    private var lastExplainInputs: Triple<String, String?, ExplainSourceContext?>? = null
 
     fun onExplainSelection(
         selectedText: String,
@@ -785,16 +1034,6 @@ class ReaderViewModel @Inject constructor(
             val prefs = allPrefs.ai
             val strings = AppStrings.forLanguage(allPrefs.appLanguage)
             cachedStrings = strings
-            if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
-                _explanation.value = ExplanationUi.Error(
-                    message = strings.reader.aiDisabledPrompt,
-                    canOpenAiSettings = true,
-                    sourceContext = sourceContext,
-                )
-                return@launch
-            }
-            val providerName = resolveProviderDisplayName(prefs, strings)
-
             val rawSentence = if (prefs.sendSelectedTextOnly) {
                 null
             } else {
@@ -806,10 +1045,23 @@ class ReaderViewModel @Inject constructor(
                 it.isNotBlank() &&
                     PdfTextCleaner.normalizeForMatching(it) != PdfTextCleaner.normalizeForMatching(word)
             }
+            val boundedWord = word.take(MAX_SELECTION_CHARS)
+            val boundedSentence = sentence?.take(maxOf(prefs.contextLengthChars, MAX_SENTENCE_CHARS))
+            lastExplainInputs = Triple(boundedWord, boundedSentence, sourceContext)
+
+            if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
+                _explanation.value = ExplanationUi.Error(
+                    message = strings.reader.aiDisabledPrompt,
+                    canOpenAiSettings = true,
+                    sourceContext = sourceContext,
+                )
+                return@launch
+            }
+            val providerName = resolveProviderDisplayName(prefs, strings)
 
             val request = ContextualExplanationRequest(
-                selectedWord = word.take(MAX_SELECTION_CHARS),
-                sourceSentence = sentence?.take(maxOf(prefs.contextLengthChars, MAX_SENTENCE_CHARS)),
+                selectedWord = boundedWord,
+                sourceSentence = boundedSentence,
                 sourceLanguage = null,
                 targetLanguage = prefs.responseLanguage,
                 domainHint = null,
@@ -826,6 +1078,67 @@ class ReaderViewModel @Inject constructor(
                 )
             } else {
                 runExplain(request, sourceContext, providerName)
+            }
+        }
+    }
+
+    fun onChangeExplanationLanguage(languageCode: String?) {
+        val normalized = com.lexpira.core.common.i18n.SupportedLanguages.normalizeTag(languageCode)
+        explainJob?.cancel()
+        explainJob = viewModelScope.launch {
+            preferencesStore.setResponseLanguage(normalized)
+            val allPrefs = preferencesStore.preferences.first()
+            val prefs = allPrefs.ai
+            val strings = AppStrings.forLanguage(allPrefs.appLanguage)
+            cachedStrings = strings
+            val providerName = resolveProviderDisplayName(prefs, strings)
+            when (val current = _explanation.value) {
+                is ExplanationUi.ConsentPreview -> {
+                    val updated = current.pending.copy(targetLanguage = normalized)
+                    _explanation.value = current.copy(
+                        pending = updated,
+                        payloadPreview = buildPayloadPreview(updated, providerName, strings),
+                    )
+                }
+                is ExplanationUi.Result -> {
+                    val baseWord = lastExplainInputs?.first ?: current.sourceQuote.ifBlank { current.explanation.word }
+                    val baseSentence = lastExplainInputs?.second
+                    val ctx = lastExplainInputs?.third ?: ExplainSourceContext(
+                        anchor = current.sourceAnchor,
+                        pageIndex = current.sourcePageIndex,
+                        quote = current.sourceQuote,
+                    )
+                    val req = ContextualExplanationRequest(
+                        selectedWord = baseWord,
+                        sourceSentence = baseSentence,
+                        sourceLanguage = null,
+                        targetLanguage = normalized,
+                        domainHint = null,
+                        providerId = prefs.providerId,
+                        modelId = prefs.modelId,
+                    )
+                    runExplain(req, ctx, providerName)
+                }
+                is ExplanationUi.Error -> {
+                    val base = current.retryRequest
+                    if (base != null) {
+                        runExplain(base.copy(targetLanguage = normalized), current.sourceContext, providerName)
+                    } else {
+                        val inputs = lastExplainInputs ?: return@launch
+                        val req = ContextualExplanationRequest(
+                            selectedWord = inputs.first,
+                            sourceSentence = inputs.second,
+                            sourceLanguage = null,
+                            targetLanguage = normalized,
+                            domainHint = null,
+                            providerId = prefs.providerId,
+                            modelId = prefs.modelId,
+                        )
+                        runExplain(req, inputs.third, providerName)
+                    }
+                }
+                ExplanationUi.Hidden,
+                ExplanationUi.Loading -> Unit
             }
         }
     }
@@ -930,13 +1243,17 @@ class ReaderViewModel @Inject constructor(
         appendLine()
         appendLine(strings.reader.sendPreviewSelected(request.selectedWord))
         request.sourceSentence?.let { appendLine(strings.reader.sendPreviewSentence(it)) }
-        request.targetLanguage?.let { appendLine(strings.reader.sendPreviewLang(it)) }
+        val langLabel = request.targetLanguage?.let {
+            com.lexpira.core.common.i18n.SupportedLanguages.displayName(it, strings.language)
+        } ?: strings.aiSettings.responseLanguageAuto
+        appendLine(strings.reader.sendPreviewLang(langLabel))
         appendLine()
         append(strings.reader.sendPreviewFooter)
     }
 
     override fun onCleared() {
         positionSaveJob?.cancel()
+        hoverOrchestrator.clearSessionCaches()
         session?.close()
         super.onCleared()
     }

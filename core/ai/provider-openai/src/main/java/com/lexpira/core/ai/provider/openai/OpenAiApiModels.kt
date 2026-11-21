@@ -46,6 +46,7 @@ data class OpenAiResponseMessage(
     val content: JsonElement? = null,
     @SerialName("reasoning_content")
     val reasoningContent: String? = null,
+    val reasoning: String? = null,
 )
 
 @Serializable

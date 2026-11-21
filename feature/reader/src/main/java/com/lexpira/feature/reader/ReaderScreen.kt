@@ -33,6 +33,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -70,8 +73,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
@@ -109,6 +114,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,6 +124,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lexpira.core.common.text.PdfTextCleaner
 import com.lexpira.core.common.i18n.ReaderStrings
+import com.lexpira.core.common.i18n.SupportedLanguages
+import com.lexpira.core.designsystem.LanguageSelectorDialog
+import com.lexpira.core.designsystem.LanguageSelectorPill
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.document.ReadingAppearance
 import com.lexpira.core.ink.InkOverlayView
@@ -148,9 +157,9 @@ import com.lexpira.core.pdf.SelectionExpandMode
 import com.lexpira.feature.dictionary.DictionaryViewModel
 import com.lexpira.feature.dictionary.DictionarySheet
 import com.lexpira.feature.dictionary.DictionaryLanguageActions
+import com.lexpira.feature.dictionary.SystemTranslateLauncher
 import com.lexpira.feature.dictionary.selectionDictionaryRequest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Reader screen: minimal top toolbar over a large PDF viewport, with appearance
@@ -175,10 +184,13 @@ fun ReaderScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val explanation by viewModel.explanation.collectAsState()
+    val aiPrefs by viewModel.aiPreferences.collectAsState()
     val activeAiProviderName by viewModel.activeAiProviderName.collectAsState()
     val dictionaryViewModel: DictionaryViewModel = hiltViewModel()
     val dictionaryState by dictionaryViewModel.state.collectAsState()
     val ocrState by viewModel.ocr.collectAsState()
+    val regionOcrState by viewModel.regionOcr.collectAsState()
+    val regionClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val sourceTarget by viewModel.sourceTarget.collectAsState()
     val shareState by viewModel.shareState.collectAsState()
     val summaryState by viewModel.summary.collectAsState()
@@ -198,6 +210,9 @@ fun ReaderScreen(
     var showOcr by remember { mutableStateOf(false) }
     var hoverPreview by remember { mutableStateOf<ReaderViewModel.HoverLexicalPreview?>(null) }
     var hoverSaved by remember { mutableStateOf(false) }
+    var hoverActionCommand by remember { mutableStateOf(ReaderViewModel.HoverActionCommand.AUTO) }
+    var hoverRefreshNonce by remember { mutableStateOf(0) }
+    var isHoverPickerOpen by remember { mutableStateOf(false) }
     val hoverAllowed by viewModel.hoverPreference.collectAsState()
     val screen = androidx.compose.ui.platform.LocalConfiguration.current
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -263,9 +278,12 @@ fun ReaderScreen(
         hoverPopup = null
         hoverPreview = null
         hoverSaved = false
+        hoverActionCommand = ReaderViewModel.HoverActionCommand.AUTO
+        hoverRefreshNonce = 0
         hoverCardBounds = null
         isPointerInHoverCard = false
         sawHoverExitWhilePopupOpen = false
+        isHoverPickerOpen = false
     }
     fun setReaderMode(mode: ReaderMode) {
         viewModel.setReaderMode(mode)
@@ -368,16 +386,15 @@ fun ReaderScreen(
     }
 
     LaunchedEffect(pipeline) {
-        pipeline.outputs.collectLatest { output ->
+        pipeline.outputs.collect { output ->
             when (output) {
                 is HoverWordPipeline.Output.PopupRequested -> {
                     sawHoverExitWhilePopupOpen = false
                     hoverPopup = output.result
                     hoverPreview = null
                     hoverSaved = false
-                    try { hoverPreview = viewModel.hoverLexicalPreview(output.result) }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { hoverPreview = null }
+                    hoverActionCommand = ReaderViewModel.HoverActionCommand.AUTO
+                    hoverRefreshNonce = 0
                 }
                 HoverWordPipeline.Output.PopupDismissed -> {
                     sawHoverExitWhilePopupOpen = true
@@ -386,18 +403,32 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(hoverPopup, isPointerInHoverCard, sawHoverExitWhilePopupOpen, hoverHoldUntilMs) {
+    LaunchedEffect(hoverPopup, hoverRefreshNonce) {
+        val candidate = hoverPopup ?: return@LaunchedEffect
+        try {
+            viewModel.observeHoverPreview(candidate, hoverActionCommand).collect { preview ->
+                hoverPreview = preview
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Preserve latest fallback preview rather than blanking the card.
+        }
+    }
+
+    val isHoverBusy = hoverPreview == null ||
+        isHoverPickerOpen ||
+        hoverPreview?.aiActionState == ReaderViewModel.HoverAiActionState.LOADING ||
+        hoverPreview?.mlKitDownloading == true
+
+    LaunchedEffect(hoverPopup, isPointerInHoverCard, sawHoverExitWhilePopupOpen, hoverHoldUntilMs, isHoverBusy) {
         val active = hoverPopup ?: return@LaunchedEffect
-        pipeline.setPopupPinned(isPointerInHoverCard)
-        if (!isPointerInHoverCard && sawHoverExitWhilePopupOpen) {
+        pipeline.setPopupPinned(isPointerInHoverCard || isHoverBusy)
+        if (!isPointerInHoverCard && !isHoverBusy && sawHoverExitWhilePopupOpen) {
             val remainingHold = (hoverHoldUntilMs - SystemClock.uptimeMillis()).coerceAtLeast(0L)
             kotlinx.coroutines.delay(maxOf(1400L, remainingHold))
-            if (hoverPopup == active && !isPointerInHoverCard && SystemClock.uptimeMillis() >= hoverHoldUntilMs) {
-                hoverPopup = null
-                hoverPreview = null
-                hoverSaved = false
-                hoverCardBounds = null
-                sawHoverExitWhilePopupOpen = false
+            if (hoverPopup == active && !isPointerInHoverCard && !isHoverBusy && SystemClock.uptimeMillis() >= hoverHoldUntilMs) {
+                clearHoverState()
             }
         }
     }
@@ -829,7 +860,9 @@ fun ReaderScreen(
                     // handwriting still draws over highlights.
                     val mapper = rememberPagePointMapper(readerView)
                     val isDarkAppearance = (state as? ReaderViewModel.UiState.Ready)?.appearance?.isDark == true
-                    val textMarks = textState.annotations.filter { it.hasVisibleTextMark() }
+                    val textMarks = remember(textState.annotations) {
+                        textState.annotations.filter { it.hasVisibleTextMark() }
+                    }
                     HighlightCanvas(
                         marks = textMarks,
                         mapper = mapper,
@@ -866,7 +899,32 @@ fun ReaderScreen(
                     )
 
                     // ---- annotation layer (Phase 2) -----------------------------
+                    val latestHoverPopup by rememberUpdatedState(hoverPopup)
+                    val latestHasTextSelection by rememberUpdatedState(textState.selection != null || isDraggingSelection)
                     val inkBridge = remember(readerView) { readerView?.let { PdfViewInkBridge(it) } }
+                    val hoverForwarder = remember(readerView) {
+                        { event: MotionEvent ->
+                            readerView?.handleExternalHoverEvent(event)
+                            Unit
+                        }
+                    }
+                    val touchStrokeStartedCallback = remember(readerView) {
+                        {
+                            if (latestHoverPopup != null) {
+                                clearHoverState()
+                            } else {
+                                pipeline.cancelPendingLookup()
+                            }
+                            if (latestHasTextSelection) {
+                                isDraggingSelection = false
+                                textAnnotationViewModel.clearSelection()
+                                readerView?.clearNativeSelectionVisual()
+                            }
+                        }
+                    }
+                    val bridgeTransformsProvider = remember(inkBridge) {
+                        { page: Int -> inkBridge?.pageTransform(page) }
+                    }
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { context ->
@@ -891,6 +949,17 @@ fun ReaderScreen(
                                         annotationViewModel.onLassoSelection(lassoPagePoints, strokeIds)
                                     }
 
+                                    override fun onLassoCompleted(
+                                        region: com.lexpira.core.ink.LassoRegion?,
+                                        strokeIds: List<String>,
+                                    ) {
+                                        annotationViewModel.onLassoCompleted(region, strokeIds)
+                                    }
+
+                                    override fun onLassoCleared() {
+                                        annotationViewModel.clearSelection()
+                                    }
+
                                     override fun onSelectionDragged(pageIndex: Int, pageDx: Float, pageDy: Float) {
                                         annotationViewModel.moveSelection(pageDx, pageDy)
                                     }
@@ -906,31 +975,31 @@ fun ReaderScreen(
                             overlay.setMode(annotationState.mode)
                             overlay.darkAppearance = isDarkAppearance
                             overlay.setSelectedStrokeIds(annotationState.selection)
-                            overlay.onHoverMotionEvent = { event ->
-                                readerView?.handleExternalHoverEvent(event)
+                            overlay.setSelectedArea(annotationState.lassoRegion)
+                            if (overlay.onHoverMotionEvent !== hoverForwarder) {
+                                overlay.onHoverMotionEvent = hoverForwarder
                             }
-                            overlay.onTouchStrokeStarted = {
-                                if (hoverPopup != null) {
-                                    clearHoverState()
-                                }
-                                if (textState.selection != null || isDraggingSelection) {
-                                    isDraggingSelection = false
-                                    textAnnotationViewModel.clearSelection()
-                                    readerView?.clearNativeSelectionVisual()
-                                }
+                            if (overlay.onTouchStrokeStarted !== touchStrokeStartedCallback) {
+                                overlay.onTouchStrokeStarted = touchStrokeStartedCallback
                             }
                             inkBridge?.let { bridge ->
-                                overlay.coordinateBridge = bridge
-                                overlay.pageTransformsProvider = { page -> bridge.pageTransform(page) }
+                                if (overlay.coordinateBridge !== bridge) {
+                                    overlay.coordinateBridge = bridge
+                                    overlay.pageTransformsProvider = bridgeTransformsProvider
+                                }
                                 val syncKey = Triple(annotationState.revision, annotationState.strokes.size, bridge)
                                 if (overlay.tag != syncKey) {
                                     overlay.tag = syncKey
-                                    val transforms = annotationState.strokes.asSequence()
-                                        .map { it.pageIndex }
-                                        .distinct()
-                                        .mapNotNull { page -> bridge.pageTransform(page)?.let { page to it } }
-                                        .toMap()
-                                    overlay.submitStrokes(annotationState.strokes, transforms)
+                                    val alreadySynced = overlay.hasSameSubmittedStrokes(annotationState.strokes) &&
+                                        overlay.hasTransformsForAll(annotationState.strokes)
+                                    if (!alreadySynced) {
+                                        val transforms = annotationState.strokes.asSequence()
+                                            .map { it.pageIndex }
+                                            .distinct()
+                                            .mapNotNull { page -> bridge.pageTransform(page)?.let { page to it } }
+                                            .toMap()
+                                        overlay.submitStrokes(annotationState.strokes, transforms)
+                                    }
                                 }
                             }
                         },
@@ -939,13 +1008,16 @@ fun ReaderScreen(
                     // ---- interactive comment markers (Phase 3) -------------------
                     // Above ink; consumes input ONLY on a marker hit (fall-through
                     // otherwise), so pen strokes and scrolling are unaffected.
-                    CommentMarkerLayer(
-                        annotations = textState.annotations.filter {
+                    val commentMarkerAnnotations = remember(textState.annotations) {
+                        textState.annotations.filter {
                             it.type == com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE ||
                                 it.type == com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT ||
                                 it.type == com.lexpira.core.annotation.model.AnnotationType.RESEARCH_REFERENCE ||
                                 it.type == com.lexpira.core.annotation.model.AnnotationType.TEXT_COMMENT
-                        },
+                        }
+                    }
+                    CommentMarkerLayer(
+                        annotations = commentMarkerAnnotations,
                         mapper = mapper,
                         onIndicatorTap = openAnnotationNote,
                         modifier = Modifier.fillMaxSize(),
@@ -1068,6 +1140,16 @@ fun ReaderScreen(
                             onSelectParagraph = { expandBy(SelectionExpandMode.PARAGRAPH) },
                             overlappingMarksCount = overlappingMarks.size,
                             aiProviderName = activeAiProviderName,
+                            onTranslate = {
+                                scope.launch {
+                                    val page = selection.regions.firstOrNull()?.pageIndex ?: 0
+                                    dictionaryViewModel.translateSelection(
+                                        selectionDictionaryRequest(
+                                            documentId, page, selection.text, viewModel.pageTextFor(page), selection.anchor,
+                                        ),
+                                    )
+                                }
+                            },
                             onRemoveMarks = if (overlappingMarks.isNotEmpty()) {
                                 {
                                     textAnnotationViewModel.removeMarks(
@@ -1114,6 +1196,16 @@ fun ReaderScreen(
                             onPinFavorite = { annotationViewModel.pinCurrentBrushAsFavorite() },
                             onDeleteFavorite = annotationViewModel::deleteFavoritePreset,
                             onSelectionColorChange = { argb -> annotationViewModel.changeSelectionStyle(colorArgb = argb) },
+                            onRecognizeSelectionOcr = {
+                                val region = annotationState.lassoRegion
+                                if (region != null) {
+                                    viewModel.recognizeRegion(
+                                        region = region,
+                                        pageStrokes = annotationState.strokes,
+                                        selectedStrokeIds = annotationState.selection,
+                                    )
+                                }
+                            },
                             darkAppearance = isDarkAppearance,
                             onDismiss = {
                                 showPenDock = false
@@ -1193,6 +1285,57 @@ fun ReaderScreen(
                             onDismiss = {
                                 clearHoverState()
                             },
+                            onEnableAiAndTranslate = {
+                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 5000L
+                                hoverActionCommand = ReaderViewModel.HoverActionCommand.ENABLE_AI_AND_TRANSLATE
+                                hoverRefreshNonce++
+                            },
+                            onRetryAi = {
+                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 5000L
+                                hoverActionCommand = ReaderViewModel.HoverActionCommand.RETRY_AI
+                                hoverRefreshNonce++
+                            },
+                            onOpenAiSettings = {
+                                clearHoverState()
+                                onOpenAiSettings()
+                            },
+                            onEnableMlKit = {
+                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 10000L
+                                hoverActionCommand = ReaderViewModel.HoverActionCommand.ENABLE_AND_DOWNLOAD_MLKIT
+                                hoverRefreshNonce++
+                            },
+                            onSystemTranslate = {
+                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 3000L
+                                val launched = SystemTranslateLauncher.launch(
+                                    context = context,
+                                    text = candidate.word,
+                                    chooserTitle = strings.reader.hoverSystemTranslateBtn,
+                                )
+                                if (launched) {
+                                    clearHoverState()
+                                } else {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(strings.reader.hoverNoSystemTranslateApp)
+                                    }
+                                }
+                            },
+                            onChangeTargetLanguage = { code ->
+                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 5000L
+                                viewModel.setTranslationTargetLanguage(code)
+                                hoverActionCommand = ReaderViewModel.HoverActionCommand.AUTO
+                                hoverRefreshNonce++
+                            },
+                            onWebSearchTranslate = {
+                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 6000L
+                                hoverActionCommand = ReaderViewModel.HoverActionCommand.WEB_SEARCH_TRANSLATE
+                                hoverRefreshNonce++
+                            },
+                            onHoverPickerVisibilityChange = { open ->
+                                isHoverPickerOpen = open
+                                if (open) {
+                                    hoverHoldUntilMs = SystemClock.uptimeMillis() + 8000L
+                                }
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .offset { androidx.compose.ui.unit.IntOffset(placement.x, placement.y) }
@@ -1220,6 +1363,8 @@ fun ReaderScreen(
                         onOpenAiSettings = onOpenAiSettings,
                         onDismiss = viewModel::dismissExplanation,
                         onOpenResearch = onOpenResearch,
+                        currentLanguageCode = aiPrefs.responseLanguage,
+                        onChangeLanguage = viewModel::onChangeExplanationLanguage,
                         onSaveAsResearchNote = { result ->
                             val resolvedProvider = result.explanation.providerName
                                 .ifBlank { activeAiProviderName }
@@ -1545,6 +1690,60 @@ fun ReaderScreen(
             viewModel.ocrRequest(word)?.anchor?.let { viewModel.repairVocabularySource(sourceCaptureId, it) }
             showOcr = false
         }) else null)
+    if (regionOcrState !is ReaderViewModel.RegionOcrUi.Hidden) {
+        RegionOcrSheet(
+            state = regionOcrState,
+            onEnableMlKit = viewModel::enableMlKitAndRecognizePendingRegion,
+            onRetry = viewModel::retryRegionOcr,
+            onDismiss = viewModel::dismissRegionOcr,
+            onCopy = { text ->
+                regionClipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+            },
+            onExplain = { text ->
+                val page = (regionOcrState as? ReaderViewModel.RegionOcrUi.Ready)?.region?.pageIndex ?: 0
+                val anchor = viewModel.regionOcrAnchor(textOverride = text)
+                viewModel.dismissRegionOcr()
+                viewModel.onExplainSelection(text, page, sourceAnchor = anchor)
+            },
+            onSummarize = { text ->
+                val page = (regionOcrState as? ReaderViewModel.RegionOcrUi.Ready)?.region?.pageIndex ?: 0
+                val anchor = viewModel.regionOcrAnchor(textOverride = text)
+                viewModel.dismissRegionOcr()
+                viewModel.previewSummary(text, sourceAnchor = anchor, pageIndex = page)
+            },
+            onSaveNote = { text ->
+                val page = (regionOcrState as? ReaderViewModel.RegionOcrUi.Ready)?.region?.pageIndex ?: 0
+                val anchor = viewModel.regionOcrAnchor(textOverride = text)
+                textAnnotationViewModel.saveResearchNote(
+                    body = text,
+                    title = strings.reader.regionOcrTitle,
+                    anchor = anchor,
+                    fallbackQuote = text,
+                    fallbackPageIndex = page,
+                )
+                viewModel.dismissRegionOcr()
+            },
+            onWordClick = { word ->
+                viewModel.regionOcrWordRequest(word)?.let(dictionaryViewModel::lookup)
+                viewModel.dismissRegionOcr()
+            },
+            onTranslate = { text ->
+                val page = (regionOcrState as? ReaderViewModel.RegionOcrUi.Ready)?.region?.pageIndex ?: 0
+                val anchor = viewModel.regionOcrAnchor(textOverride = text)
+                val clean = text.trim()
+                viewModel.dismissRegionOcr()
+                dictionaryViewModel.translateSelection(
+                    com.lexpira.feature.dictionary.DictionaryRequest(
+                        documentId = documentId,
+                        pageIndex = page,
+                        word = clean,
+                        sentence = clean,
+                        anchor = anchor,
+                    ),
+                )
+            },
+        )
+    }
 }
 
 private val hoverDecoder = AndroidStylusInputSource()
@@ -1790,6 +1989,7 @@ internal fun isPointInHoverCorridor(
     return x in left..right && y in top..bottom
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HoverWordCard(
     candidate: HoverWordResult.Candidate,
@@ -1802,8 +2002,19 @@ internal fun HoverWordCard(
     modifier: Modifier = Modifier,
     onCardHoverChange: (Boolean) -> Unit = {},
     onCardInteract: () -> Unit = {},
+    onEnableAiAndTranslate: () -> Unit = {},
+    onRetryAi: () -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
+    onEnableMlKit: () -> Unit = {},
+    onSystemTranslate: () -> Unit = {},
+    onChangeTargetLanguage: (String?) -> Unit = {},
+    onWebSearchTranslate: () -> Unit = {},
+    onHoverPickerVisibilityChange: (Boolean) -> Unit = {},
 ) {
+    val strings = LocalAppStrings.current
     val cardInteraction = remember { MutableInteractionSource() }
+    var showTargetPicker by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
     androidx.compose.material3.Surface(
         modifier = modifier
             .widthIn(min = 260.dp, max = 380.dp)
@@ -1837,6 +2048,10 @@ internal fun HoverWordCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             val strings = LocalAppStrings.current
+            val displayLemma = preview?.aiTranslation?.lemma?.takeIf { it.isNotBlank() } ?: preview?.lemma
+            val displayIpa = preview?.ipa ?: preview?.aiTranslation?.ipa
+            val displayPos = preview?.aiTranslation?.partOfSpeech?.takeIf { it.isNotBlank() }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1844,7 +2059,7 @@ internal fun HoverWordCard(
                             candidate.word,
                             style = MaterialTheme.typography.titleMedium,
                         )
-                        preview?.lemma?.takeIf { !it.equals(candidate.word, ignoreCase = true) }?.let { lemma ->
+                        displayLemma?.takeIf { !it.equals(candidate.word, ignoreCase = true) }?.let { lemma ->
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 "($lemma)",
@@ -1853,9 +2068,13 @@ internal fun HoverWordCard(
                             )
                         }
                     }
-                    preview?.ipa?.let { ipa ->
+                    val metaLine = listOfNotNull(
+                        displayIpa,
+                        displayPos?.let { "[${strings.partOfSpeechLabel(it)}]" },
+                    ).joinToString(" · ")
+                    if (metaLine.isNotEmpty()) {
                         Text(
-                            ipa,
+                            metaLine,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1866,107 +2085,429 @@ internal fun HoverWordCard(
                 }
             }
 
-            if (preview == null) {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else {
-                if (preview.senses.isNotEmpty()) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                    preview.senses.take(3).forEachIndexed { idx, sense ->
-                        Column(modifier = Modifier.padding(vertical = 3.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (preview != null) {
+                val srcLang = preview.detectedSourceLanguage ?: preview.language
+                val pairText = strings.reader.hoverPairBadge(srcLang, preview.targetLanguage)
+                val pillLabel = if (preview.detectedSourceLanguage != null) {
+                    strings.reader.hoverAutoSourceLabel(pairText)
+                } else {
+                    pairText
+                }
+                Spacer(Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LanguageSelectorPill(
+                        label = pillLabel,
+                        highlighted = preview.targetLanguagePreference != null,
+                        onClick = {
+                            onCardInteract()
+                            showTargetPicker = true
+                            onHoverPickerVisibilityChange(true)
+                        },
+                    )
+                    if (
+                        preview.aiActionState != ReaderViewModel.HoverAiActionState.LOADING &&
+                        preview.aiActionState != ReaderViewModel.HoverAiActionState.NEEDS_PROVIDER
+                    ) {
+                        Surface(
+                            onClick = {
+                                onCardInteract()
+                                onWebSearchTranslate()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.TravelExplore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
                                 Text(
-                                    "${idx + 1}.",
+                                    text = strings.reader.hoverWebLookupBtn,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                sense.partOfSpeech?.let { pos ->
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        "[${strings.partOfSpeechLabel(pos)}]",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                    )
-                                }
-                                sense.domain?.let { dom ->
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        "· $dom",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.tertiary,
-                                    )
-                                }
-                                sense.evidenceNote?.let {
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        strings.reader.contextBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                            sense.turkishGloss?.let { tr ->
-                                Text(
-                                    tr,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                                )
-                            }
-                            Text(
-                                sense.englishGloss,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (sense.synonyms.isNotEmpty()) {
-                                Text(
-                                    "≈ ${sense.synonyms.joinToString(", ")}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
                             }
                         }
                     }
-                } else {
-                    preview.translatedWord?.let { tr ->
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                        Text(
-                            strings.reader.trPrefix(tr),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                        )
-                    } ?: run {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            strings.reader.notFoundHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
 
-            candidate.sentence?.let { sentence ->
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                Text(
-                    sentence,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                preview?.translatedSentence?.let { trSentence ->
-                    Spacer(Modifier.height(2.dp))
+            if (preview == null) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                candidate.sentence?.takeIf { it.isNotBlank() }?.let { sentence ->
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                     Text(
-                        trSentence,
+                        sentence,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    // Tier 1: AI contextual translation
+                    when (preview.aiActionState) {
+                        ReaderViewModel.HoverAiActionState.LOADING -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        strings.reader.hoverAiTranslating(
+                                            preview.aiProviderDisplayName ?: strings.common.navAi,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                        ReaderViewModel.HoverAiActionState.READY -> {
+                            preview.aiTranslation?.let { ai ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(
+                                            strings.reader.hoverAiBadge(ai.providerName, ai.fromCache),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            ai.wordMeaning,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (ai.alternativeMeanings.isNotEmpty()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                strings.reader.hoverOtherMeaningsLabel(
+                                                    ai.alternativeMeanings.joinToString(", "),
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (ai.synonyms.isNotEmpty()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                "≈ ${ai.synonyms.joinToString(", ")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (preview.webSources.isNotEmpty()) {
+                                            Spacer(Modifier.height(6.dp))
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                preview.webSources.forEach { src ->
+                                                    AssistChip(
+                                                        onClick = {
+                                                            onCardInteract()
+                                                            runCatching { uriHandler.openUri(src.url) }
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(12.dp),
+                                                            )
+                                                        },
+                                                        label = {
+                                                            Text(
+                                                                text = strings.reader.hoverWebGroundedBadge(src.provider),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ReaderViewModel.HoverAiActionState.NEEDS_OPT_IN -> {
+                            val providerLabel = preview.aiProviderDisplayName ?: strings.common.navAi
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text(
+                                        strings.reader.hoverAiEnableHint(providerLabel),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    androidx.compose.material3.FilledTonalButton(
+                                        onClick = {
+                                            onCardInteract()
+                                            onEnableAiAndTranslate()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            strings.reader.hoverAiEnableAutoBtn(providerLabel),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        ReaderViewModel.HoverAiActionState.FAILED -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    Text(
+                                        preview.aiStatusMessage ?: strings.reader.hoverAiFallbackNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(
+                                            onClick = {
+                                                onCardInteract()
+                                                onRetryAi()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        ) {
+                                            Text(strings.reader.hoverAiRetryBtn, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                onCardInteract()
+                                                onOpenAiSettings()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        ) {
+                                            Text(strings.reader.openAiSettings, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ReaderViewModel.HoverAiActionState.NEEDS_PROVIDER,
+                        ReaderViewModel.HoverAiActionState.IDLE -> Unit
+                    }
+
+                    // Tier 2: Offline Dictionary senses (primary when AI has no result, secondary backup when AI succeeded)
+                    if (preview.senses.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        if (preview.aiTranslation != null) {
+                            Text(
+                                strings.reader.hoverTierOfflineDict,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val maxSenses = if (preview.aiTranslation != null) 2 else 3
+                        preview.senses.take(maxSenses).forEachIndexed { idx, sense ->
+                            Column(modifier = Modifier.padding(vertical = 3.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "${idx + 1}.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    sense.partOfSpeech?.let { pos ->
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "[${strings.partOfSpeechLabel(pos)}]",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                        )
+                                    }
+                                    sense.domain?.let { dom ->
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "· $dom",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                        )
+                                    }
+                                    sense.evidenceNote?.let {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            strings.reader.contextBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                sense.turkishGloss?.let { tr ->
+                                    Text(
+                                        tr,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Text(
+                                    sense.englishGloss,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (sense.synonyms.isNotEmpty()) {
+                                    Text(
+                                        "≈ ${sense.synonyms.joinToString(", ")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (preview.aiTranslation == null) {
+                        // Tier 3: On-device ML Kit / inline model install / connect AI fallback
+                        val mlKitWord = preview.translatedWord?.takeIf { it.isNotBlank() }
+                        if (mlKitWord != null) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                            Text(
+                                strings.reader.hoverTierMlKit,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                strings.reader.langPrefix(preview.targetLanguage, mlKitWord),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        } else {
+                            Spacer(Modifier.height(6.dp))
+                            if (preview.mlKitDownloading) {
+                                val targetLabel = SupportedLanguages.displayName(preview.targetLanguage, strings.language)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        strings.reader.hoverMlKitDownloadingLang(targetLabel),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    preview.mlKitStatusMessage ?: strings.reader.notFoundHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (
+                                    preview.mlKitNeedsModelDownload ||
+                                    preview.aiActionState == ReaderViewModel.HoverAiActionState.NEEDS_PROVIDER
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .padding(top = 6.dp)
+                                            .horizontalScroll(rememberScrollState()),
+                                    ) {
+                                        if (preview.mlKitNeedsModelDownload) {
+                                            val targetLabel = SupportedLanguages.displayName(preview.targetLanguage, strings.language)
+                                            val installLabel = if (preview.targetLanguage in setOf("en", "tr")) {
+                                                strings.reader.hoverMlKitInstallBtn
+                                            } else {
+                                                strings.reader.hoverMlKitInstallLangBtn(targetLabel)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    onCardInteract()
+                                                    onEnableMlKit()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(
+                                                    installLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
+                                        }
+                                        if (preview.aiActionState == ReaderViewModel.HoverAiActionState.NEEDS_PROVIDER) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    onCardInteract()
+                                                    onOpenAiSettings()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(
+                                                    strings.reader.hoverAiConnectBtn,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Context sentence + translation (always available below word meaning)
+                    val displaySentence = preview.contextSentence ?: candidate.sentence?.takeIf { it.isNotBlank() }
+                    if (displaySentence != null || !preview.translatedSentence.isNullOrBlank()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        displaySentence?.let { sentence ->
+                            Text(
+                                sentence,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        preview.translatedSentence?.let { trSentence ->
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                trSentence,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1975,7 +2516,12 @@ internal fun HoverWordCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             ) {
-                if (preview != null && (preview.senses.isNotEmpty() || !preview.translatedWord.isNullOrBlank())) {
+                val hasMeaning = preview != null && (
+                    preview.aiTranslation != null ||
+                        preview.senses.isNotEmpty() ||
+                        !preview.translatedWord.isNullOrBlank()
+                    )
+                if (hasMeaning && preview != null) {
                     androidx.compose.material3.FilledTonalButton(
                         onClick = { onQuickSaveCard(preview) },
                         enabled = !savedToCards,
@@ -1997,8 +2543,35 @@ internal fun HoverWordCard(
                     }
                 }
                 TextButton(onClick = onOpenDictionary) { Text(strings.reader.dictionaryBtn) }
+                TextButton(
+                    onClick = {
+                        onCardInteract()
+                        onSystemTranslate()
+                    },
+                ) {
+                    Text(strings.reader.hoverSystemTranslateBtn)
+                }
             }
         }
+    }
+    if (showTargetPicker) {
+        LanguageSelectorDialog(
+            title = strings.reader.languagePickerTitle,
+            selectedCode = preview?.targetLanguagePreference,
+            onSelect = { code ->
+                showTargetPicker = false
+                onHoverPickerVisibilityChange(false)
+                onChangeTargetLanguage(code)
+            },
+            onDismiss = {
+                showTargetPicker = false
+                onHoverPickerVisibilityChange(false)
+            },
+            allowAuto = true,
+            autoOptionTitle = strings.dictionary.langAuto,
+            autoOptionSubtitle = strings.reader.languagePickerAutoSubtitle,
+            appLanguage = strings.language,
+        )
     }
 }
 
@@ -2025,6 +2598,8 @@ internal fun ExplanationCard(
     onOpenResearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     providerName: String = "EVREN",
+    currentLanguageCode: String? = null,
+    onChangeLanguage: (String?) -> Unit = {},
 ) {
     if (state is ReaderViewModel.ExplanationUi.Hidden) return
 
@@ -2032,11 +2607,18 @@ internal fun ExplanationCard(
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var copiedResponse by remember(state) { mutableStateOf(false) }
     var quoteExpanded by remember(state) { mutableStateOf(false) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
     val resolvedFallbackProvider = providerName.ifBlank { strings.aiSettings.builtInEvrenName }
     val headerProviderLabel = when (state) {
         is ReaderViewModel.ExplanationUi.Result -> state.explanation.providerName.ifBlank { resolvedFallbackProvider }
         else -> resolvedFallbackProvider
     }
+    val activeLangCode = when (state) {
+        is ReaderViewModel.ExplanationUi.ConsentPreview -> state.pending.targetLanguage ?: currentLanguageCode
+        else -> currentLanguageCode
+    }
+    val activeLangDisplay = activeLangCode?.let { SupportedLanguages.displayName(it, strings.language) }
+        ?: strings.aiSettings.responseLanguageAuto
 
     Surface(
         modifier = modifier
@@ -2130,6 +2712,15 @@ internal fun ExplanationCard(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+            }
+
+            if (state !is ReaderViewModel.ExplanationUi.Loading) {
+                Spacer(Modifier.height(8.dp))
+                LanguageSelectorPill(
+                    label = strings.reader.explanationLanguagePill(activeLangDisplay),
+                    highlighted = activeLangCode != null,
+                    onClick = { showLanguagePicker = true },
+                )
             }
 
             HorizontalDivider(
@@ -2324,6 +2915,21 @@ internal fun ExplanationCard(
                 ReaderViewModel.ExplanationUi.Hidden -> Unit
             }
         }
+    }
+    if (showLanguagePicker) {
+        LanguageSelectorDialog(
+            title = strings.aiSettings.responseLanguageTitle,
+            selectedCode = activeLangCode,
+            onSelect = { code ->
+                showLanguagePicker = false
+                onChangeLanguage(code)
+            },
+            onDismiss = { showLanguagePicker = false },
+            allowAuto = true,
+            autoOptionTitle = strings.aiSettings.responseLanguageAuto,
+            autoOptionSubtitle = strings.reader.languagePickerAutoSubtitle,
+            appLanguage = strings.language,
+        )
     }
 }
 

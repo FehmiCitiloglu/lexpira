@@ -5,10 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.lexpira.core.annotation.model.DocumentTextAnchor
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.i18n.TranslationLanguageResolver
 import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.DefaultEnglishPreferenceSource
 import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.dictionary.domain.*
+import com.lexpira.core.dictionary.language.WordLanguageHeuristic
 import com.lexpira.core.dictionary.repository.RoomVocabularyCaptureRepository
 import com.lexpira.core.dictionary.extraction.TextWindows
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -55,6 +57,9 @@ data class DictionaryUiState(
     val message: String? = null,
     val detectedLanguage: String? = null,
     val rankedSenses: List<SenseCandidate> = emptyList(),
+    val preferTranslationView: Boolean = false,
+    val autoTranslateNonce: Int = 0,
+    val isPassageSelection: Boolean = false,
 )
 
 @HiltViewModel
@@ -87,41 +92,162 @@ class DictionaryViewModel @Inject constructor(
     private var generation = 0L
 
     fun lookup(request: DictionaryRequest, language: String? = null) {
+        startLookupOrTranslation(request = request, language = language, preferTranslation = false)
+    }
+
+    /**
+     * Opens the dictionary/translation sheet directly in multi-language translation mode
+     * (used from "Translate" on text selection or lasso OCR results).
+     */
+    fun translateSelection(request: DictionaryRequest, language: String? = null) {
+        startLookupOrTranslation(request = request, language = language, preferTranslation = true)
+    }
+
+    private fun startLookupOrTranslation(
+        request: DictionaryRequest,
+        language: String?,
+        preferTranslation: Boolean,
+    ) {
         val fallback = language ?: _state.value.language
+        val isPassage = isPassageSelection(request.word)
+        val nextNonce = if (preferTranslation) _state.value.autoTranslateNonce + 1 else 0
         val token = ++generation
         lookupJob?.cancel()
-        _state.value = DictionaryUiState(request = request, language = fallback, loading = true)
+        _state.value = DictionaryUiState(
+            request = request,
+            language = fallback,
+            loading = !isPassage,
+            preferTranslationView = preferTranslation,
+            autoTranslateNonce = nextNonce,
+            isPassageSelection = isPassage,
+        )
         lookupJob = viewModelScope.launch {
-            val detected = if (language == null && languagePreferences.autoDetect) {
-                try { languageTools.detect(request.sentence) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
-            } else null
-            val effective = detected ?: fallback
-            val result = dictionary.lookup(request.word, effective)
+            val detectSample = when {
+                request.word.count(Char::isLetter) >= 16 -> request.word
+                request.sentence.isNotBlank() -> request.sentence
+                else -> request.word
+            }
+            val mlKitDetected = if (language == null && languagePreferences.autoDetect) {
+                try {
+                    languageTools.detect(detectSample)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            val detected = if (language == null) {
+                mlKitDetected ?: WordLanguageHeuristic.detect(request.word, request.sentence.takeIf { it != request.word })
+            } else {
+                null
+            }
+            val effective = when {
+                language == "auto" -> "auto"
+                detected != null -> detected
+                else -> fallback
+            }
+            if (isPassage) {
+                if (token != generation) return@launch
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        lookup = null,
+                        language = effective,
+                        detectedLanguage = detected ?: mlKitDetected,
+                    )
+                }
+                return@launch
+            }
+            val lookupLang = if (effective == "auto") (detected ?: "en") else effective
+            val result = dictionary.lookup(request.word, lookupLang)
             if (token != generation) return@launch
             val strings = if (result is AppResult.Err) preferencesSource.currentStrings() else null
             _state.update {
                 when (result) {
-                    is AppResult.Ok -> it.copy(loading = false, lookup = result.value, language = effective,
-                        detectedLanguage = detected, rankedSenses = ContextualSenseRanker.rank(result.value, request.sentence))
-                    is AppResult.Err -> it.copy(loading = false, message = strings?.dictionary?.lookupFailed)
+                    is AppResult.Ok -> it.copy(
+                        loading = false,
+                        lookup = result.value,
+                        language = effective,
+                        detectedLanguage = detected,
+                        rankedSenses = ContextualSenseRanker.rank(result.value, request.sentence),
+                    )
+                    is AppResult.Err -> it.copy(
+                        loading = false,
+                        language = effective,
+                        detectedLanguage = detected,
+                        message = strings?.dictionary?.lookupFailed,
+                    )
                 }
             }
         }
     }
 
-    fun setLanguage(language: String) { _state.value.request?.let { lookup(it, language) } }
-    fun saveInterpretation(meaning: String, sentenceTranslation: String?, provenance: LexicalProvenance) {
+    private fun isPassageSelection(text: String): Boolean {
+        val trimmed = text.trim()
+        return trimmed.length > 65 || trimmed.split(Regex("\\s+")).count { it.isNotEmpty() } > 4
+    }
+
+    fun setLanguage(language: String) {
+        val current = _state.value
+        val req = current.request ?: return
+        startLookupOrTranslation(
+            request = req,
+            language = language,
+            preferTranslation = current.preferTranslationView,
+        )
+    }
+    fun saveInterpretation(
+        meaning: String,
+        sentenceTranslation: String?,
+        provenance: LexicalProvenance,
+        lemma: String? = null,
+        ipa: String? = null,
+        alternativeMeanings: List<String> = emptyList(),
+        synonyms: List<String> = emptyList(),
+        targetLanguageOverride: String? = null,
+        selectedSenseId: String? = null,
+        sourceLanguageOverride: String? = null,
+    ) {
         val snapshot = _state.value
         val request = snapshot.request ?: return
         if (snapshot.saving || snapshot.saved || meaning.isBlank()) return
         val token = generation
         _state.update { it.copy(saving = true, message = null) }
         viewModelScope.launch {
-            val capture = VocabularyCapture(java.util.UUID.randomUUID().toString(), request.word,
-                snapshot.lookup?.entries?.firstOrNull()?.lemma ?: request.word, snapshot.language,
-                if (snapshot.language == "en") "tr" else "en", null, meaning, request.sentence, sentenceTranslation,
-                request.documentId, request.anchor?.documentRevision ?: 0, request.pageIndex, null,
-                emptyList(), emptyList(), null, listOf(provenance), time.nowMillis())
+            val resolvedLemma = lemma?.takeIf { it.isNotBlank() }
+                ?: snapshot.lookup?.entries?.firstOrNull()?.lemma
+                ?: request.word
+            val resolvedIpa = ipa?.takeIf { it.isNotBlank() }?.let(::Pronunciation)
+                ?: snapshot.lookup?.entries?.firstOrNull()?.pronunciation
+            val resolvedSource = sourceLanguageOverride?.takeIf { it.isNotBlank() && it != "auto" }
+                ?: snapshot.language.takeUnless { it == "auto" }
+                ?: snapshot.detectedLanguage
+                ?: WordLanguageHeuristic.detect(request.word, request.sentence)
+                ?: "en"
+            val resolvedTarget = targetLanguageOverride?.takeIf { it.isNotBlank() }
+                ?: TranslationLanguageResolver.resolveOfflinePairTarget(resolvedSource)
+            val capture = VocabularyCapture(
+                id = java.util.UUID.randomUUID().toString(),
+                surfaceForm = request.word,
+                lemma = resolvedLemma,
+                sourceLanguage = resolvedSource,
+                targetLanguage = resolvedTarget,
+                selectedSenseId = selectedSenseId?.let(::SenseId),
+                contextualMeaning = meaning,
+                sourceSentence = request.sentence,
+                translatedSentence = sentenceTranslation,
+                documentId = request.documentId,
+                documentRevision = request.anchor?.documentRevision ?: 0,
+                pageIndex = request.pageIndex,
+                documentAnchorId = null,
+                alternativeMeanings = alternativeMeanings.distinct().take(6),
+                selectedSynonyms = synonyms.distinct().take(8),
+                pronunciation = resolvedIpa,
+                providerProvenance = listOf(provenance),
+                savedAt = time.nowMillis(),
+            )
             val result = vocabulary.saveWithAnchor(capture, request.anchor)
             val strings = preferencesSource.currentStrings()
             if (token == generation) _state.update { it.copy(saving = false, saved = result is AppResult.Ok,
@@ -150,12 +276,16 @@ class DictionaryViewModel @Inject constructor(
         val alternatives = alternativeMeaningsInput.split(",", ";").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         _state.update { it.copy(saving = true, message = null) }
         viewModelScope.launch {
+            val customSource = snapshot.language.takeUnless { it == "auto" }
+                ?: snapshot.detectedLanguage
+                ?: WordLanguageHeuristic.detect(request.word, request.sentence)
+                ?: "en"
             val capture = VocabularyCapture(
                 id = UUID.randomUUID().toString(),
                 surfaceForm = request.word,
                 lemma = snapshot.lookup?.entries?.firstOrNull()?.lemma ?: request.word,
-                sourceLanguage = snapshot.language,
-                targetLanguage = if (snapshot.language == "en") "tr" else "en",
+                sourceLanguage = customSource,
+                targetLanguage = TranslationLanguageResolver.resolveOfflinePairTarget(customSource),
                 selectedSenseId = null,
                 contextualMeaning = cleanMeaning,
                 sourceSentence = request.sentence,

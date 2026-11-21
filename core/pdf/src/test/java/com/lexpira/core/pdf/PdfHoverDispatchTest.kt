@@ -119,4 +119,32 @@ class PdfHoverDispatchTest {
         assertNull(view.startActionModeForChild(child, callback, ActionMode.TYPE_FLOATING))
         assertNull(view.startActionModeForChild(child, callback))
     }
+
+    @Test
+    fun `setAppearance is idempotent for identical appearance and unbind resets cache`() {
+        val view = PdfReaderView(RuntimeEnvironment.getApplication())
+        val pdfChild = view.getChildAt(0)
+        assertNotNull(pdfChild)
+        val layerPaintField = View::class.java.getDeclaredField("mLayerPaint").apply {
+            isAccessible = true
+        }
+
+        val oledDark = ReadingAppearance.byId(ReadingAppearance.ID_OLED_DARK)
+        view.setAppearance(oledDark)
+        val firstPaint = layerPaintField.get(pdfChild)
+        assertNotNull(firstPaint)
+
+        // Calling setAppearance again with the same ReadingAppearance must short-circuit
+        // without reallocating Paint or resetting the hardware layer.
+        view.setAppearance(ReadingAppearance.byId(ReadingAppearance.ID_OLED_DARK))
+        val secondPaint = layerPaintField.get(pdfChild)
+        org.junit.Assert.assertSame(firstPaint, secondPaint)
+
+        // unbind() must clear lastAppliedAppearance so dark appearance reapplies afterward.
+        view.unbind()
+        view.setAppearance(oledDark)
+        val paintAfterUnbind = layerPaintField.get(pdfChild)
+        assertNotNull(paintAfterUnbind)
+        org.junit.Assert.assertNotSame(firstPaint, paintAfterUnbind)
+    }
 }

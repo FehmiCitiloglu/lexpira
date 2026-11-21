@@ -237,6 +237,7 @@ class PdfReaderView @JvmOverloads constructor(
         pendingZoom = null
         pendingPassage = null
         boundSession = null
+        lastAppliedAppearance = null
         lastFirstVisiblePage = -1
         lastVisiblePageCount = 0
         runCatching { pdfView.removeOnViewportChangedListener(viewportListener) }
@@ -352,11 +353,17 @@ class PdfReaderView @JvmOverloads constructor(
         pdfView.restoreHierarchyState(state)
     }
 
+    private var lastAppliedAppearance: ReadingAppearance? = null
+
     /** Applies the reading appearance to the live rendered layer. */
     fun setAppearance(appearance: ReadingAppearance) {
+        if (appearance == lastAppliedAppearance) return
+        lastAppliedAppearance = appearance
         val gutterColor = appearance.pageTint ?: 0xFFF2F4F8.toInt()
         setBackgroundColor(gutterColor)
-        setLayerType(LAYER_TYPE_NONE, null)
+        if (layerType != LAYER_TYPE_NONE) {
+            setLayerType(LAYER_TYPE_NONE, null)
+        }
         val matrix = appearance.toColorMatrix()
         if (matrix == null) {
             pdfView.setLayerType(LAYER_TYPE_NONE, null)

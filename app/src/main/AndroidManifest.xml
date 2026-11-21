@@ -3,7 +3,16 @@
 
     <!-- Network: optional remote AI, explicit model downloads and opted-in ML Kit SDK diagnostics. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
+    <!-- Optional study review reminders (Android 13+ runtime permission, requested only on explicit opt-in). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <intent><action android:name="android.intent.action.TRANSLATE" /></intent>
+    </queries>
 
     <application
         android:name=".LexpiraApplication"

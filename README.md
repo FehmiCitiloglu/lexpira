@@ -77,7 +77,7 @@ wrapper.
 ```
 
 The preview APK is `app/build/outputs/apk/smoke/app-smoke.apk`. Version
-`0.5.0-beta1-smoke` uses a debug certificate for device testing. Production upload
+`0.5.0-beta3-smoke` uses a debug certificate for device testing. Production upload
 signing, exact dependency notices, store metadata and the repeatable release check
 are documented in `docs/release/PLAY_RELEASE.md`. No Play submission has been made.
 

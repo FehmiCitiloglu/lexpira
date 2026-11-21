@@ -15,8 +15,8 @@ android {
         applicationId = "com.tomevo.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 5
-        versionName = "0.5.0-beta1"
+        versionCode = 7
+        versionName = "0.5.0-beta3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -117,6 +117,8 @@ dependencies {
     implementation(project(":feature:research"))
     implementation(project(":feature:dictionary"))
     implementation(project(":core:dictionary"))
+    implementation(project(":core:learning"))
+    implementation(project(":feature:learning"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:ai-settings"))
 

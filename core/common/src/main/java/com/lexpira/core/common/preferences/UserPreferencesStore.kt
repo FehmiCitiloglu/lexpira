@@ -37,6 +37,8 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         val AI_REQUEST_TIMEOUT_MS = longPreferencesKey("ai_request_timeout_ms")
         val AI_MAX_OUTPUT_TOKENS = intPreferencesKey("ai_max_output_tokens")
         val AI_RESPONSE_LANGUAGE = stringPreferencesKey("ai_response_language")
+        val AI_TRANSLATION_TARGET_LANGUAGE = stringPreferencesKey("ai_translation_target_language")
+        val AI_WEB_SEARCH_TRANSLATION = booleanPreferencesKey("ai_web_search_translation")
         val AI_CONTEXT_LENGTH_CHARS = intPreferencesKey("ai_context_length_chars")
         val AI_CUSTOM_PROVIDERS_JSON = stringPreferencesKey("ai_custom_providers_json")
         val AI_PROVIDER_MODELS_JSON = stringPreferencesKey("ai_provider_models_json")
@@ -82,6 +84,12 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
             } else {
                 prefs[Keys.AI_RESPONSE_LANGUAGE] = updated.responseLanguage
             }
+            if (updated.translationTargetLanguage == null) {
+                prefs.remove(Keys.AI_TRANSLATION_TARGET_LANGUAGE)
+            } else {
+                prefs[Keys.AI_TRANSLATION_TARGET_LANGUAGE] = updated.translationTargetLanguage
+            }
+            prefs[Keys.AI_WEB_SEARCH_TRANSLATION] = updated.webSearchForTranslation
             prefs[Keys.AI_CONTEXT_LENGTH_CHARS] = updated.contextLengthChars
             if (updated.customProviders.isEmpty()) {
                 prefs.remove(Keys.AI_CUSTOM_PROVIDERS_JSON)
@@ -106,6 +114,8 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         requestTimeoutMs = prefs[Keys.AI_REQUEST_TIMEOUT_MS] ?: 60_000L,
         maxOutputTokens = prefs[Keys.AI_MAX_OUTPUT_TOKENS] ?: 1024,
         responseLanguage = prefs[Keys.AI_RESPONSE_LANGUAGE],
+        translationTargetLanguage = prefs[Keys.AI_TRANSLATION_TARGET_LANGUAGE],
+        webSearchForTranslation = prefs[Keys.AI_WEB_SEARCH_TRANSLATION] ?: false,
         contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
         customProviders = decodeCustomProviders(prefs[Keys.AI_CUSTOM_PROVIDERS_JSON]),
         providerModels = decodeProviderModels(prefs[Keys.AI_PROVIDER_MODELS_JSON]),

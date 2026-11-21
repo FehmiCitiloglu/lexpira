@@ -25,6 +25,7 @@ import com.lexpira.core.ink.InkStrokeStore
 import com.lexpira.core.ink.InkStrokeStyle
 import com.lexpira.core.ink.InkToolStateMachine
 import com.lexpira.core.ink.InMemoryInkStrokeStore
+import com.lexpira.core.ink.LassoRegion
 import com.lexpira.core.pdf.AnnotationExportService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,6 +81,7 @@ class AnnotationViewModel @Inject constructor(
         val brushSpec: BrushSpec = BuiltInBrushPresets.BALLPOINT,
         val strokes: List<InkStroke> = emptyList(),
         val selection: Set<String> = emptySet(),
+        val lassoRegion: LassoRegion? = null,
         val canUndo: Boolean = false,
         val canRedo: Boolean = false,
         val exportState: ExportState = ExportState.Idle,
@@ -135,9 +137,11 @@ class AnnotationViewModel @Inject constructor(
 
     fun setMode(mode: InkToolStateMachine.InkMode) {
         _uiState.update { state ->
+            val keepSelection = mode == InkToolStateMachine.InkMode.LASSO
             state.copy(
                 mode = mode,
-                selection = if (mode == InkToolStateMachine.InkMode.LASSO) state.selection else emptySet(),
+                selection = if (keepSelection) state.selection else emptySet(),
+                lassoRegion = if (keepSelection) state.lassoRegion else null,
             )
         }
     }
@@ -230,14 +234,32 @@ class AnnotationViewModel @Inject constructor(
     }
 
     fun onLassoSelection(lassoPoints: List<InkPagePoint>, strokeIds: List<String>) {
-        _uiState.update { it.copy(selection = strokeIds.toSet()) }
+        onLassoCompleted(
+            region = LassoRegion.fromPoints(pageIndex = 0, points = lassoPoints),
+            strokeIds = strokeIds,
+        )
     }
 
-    fun clearSelection() = _uiState.update { it.copy(selection = emptySet()) }
+    fun onLassoCompleted(region: LassoRegion?, strokeIds: List<String>) {
+        _uiState.update {
+            it.copy(
+                selection = strokeIds.toSet(),
+                lassoRegion = region,
+            )
+        }
+    }
+
+    fun clearSelection() = _uiState.update { it.copy(selection = emptySet(), lassoRegion = null) }
 
     fun moveSelection(dx: Float, dy: Float) {
         val selection = selectedStrokes()
         selectionController.moveCommand(selection, dx, dy, timeProvider.nowMillis())?.let { execute(it) }
+        _uiState.update { state ->
+            val region = state.lassoRegion?.takeIf { area ->
+                selection.any { it.pageIndex == area.pageIndex }
+            }?.translated(dx, dy) ?: state.lassoRegion
+            state.copy(lassoRegion = region)
+        }
     }
 
     fun resizeSelection(scale: Float) {
@@ -255,26 +277,29 @@ class AnnotationViewModel @Inject constructor(
     }
 
     fun duplicateSelection() {
-        selectionController.duplicateCommand(
+        val cmd = selectionController.duplicateCommand(
             selectedStrokes(),
             dx = 12f,
             dy = 12f,
             updatedAt = timeProvider.nowMillis(),
             newId = { java.util.UUID.randomUUID().toString() },
-        )?.let { execute(it) }
+        ) ?: return
+        execute(cmd)
+        _uiState.update { state ->
+            state.copy(
+                selection = cmd.copies.mapTo(HashSet(cmd.copies.size)) { it.id },
+                lassoRegion = state.lassoRegion?.translated(12f, 12f),
+            )
+        }
     }
 
     fun changeSelectionStyle(colorArgb: Int? = null, thickness: Float? = null) {
-        val selection = selectedStrokes()
-        if (selection.isEmpty()) return
-        val template = selection.first().style
-        val style = InkStrokeStyle(
-            colorArgb = colorArgb ?: template.colorArgb,
-            baseThickness = thickness ?: template.baseThickness,
-            opacity = template.opacity,
-            pressureSensitivity = template.pressureSensitivity,
-        )
-        selectionController.styleCommand(selection, style, timeProvider.nowMillis())?.let { execute(it) }
+        selectionController.recolorCommand(
+            selection = selectedStrokes(),
+            colorArgb = colorArgb,
+            thickness = thickness,
+            updatedAt = timeProvider.nowMillis(),
+        )?.let { execute(it) }
     }
 
     // ---- history ---------------------------------------------------------------

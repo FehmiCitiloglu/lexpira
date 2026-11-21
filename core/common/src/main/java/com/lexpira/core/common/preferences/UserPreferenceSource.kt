@@ -13,6 +13,20 @@ interface UserPreferenceSource {
 
     suspend fun setAppLanguage(language: AppLanguage) {}
 
+    suspend fun setTranslationTargetLanguage(languageCode: String?) {
+        val clean = languageCode?.trim()?.takeIf { it.isNotEmpty() }
+        updateAi { it.copy(translationTargetLanguage = clean) }
+    }
+
+    suspend fun setResponseLanguage(languageCode: String?) {
+        val clean = languageCode?.trim()?.takeIf { it.isNotEmpty() }
+        updateAi { it.copy(responseLanguage = clean) }
+    }
+
+    suspend fun setWebSearchForTranslation(enabled: Boolean) {
+        updateAi { it.copy(webSearchForTranslation = enabled) }
+    }
+
     suspend fun updateAi(transform: (AiPreferences) -> AiPreferences)
 }
 

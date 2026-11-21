@@ -110,6 +110,15 @@ class HoverWordPipeline(
         dismiss()
     }
 
+    /** Cancels any pending hover dwell lookup silently without emitting dismissal churn. */
+    fun cancelPendingLookup() {
+        if (lookupJob == null && target == null) return
+        ++generation
+        lookupJob?.cancel()
+        lookupJob = null
+        target = null
+    }
+
     /** Cancels in-flight work; call on lifecycle teardown or document close. */
     fun dispose() {
         ++generation

@@ -53,8 +53,12 @@ data class AiPreferences(
     val rememberConsent: Boolean = false,
     val requestTimeoutMs: Long = 60_000L,
     val maxOutputTokens: Int = 1024,
-    /** BCP-47 tag; null = follow the app/document language. */
+    /** BCP-47 tag for AI Context/summary answers; null = follow source text language. */
     val responseLanguage: String? = null,
+    /** BCP-47 tag for AI & quick translations; null = fallback to [responseLanguage] or EN↔TR pair. */
+    val translationTargetLanguage: String? = null,
+    /** Opt-in HTTPS web lexical/encyclopedia lookup when AI translation needs verification or is requested. */
+    val webSearchForTranslation: Boolean = false,
     /** Preferred context budget (characters) sent along with a selection. */
     val contextLengthChars: Int = 600,
     /** User-configured built-in presets and custom OpenAI-compatible AI provider profiles. */

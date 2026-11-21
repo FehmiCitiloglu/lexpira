@@ -47,39 +47,80 @@ class MlKitLanguageTools @Inject constructor(@ApplicationContext private val con
 
     override suspend fun detect(text: String): String? {
         if (!preferences.mlKitEnabled) return null
-        if (text.count(Char::isLetter) < 12) return null
+        if (text.count(Char::isLetter) < 4) return null
         activate()
         val identifier = LanguageIdentification.getClient()
-        return try { identifier.identifyLanguage(text.take(2000)).result().takeIf { it in setOf("en", "tr") } }
-        finally { identifier.close() }
+        return try {
+            val raw = identifier.identifyLanguage(text.take(2000)).result()
+            if (raw.isBlank() || raw == "und") null
+            else com.lexpira.core.common.i18n.SupportedLanguages.normalizeTag(raw) ?: raw
+        } finally {
+            identifier.close()
+        }
     }
-    override suspend fun models(): Set<String> = if (!preferences.mlKitEnabled) setOf("en") else
-        manager.getDownloadedModels(TranslateRemoteModel::class.java).result().map { it.language }.toSet() + "en"
+
+    override suspend fun models(): Set<String> = if (!preferences.mlKitEnabled) {
+        setOf("en")
+    } else {
+        manager.getDownloadedModels(TranslateRemoteModel::class.java).result()
+            .map { it.language }
+            .toSet() + "en"
+    }
+
     override suspend fun download(language: String, wifiOnly: Boolean) {
-        require(language in setOf("en", "tr"))
-        if (language == "en") return // English is the built-in pivot, not a remote model.
+        val mlLang = resolveMlKitLanguageCode(language)
+            ?: throw IllegalArgumentException("Unsupported on-device translation language: $language")
+        activate()
+        if (mlLang == TranslateLanguage.ENGLISH) return // English is the built-in pivot, not a remote model.
         val conditions = DownloadConditions.Builder().apply { if (wifiOnly) requireWifi() }.build()
-        manager.download(TranslateRemoteModel.Builder(language).build(), conditions).result()
+        manager.download(TranslateRemoteModel.Builder(mlLang).build(), conditions).result()
     }
+
     override suspend fun remove(language: String) {
-        require(language == "tr") { "English is built in" }
-        manager.deleteDownloadedModel(TranslateRemoteModel.Builder(language).build()).result()
+        val mlLang = resolveMlKitLanguageCode(language)
+            ?: throw IllegalArgumentException("Unsupported on-device translation language: $language")
+        require(mlLang != TranslateLanguage.ENGLISH) { "English is built in" }
+        activate()
+        manager.deleteDownloadedModel(TranslateRemoteModel.Builder(mlLang).build()).result()
     }
+
     override suspend fun translate(text: String, source: String, target: String): String {
         activate()
-        require(source in setOf("en", "tr") && target in setOf("en", "tr"))
+        val srcLang = resolveMlKitLanguageCode(source)
+            ?: throw IllegalArgumentException("Unsupported ML Kit source language: $source")
+        val dstLang = resolveMlKitLanguageCode(target)
+            ?: throw IllegalArgumentException("Unsupported ML Kit target language: $target")
         require(text.isNotBlank() && text.length <= 2000)
-        if (source == target) return text
-        val key = "translation:$source:$target:$text"
+        if (srcLang == dstLang) return text
+        val key = "translation:$srcLang:$dstLang:$text"
         read(key)?.let { return it }
-        require(requiredTranslationModels(source, target).all { it in models() }) { "Download the Turkish translation model in Vocabulary first." }
-        val translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(target).build())
+        val installed = models()
+        val missing = requiredTranslationModels(srcLang, dstLang).filterNot { it in installed }
+        require(missing.isEmpty()) {
+            "Download offline translation model(s) (${missing.joinToString(", ")}) in Vocabulary first."
+        }
+        val translator = Translation.getClient(
+            TranslatorOptions.Builder().setSourceLanguage(srcLang).setTargetLanguage(dstLang).build(),
+        )
         return try {
             val translated = translator.translate(text).result()
             currentCoroutineContext().ensureActive()
             write(key, translated)
             translated
-        } finally { translator.close() }
+        } finally {
+            translator.close()
+        }
+    }
+
+    override fun supportsTranslation(language: String): Boolean =
+        resolveMlKitLanguageCode(language) != null
+
+    private fun resolveMlKitLanguageCode(language: String): String? {
+        val norm = com.lexpira.core.common.i18n.SupportedLanguages.normalizeTag(language)
+            ?: language.trim().lowercase(java.util.Locale.ROOT)
+        val primary = norm.substringBefore('-').substringBefore('_')
+        return TranslateLanguage.fromLanguageTag(norm)
+            ?: TranslateLanguage.fromLanguageTag(primary)
     }
     override suspend fun cachedOcr(key: String): OcrPage? = read("ocr:$key")?.let {
         runCatching { json.decodeFromString<OcrPage>(it) }.getOrNull()

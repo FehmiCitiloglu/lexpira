@@ -31,4 +31,5 @@ interface LanguageTools {
     suspend fun recognize(bitmap: Bitmap, widthPoints: Float, heightPoints: Float, key: String): OcrPage
     suspend fun cachedOcr(key: String): OcrPage?
     suspend fun clearCache()
+    fun supportsTranslation(language: String): Boolean = true
 }

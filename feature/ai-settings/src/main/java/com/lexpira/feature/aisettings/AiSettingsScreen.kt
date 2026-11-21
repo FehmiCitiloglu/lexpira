@@ -82,11 +82,15 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lexpira.core.ai.api.AICapability
 import com.lexpira.core.ai.api.ProviderState
+import com.lexpira.core.common.i18n.SupportedLanguages
 import com.lexpira.core.common.preferences.AiAuthScheme
 import com.lexpira.core.common.preferences.AiPreferences
 import com.lexpira.core.common.preferences.AiProviderPresetTemplate
 import com.lexpira.core.common.preferences.AiProviderPresets
 import com.lexpira.core.common.preferences.AiProviderProtocol
+import com.lexpira.core.common.preferences.AppLanguage
+import com.lexpira.core.designsystem.LanguageSelectorPill
+import com.lexpira.core.designsystem.LanguageSelectorSheet
 import com.lexpira.core.designsystem.LocalAppStrings
 import java.text.DateFormat
 import java.util.Date
@@ -173,7 +177,7 @@ fun AiSettingsScreen(
 
                 if (
                     state.providerId != AiPreferences.PROVIDER_DISABLED &&
-                    (!state.cloudEnabled || state.timeoutMs < 45_000L || state.maxOutputTokens < 1024)
+                    (!state.cloudEnabled || state.sendSelectedOnly || state.timeoutMs < 45_000L || state.maxOutputTokens < 1024)
                 ) {
                     QuickSetupBanner(
                         state = state,
@@ -228,6 +232,7 @@ fun AiSettingsScreen(
                         onSelectedOnlyChanged = viewModel::setSendSelectedOnly,
                         onPreviewChanged = viewModel::setShowDataPreview,
                         onRememberConsentChanged = viewModel::setRememberConsent,
+                        onWebSearchTranslationChanged = viewModel::setWebSearchForTranslation,
                     )
 
                     UsageCard(
@@ -240,6 +245,7 @@ fun AiSettingsScreen(
                         onTimeoutChanged = viewModel::setTimeoutMs,
                         onMaxTokensChanged = viewModel::setMaxOutputTokens,
                         onResponseLanguageChanged = viewModel::setResponseLanguage,
+                        onTranslationTargetLanguageChanged = viewModel::setTranslationTargetLanguage,
                         onContextLengthChanged = viewModel::setContextLengthChars,
                     )
                 }
@@ -962,6 +968,7 @@ private fun PrivacyCard(
     onSelectedOnlyChanged: (Boolean) -> Unit,
     onPreviewChanged: (Boolean) -> Unit,
     onRememberConsentChanged: (Boolean) -> Unit,
+    onWebSearchTranslationChanged: (Boolean) -> Unit,
 ) {
     val strings = LocalAppStrings.current
     SettingsSectionCard(
@@ -1001,6 +1008,13 @@ private fun PrivacyCard(
             description = strings.aiSettings.rememberConsentSubtitle,
             checked = state.rememberConsent,
             onCheckedChange = onRememberConsentChanged,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        ToggleRow(
+            title = strings.aiSettings.webSearchTranslationTitle,
+            description = "${strings.aiSettings.webSearchTranslationSubtitle} (${strings.aiSettings.webSearchPrivacyBadge})",
+            checked = state.webSearchForTranslation,
+            onCheckedChange = onWebSearchTranslationChanged,
         )
     }
 }
@@ -1066,16 +1080,31 @@ private fun AdvancedSettingsCard(
     onTimeoutChanged: (Long) -> Unit,
     onMaxTokensChanged: (Int) -> Unit,
     onResponseLanguageChanged: (String?) -> Unit,
+    onTranslationTargetLanguageChanged: (String?) -> Unit,
     onContextLengthChanged: (Int) -> Unit,
 ) {
     val strings = LocalAppStrings.current
-    val languagePresets = remember(strings.aiSettings.responseLanguageAuto) {
+    val appLanguage = if (strings.common.cancel == "İptal") AppLanguage.TURKISH else AppLanguage.ENGLISH
+    var showTranslationLangSheet by remember { mutableStateOf(false) }
+    var showExplanationLangSheet by remember { mutableStateOf(false) }
+
+    val quickLangChips = remember(strings.aiSettings.responseLanguageAuto) {
         listOf(
             null to strings.aiSettings.responseLanguageAuto,
-            "tr" to "Türkçe (tr)",
-            "en" to "English (en)",
-            "de" to "Deutsch (de)",
-            "fr" to "Français (fr)",
+            "tr" to "TR · Türkçe",
+            "en" to "EN · English",
+            "de" to "DE · Deutsch",
+            "fr" to "FR · Français",
+            "es" to "ES · Español",
+        )
+    }
+    val explanationPresets = remember(strings.aiSettings.answerLanguageFollowText) {
+        listOf(
+            null to strings.aiSettings.answerLanguageFollowText,
+            "tr" to "TR · Türkçe",
+            "en" to "EN · English",
+            "de" to "DE · Deutsch",
+            "fr" to "FR · Français",
         )
     }
 
@@ -1086,14 +1115,77 @@ private fun AdvancedSettingsCard(
             Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         },
     ) {
-        Text(strings.aiSettings.responseLanguageTitle, style = MaterialTheme.typography.labelLarge)
-        Spacer(Modifier.height(6.dp))
+        // ---- Translation target language ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(strings.aiSettings.translationTargetLanguageTitle, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    strings.aiSettings.translationTargetLanguageSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LanguageSelectorPill(
+                label = state.translationTargetLanguage?.let {
+                    SupportedLanguages.compactLabel(it, appLanguage)
+                } ?: strings.aiSettings.chooseOtherLanguageBtn,
+                highlighted = state.translationTargetLanguage != null,
+                onClick = { showTranslationLangSheet = true },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            languagePresets.forEach { (code, label) ->
-                val selected = (state.responseLanguage?.lowercase() ?: "") == (code ?: "")
+            quickLangChips.forEach { (code, label) ->
+                val selected = (SupportedLanguages.normalizeTag(state.translationTargetLanguage) ?: "") == (code ?: "")
+                FilterChip(
+                    selected = selected,
+                    onClick = { onTranslationTargetLanguageChanged(code) },
+                    label = { Text(label) },
+                )
+            }
+        }
+
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 14.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        )
+
+        // ---- AI Context & Summary explanation language ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(strings.aiSettings.explanationLanguageTitle, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    strings.aiSettings.explanationLanguageSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LanguageSelectorPill(
+                label = state.responseLanguage?.let {
+                    SupportedLanguages.compactLabel(it, appLanguage)
+                } ?: strings.aiSettings.chooseOtherLanguageBtn,
+                highlighted = state.responseLanguage != null,
+                onClick = { showExplanationLangSheet = true },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            explanationPresets.forEach { (code, label) ->
+                val selected = (SupportedLanguages.normalizeTag(state.responseLanguage) ?: "") == (code ?: "")
                 FilterChip(
                     selected = selected,
                     onClick = { onResponseLanguageChanged(code) },
@@ -1101,16 +1193,11 @@ private fun AdvancedSettingsCard(
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = state.responseLanguage ?: "",
-            onValueChange = onResponseLanguageChanged,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(strings.aiSettings.customBcp47Label) },
-        )
 
-        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 14.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        )
         SliderSettingRow(
             label = strings.aiSettings.requestTimeoutLabel,
             valueBadge = strings.aiSettings.secondsBadge(state.timeoutMs / 1000),
@@ -1131,6 +1218,31 @@ private fun AdvancedSettingsCard(
             value = state.contextLengthChars.toFloat(),
             valueRange = 0f..4000f,
             onValueChange = { onContextLengthChanged(it.toInt()) },
+        )
+    }
+
+    if (showTranslationLangSheet) {
+        LanguageSelectorSheet(
+            title = strings.aiSettings.translationTargetLanguageTitle,
+            subtitle = strings.aiSettings.translationTargetLanguageSubtitle,
+            selectedCode = state.translationTargetLanguage,
+            allowAuto = true,
+            autoOptionTitle = strings.aiSettings.responseLanguageAuto,
+            appLanguage = appLanguage,
+            onSelect = onTranslationTargetLanguageChanged,
+            onDismiss = { showTranslationLangSheet = false },
+        )
+    }
+    if (showExplanationLangSheet) {
+        LanguageSelectorSheet(
+            title = strings.aiSettings.explanationLanguageTitle,
+            subtitle = strings.aiSettings.explanationLanguageSubtitle,
+            selectedCode = state.responseLanguage,
+            allowAuto = true,
+            autoOptionTitle = strings.aiSettings.answerLanguageFollowText,
+            appLanguage = appLanguage,
+            onSelect = onResponseLanguageChanged,
+            onDismiss = { showExplanationLangSheet = false },
         )
     }
 }
@@ -1403,6 +1515,16 @@ private fun ProviderEditorDialog(
                             onUpdateDraft { it.copy(activateAfterSave = checked) }
                         },
                     )
+                    if (editor.activateAfterSave) {
+                        ToggleRow(
+                            title = strings.aiSettings.editorEnableCloudAndHoverTitle,
+                            description = strings.aiSettings.editorEnableCloudAndHoverDesc,
+                            checked = editor.enableCloudAndHoverTranslation,
+                            onCheckedChange = { checked ->
+                                onUpdateDraft { it.copy(enableCloudAndHoverTranslation = checked) }
+                            },
+                        )
+                    }
 
                     editor.validationError?.let { error ->
                         Surface(

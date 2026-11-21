@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Subject
@@ -99,6 +100,7 @@ fun ContextualAnnotationToolbar(
     overlappingMarksCount: Int = 0,
     onRemoveMarks: (() -> Unit)? = null,
     aiProviderName: String? = null,
+    onTranslate: (() -> Unit)? = null,
 ) {
     var moreOpen by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -202,13 +204,26 @@ fun ContextualAnnotationToolbar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
             ) {
+                if (onTranslate != null) {
+                    AssistChip(
+                        onClick = onTranslate,
+                        label = { Text(strings.annotate.translateChip, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Translate,
+                                contentDescription = strings.annotate.translateDesc,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
                 if (onDictionary != null) {
                     AssistChip(
                         onClick = onDictionary,
                         label = { Text(strings.annotate.dictionaryChip, style = MaterialTheme.typography.labelMedium) },
                         leadingIcon = {
                             Icon(
-                                Icons.Default.Translate,
+                                Icons.AutoMirrored.Filled.MenuBook,
                                 contentDescription = strings.annotate.dictionaryDesc,
                                 modifier = Modifier.size(16.dp),
                             )

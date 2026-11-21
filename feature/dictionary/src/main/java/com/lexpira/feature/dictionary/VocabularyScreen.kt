@@ -7,12 +7,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.common.i18n.SupportedLanguages
+import com.lexpira.core.designsystem.LanguageSelectorDialog
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.dictionary.domain.VocabularyCapture
 import com.lexpira.core.dictionary.domain.PackId
@@ -36,6 +40,7 @@ fun VocabularyScreen(
     var updating by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var showMlKitConsent by remember { mutableStateOf(false) }
+    var showAddModelPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val speech = remember(context) { LocalSpeech(context) }
     DisposableEffect(speech) { onDispose { speech.close() } }
@@ -79,21 +84,47 @@ fun VocabularyScreen(
                 Row { Checkbox(state.autoDetect, viewModel::setAutoDetect); Text(strings.vocabulary.autoDetectCheckbox) }
                 Row { Checkbox(state.wifiOnly, viewModel::setWifiOnly); Text(strings.vocabulary.wifiOnlyCheckbox) }
                 Text(strings.vocabulary.modelsInfoNote)
+                Text(
+                    text = strings.vocabulary.offlineModelsSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (state.modelBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                listOf("en" to strings.vocabulary.languageNameEn, "tr" to strings.vocabulary.languageNameTr).forEach { (id, label) ->
+                val modelLanguages = remember(state.models) {
+                    (listOf("en", "tr", "de", "fr", "es", "it", "ru", "ar") + state.models.sorted()).distinct()
+                }
+                modelLanguages.forEach { id ->
+                    val label = when (id) {
+                        "en" -> strings.vocabulary.languageNameEn
+                        "tr" -> strings.vocabulary.languageNameTr
+                        else -> SupportedLanguages.displayName(id, strings.language)
+                    }
                     val statusText = when {
                         id == "en" -> strings.vocabulary.modelStatusBuiltIn
                         id in state.models -> strings.vocabulary.modelStatusDownloaded
                         else -> strings.vocabulary.modelStatusNotDownloaded
                     }
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("$label · $statusText", Modifier.weight(1f))
-                        TextButton(onClick = { if (id in state.models) viewModel.removeModel(id) else viewModel.downloadModel(id) }, enabled = state.mlKitEnabled && !state.modelBusy && id != "en") {
+                        TextButton(
+                            onClick = { if (id in state.models) viewModel.removeModel(id) else viewModel.downloadModel(id) },
+                            enabled = state.mlKitEnabled && !state.modelBusy && id != "en",
+                        ) {
                             Text(if (id in state.models) strings.vocabulary.deleteModel else strings.vocabulary.downloadModel)
                         }
                     }
                 }
-                TextButton(onClick = viewModel::clearLanguageCache, enabled = !state.modelBusy) { Text(strings.vocabulary.clearOcrCache) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { showAddModelPicker = true },
+                        enabled = state.mlKitEnabled && !state.modelBusy,
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.vocabulary.addLanguageModelBtn)
+                    }
+                    TextButton(onClick = viewModel::clearLanguageCache, enabled = !state.modelBusy) { Text(strings.vocabulary.clearOcrCache) }
+                }
             }
             item {
                 Text(strings.vocabulary.dictionaryPacksTitle, style = MaterialTheme.typography.titleLarge)
@@ -195,6 +226,19 @@ fun VocabularyScreen(
             } },
             confirmButton = { TextButton(onClick = { viewModel.setMlKitEnabled(true); showMlKitConsent = false }) { Text(strings.vocabulary.agreeEnable) } },
             dismissButton = { TextButton(onClick = { showMlKitConsent = false }) { Text(strings.vocabulary.keepDisabled) } })
+    }
+    if (showAddModelPicker) {
+        LanguageSelectorDialog(
+            title = strings.vocabulary.addLanguageModelBtn,
+            selectedCode = null,
+            onSelect = { code ->
+                showAddModelPicker = false
+                if (!code.isNullOrBlank()) viewModel.downloadModel(code)
+            },
+            onDismiss = { showAddModelPicker = false },
+            allowAuto = false,
+            appLanguage = strings.language,
+        )
     }
 }
 

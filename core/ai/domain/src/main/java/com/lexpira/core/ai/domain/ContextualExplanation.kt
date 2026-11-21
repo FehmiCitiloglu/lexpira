@@ -57,9 +57,14 @@ Rules:
 """.trimIndent()
 
     fun buildUserPrompt(request: TextSummaryRequest): String {
-        val target = request.targetLanguage ?: "the same language as the excerpt"
+        val explicitTarget = com.lexpira.core.common.i18n.SupportedLanguages.normalizeTag(request.targetLanguage)
+        val targetSpec = if (explicitTarget != null) {
+            "${com.lexpira.core.common.i18n.SupportedLanguages.promptLanguageSpec(explicitTarget)} (REQUIRED — write the summary in this language)"
+        } else {
+            "the same language as the excerpt"
+        }
         return buildString {
-            append("Answer language: ").appendLine(target)
+            append("Answer language: ").appendLine(targetSpec)
             appendLine("Excerpt:")
             appendLine(request.selectedText.trim())
         }
@@ -117,9 +122,14 @@ Rules:
 
     fun buildUserPrompt(request: ContextualExplanationRequest): String {
         val trimmedSelection = request.selectedWord.trim()
-        val target = request.targetLanguage
-            ?: request.sourceLanguage
-            ?: "the same language as the source text"
+        val explicitTarget = com.lexpira.core.common.i18n.SupportedLanguages.normalizeTag(request.targetLanguage)
+        val targetSpec = if (explicitTarget != null) {
+            "${com.lexpira.core.common.i18n.SupportedLanguages.promptLanguageSpec(explicitTarget)} (REQUIRED — write the entire explanation in this language)"
+        } else {
+            request.sourceLanguage
+                ?.let { com.lexpira.core.common.i18n.SupportedLanguages.promptLanguageSpec(it) }
+                ?: "the same language as the source text"
+        }
         val isPassage = isPassageSelection(trimmedSelection)
         return buildString {
             if (isPassage) {
@@ -138,7 +148,7 @@ Rules:
             if (!request.sourceLanguage.isNullOrBlank()) {
                 append("Source language: ").appendLine(request.sourceLanguage)
             }
-            append("Answer language: ").appendLine(target)
+            append("Answer language: ").appendLine(targetSpec)
             if (!request.domainHint.isNullOrBlank()) {
                 append("Domain hint: ").appendLine(request.domainHint.trim())
             }

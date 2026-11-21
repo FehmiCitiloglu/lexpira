@@ -185,8 +185,21 @@ class OpenAiCompatibleHttpClient @Inject constructor() {
                 val parsed = json.decodeFromString<OpenAiChatResponse>(raw.value)
                 val firstChoice = parsed.choices.firstOrNull()
                 val rawText = extractOpenAiTextContent(firstChoice?.message?.content)
+                val cleanedText = stripThinkingTags(rawText)
+                val hadReasoningOnly = cleanedText.isBlank() && (
+                    !firstChoice?.message?.reasoningContent.isNullOrBlank() ||
+                        !firstChoice?.message?.reasoning.isNullOrBlank() ||
+                        rawText.contains("<think>", ignoreCase = true)
+                    )
+                if (hadReasoningOnly) {
+                    return AppResult.Err(
+                        AppError.InvalidResponse(
+                            "${profile.displayName} exhausted output tokens while reasoning (${firstChoice?.finishReason ?: "length"}). Increase Max output tokens or choose a non-reasoning model.",
+                        ),
+                    )
+                }
                 NormalizedCompletion(
-                    text = stripThinkingTags(rawText),
+                    text = cleanedText,
                     modelId = parsed.model ?: modelId,
                     finishReason = firstChoice?.finishReason,
                     promptTokens = parsed.usage?.promptTokens,
@@ -381,6 +394,7 @@ class OpenAiCompatibleHttpClient @Inject constructor() {
         private const val ANTHROPIC_API_VERSION = "2023-06-01"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val THINK_BLOCK_REGEX = Regex("(?is)<think>.*?</think>\\s*")
+        private val UNCLOSED_THINK_REGEX = Regex("(?is)<think>.*$")
 
         fun validateBaseUrl(rawUrl: String): String? =
             AiProviderPresets.validateEndpointUrl(rawUrl)
@@ -398,6 +412,6 @@ class OpenAiCompatibleHttpClient @Inject constructor() {
             "api.openai.com" in baseUrl.lowercase() && isReasoningModel(modelId)
 
         internal fun stripThinkingTags(raw: String): String =
-            raw.replace(THINK_BLOCK_REGEX, "").trim()
+            raw.replace(THINK_BLOCK_REGEX, "").replace(UNCLOSED_THINK_REGEX, "").trim()
     }
 }

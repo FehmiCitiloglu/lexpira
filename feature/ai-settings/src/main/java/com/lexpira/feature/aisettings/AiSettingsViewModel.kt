@@ -72,6 +72,7 @@ data class ProviderEditorState(
     val requiresApiKey: Boolean = true,
     val supportsModelDiscovery: Boolean = true,
     val activateAfterSave: Boolean = true,
+    val enableCloudAndHoverTranslation: Boolean = true,
     val keyMatchedPreset: AiProviderPresetTemplate? = null,
     val validationError: String? = null,
 ) {
@@ -112,9 +113,11 @@ class AiSettingsViewModel @Inject constructor(
         val sendSelectedOnly: Boolean = true,
         val showDataPreview: Boolean = true,
         val rememberConsent: Boolean = false,
+        val webSearchForTranslation: Boolean = false,
         val timeoutMs: Long = 60_000L,
         val maxOutputTokens: Int = 1024,
         val responseLanguage: String? = null,
+        val translationTargetLanguage: String? = null,
         val contextLengthChars: Int = 600,
         val message: String? = null,
         val isBusy: Boolean = false,
@@ -181,6 +184,16 @@ class AiSettingsViewModel @Inject constructor(
             }
             when (val saved = credentialStore.saveApiKey(state.providerId, key)) {
                 is AppResult.Ok -> {
+                    preferencesStore.updateAi { current ->
+                        if (!current.cloudProcessingEnabled && current.providerId == state.providerId) {
+                            current.copy(
+                                cloudProcessingEnabled = true,
+                                sendSelectedTextOnly = false,
+                            )
+                        } else {
+                            current
+                        }
+                    }
                     reloadUiState(clearStatus = false)
                     _uiState.value = _uiState.value.copy(
                         apiKeyInput = "",
@@ -514,6 +527,10 @@ class AiSettingsViewModel @Inject constructor(
                 isBuiltInPreset = AiProviderPresets.findTemplate(targetId) != null,
             )
 
+            val profileHasCredentials = !profile.requiresApiKey ||
+                cleanKey.isNotEmpty() ||
+                credentialStore.hasApiKey(targetId)
+
             preferencesStore.updateAi { current ->
                 val withoutTarget = current.customProviders.filterNot { it.id == targetId }
                 val updatedProfiles = withoutTarget + profile
@@ -523,11 +540,17 @@ class AiSettingsViewModel @Inject constructor(
                 }
                 val nextProviderId = if (editor.activateAfterSave) targetId else current.providerId
                 val nextModelId = if (editor.activateAfterSave) updatedModels[targetId] else current.modelId
+                val autoEnableTranslation = editor.activateAfterSave &&
+                    editor.enableCloudAndHoverTranslation &&
+                    profileHasCredentials
                 current.copy(
                     providerId = nextProviderId,
                     modelId = nextModelId,
                     customProviders = updatedProfiles,
                     providerModels = updatedModels,
+                    cloudProcessingEnabled = if (autoEnableTranslation) true else current.cloudProcessingEnabled,
+                    sendSelectedTextOnly = if (autoEnableTranslation) false else current.sendSelectedTextOnly,
+                    rememberConsent = if (autoEnableTranslation) true else current.rememberConsent,
                 )
             }
 
@@ -691,6 +714,7 @@ class AiSettingsViewModel @Inject constructor(
         prefs.copy(
             cloudProcessingEnabled = true,
             sendSelectedTextOnly = false,
+            rememberConsent = true,
             requestTimeoutMs = maxOf(prefs.requestTimeoutMs, 60_000L),
             maxOutputTokens = maxOf(prefs.maxOutputTokens, 1024),
         )
@@ -717,8 +741,18 @@ class AiSettingsViewModel @Inject constructor(
 
     fun setTimeoutMs(value: Long) = updateAi { it.copy(requestTimeoutMs = value.coerceIn(5_000L, 120_000L)) }
     fun setMaxOutputTokens(value: Int) = updateAi { it.copy(maxOutputTokens = value.coerceIn(64, 4096)) }
-    fun setResponseLanguage(value: String?) =
-        updateAi { it.copy(responseLanguage = value?.trim()?.takeIf { it.isNotEmpty() }) }
+    fun setResponseLanguage(value: String?) = updateAi { prefs ->
+        val norm = com.lexpira.core.common.i18n.SupportedLanguages.normalizeTag(value)
+            ?: value?.trim()?.takeIf { it.isNotEmpty() && !it.equals("auto", ignoreCase = true) }
+        prefs.copy(responseLanguage = norm)
+    }
+    fun setTranslationTargetLanguage(value: String?) = updateAi { prefs ->
+        val norm = com.lexpira.core.common.i18n.SupportedLanguages.normalizeTag(value)
+            ?: value?.trim()?.takeIf { it.isNotEmpty() && !it.equals("auto", ignoreCase = true) }
+        prefs.copy(translationTargetLanguage = norm)
+    }
+    fun setWebSearchForTranslation(value: Boolean) =
+        updateAi { it.copy(webSearchForTranslation = value) }
     fun setContextLengthChars(value: Int) = updateAi { it.copy(contextLengthChars = value.coerceIn(0, 4_000)) }
 
     fun clearAiCache() {
@@ -835,9 +869,11 @@ class AiSettingsViewModel @Inject constructor(
             sendSelectedOnly = prefs.sendSelectedTextOnly,
             showDataPreview = prefs.showDataPreview,
             rememberConsent = prefs.rememberConsent,
+            webSearchForTranslation = prefs.webSearchForTranslation,
             timeoutMs = prefs.requestTimeoutMs,
             maxOutputTokens = prefs.maxOutputTokens,
             responseLanguage = prefs.responseLanguage,
+            translationTargetLanguage = prefs.translationTargetLanguage,
             contextLengthChars = prefs.contextLengthChars,
             requestCount = usageRecorder.requestCount(),
             totalTokens = usageRecorder.totalTokens(),

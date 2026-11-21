@@ -5,6 +5,8 @@ import com.lexpira.core.ai.api.AIRequestRouter
 import com.lexpira.core.ai.api.CustomAiProviderFactory
 import com.lexpira.core.ai.domain.DefaultAIProviderRegistry
 import com.lexpira.core.ai.domain.DefaultAiRequestRouter
+import com.lexpira.core.ai.domain.HttpWebLexicalLookupClient
+import com.lexpira.core.ai.domain.WebLexicalLookupClient
 import dagger.Binds
 import dagger.BindsOptionalOf
 import dagger.Module
@@ -23,6 +25,10 @@ abstract class AiDomainModule {
     @Binds
     @Singleton
     abstract fun bindRequestRouter(impl: DefaultAiRequestRouter): AIRequestRouter
+
+    @Binds
+    @Singleton
+    abstract fun bindWebLexicalLookupClient(impl: HttpWebLexicalLookupClient): WebLexicalLookupClient
 
     @BindsOptionalOf
     abstract fun bindOptionalCustomProviderFactory(): CustomAiProviderFactory

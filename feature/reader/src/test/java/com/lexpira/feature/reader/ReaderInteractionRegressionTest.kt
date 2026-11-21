@@ -767,4 +767,85 @@ class ReaderInteractionRegressionTest {
         compose.onNodeWithContentDescription("Copy explanation").assertIsDisplayed()
         compose.onNodeWithText("Save as research note").assertIsDisplayed()
     }
+
+    @Test
+    fun `HoverWordCard displays AI translation hero card opt-in button and Tier 3 ML Kit controls`() {
+        var enableAiCalls = 0
+        var enableMlKitCalls = 0
+        var systemTranslateCalls = 0
+        val candidate = com.lexpira.core.input.HoverWordResult.Candidate(
+            word = "mitigate",
+            sentence = "Measures to mitigate risk.",
+            anchorX = 120f,
+            anchorY = 120f,
+        )
+        val previewState = mutableStateOf(
+            ReaderViewModel.HoverLexicalPreview(
+                surfaceForm = "mitigate",
+                lemma = "mitigate",
+                language = "en",
+                ipa = "/ˈmɪtɪɡeɪt/",
+                contextSentence = candidate.sentence,
+                translatedWord = null,
+                translatedSentence = null,
+                senses = emptyList(),
+                activeSource = ReaderViewModel.HoverTranslationSource.NONE,
+                aiActionState = ReaderViewModel.HoverAiActionState.NEEDS_OPT_IN,
+                aiProviderDisplayName = "OpenAI",
+                mlKitAvailable = false,
+                mlKitNeedsModelDownload = true,
+            ),
+        )
+
+        compose.setContent {
+            MaterialTheme {
+                HoverWordCard(
+                    candidate = candidate,
+                    preview = previewState.value,
+                    savedToCards = false,
+                    onQuickSaveCard = {},
+                    onAiExplain = {},
+                    onOpenDictionary = {},
+                    onDismiss = {},
+                    onEnableAiAndTranslate = { enableAiCalls++ },
+                    onEnableMlKit = { enableMlKitCalls++ },
+                    onSystemTranslate = { systemTranslateCalls++ },
+                )
+            }
+        }
+
+        compose.onNodeWithText("✨ Translate with OpenAI").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Enable On-Device Translate").assertIsDisplayed().performClick()
+        compose.onNodeWithText("System Translate").performScrollTo().performClick()
+        assertEquals(1, enableAiCalls)
+        assertEquals(1, enableMlKitCalls)
+        assertEquals(1, systemTranslateCalls)
+
+        compose.runOnIdle {
+            previewState.value = previewState.value.copy(
+                activeSource = ReaderViewModel.HoverTranslationSource.AI_CONTEXTUAL,
+                aiActionState = ReaderViewModel.HoverAiActionState.READY,
+                aiTranslation = ReaderViewModel.HoverAiTranslation(
+                    wordMeaning = "hafifletmek",
+                    sentenceTranslation = "Riski hafifletmeye yönelik önlemler.",
+                    certainty = "LIKELY",
+                    lemma = "mitigate",
+                    partOfSpeech = "verb",
+                    alternativeMeanings = listOf("azaltmak"),
+                    synonyms = listOf("alleviate"),
+                    providerName = "OpenAI",
+                    modelId = "gpt-4o-mini",
+                    fromCache = true,
+                    generatedAtMillis = 100L,
+                ),
+                translatedWord = "hafifletmek",
+                translatedSentence = "Riski hafifletmeye yönelik önlemler.",
+            )
+        }
+
+        compose.onNodeWithText("✨ OpenAI · cached").assertIsDisplayed()
+        compose.onNodeWithText("hafifletmek").assertIsDisplayed()
+        compose.onNodeWithText("Riski hafifletmeye yönelik önlemler.").assertIsDisplayed()
+        compose.onNodeWithText("+ Flashcard").assertIsDisplayed()
+    }
 }

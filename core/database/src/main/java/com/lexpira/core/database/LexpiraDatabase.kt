@@ -16,7 +16,27 @@ import com.lexpira.core.database.dao.ReadingPositionDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
 import com.lexpira.core.database.dao.TagDao
+import com.lexpira.core.database.dao.CardSchedulingStateDao
+import com.lexpira.core.database.dao.CardTemplateDao
+import com.lexpira.core.database.dao.LearningDeckDao
+import com.lexpira.core.database.dao.LearningNoteDao
+import com.lexpira.core.database.dao.LearningSettingsDao
+import com.lexpira.core.database.dao.PracticeAttemptDao
+import com.lexpira.core.database.dao.ReviewEventDao
+import com.lexpira.core.database.dao.SchedulerPresetDao
+import com.lexpira.core.database.dao.StudyCardDao
+import com.lexpira.core.database.dao.StudySessionDao
 import com.lexpira.core.database.dao.VocabularyDao
+import com.lexpira.core.database.entity.CardSchedulingStateEntity
+import com.lexpira.core.database.entity.CardTemplateEntity
+import com.lexpira.core.database.entity.LearningDeckEntity
+import com.lexpira.core.database.entity.LearningNoteEntity
+import com.lexpira.core.database.entity.LearningSettingsEntity
+import com.lexpira.core.database.entity.PracticeAttemptEntity
+import com.lexpira.core.database.entity.ReviewEventEntity
+import com.lexpira.core.database.entity.SchedulerPresetEntity
+import com.lexpira.core.database.entity.StudyCardEntity
+import com.lexpira.core.database.entity.StudySessionEntity
 import com.lexpira.core.database.entity.AiCacheEntity
 import com.lexpira.core.database.entity.AiUsageEntity
 import com.lexpira.core.database.entity.AnnotationEntity
@@ -69,8 +89,18 @@ import com.lexpira.core.database.entity.WordLookupHistoryEntity
         VocabularyCaptureEntity::class,
         WordLookupHistoryEntity::class,
         com.lexpira.core.database.entity.VocabularyReviewEntity::class,
+        SchedulerPresetEntity::class,
+        LearningDeckEntity::class,
+        LearningNoteEntity::class,
+        CardTemplateEntity::class,
+        StudyCardEntity::class,
+        CardSchedulingStateEntity::class,
+        ReviewEventEntity::class,
+        StudySessionEntity::class,
+        PracticeAttemptEntity::class,
+        LearningSettingsEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class LexpiraDatabase : RoomDatabase() {
@@ -90,6 +120,16 @@ abstract class LexpiraDatabase : RoomDatabase() {
     abstract fun vocabularyDao(): VocabularyDao
     abstract fun lookupHistoryDao(): LookupHistoryDao
     abstract fun vocabularyReviewDao(): com.lexpira.core.database.dao.VocabularyReviewDao
+    abstract fun schedulerPresetDao(): SchedulerPresetDao
+    abstract fun learningDeckDao(): LearningDeckDao
+    abstract fun learningNoteDao(): LearningNoteDao
+    abstract fun cardTemplateDao(): CardTemplateDao
+    abstract fun studyCardDao(): StudyCardDao
+    abstract fun cardSchedulingStateDao(): CardSchedulingStateDao
+    abstract fun reviewEventDao(): ReviewEventDao
+    abstract fun studySessionDao(): StudySessionDao
+    abstract fun practiceAttemptDao(): PracticeAttemptDao
+    abstract fun learningSettingsDao(): LearningSettingsDao
 
     companion object {
         const val NAME = "lexpira.db"

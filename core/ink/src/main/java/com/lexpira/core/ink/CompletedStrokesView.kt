@@ -32,7 +32,7 @@ class CompletedStrokesView @JvmOverloads constructor(
     private val viewStrokeRenderer: ViewStrokeRenderer by lazy(LazyThreadSafetyMode.NONE) {
         ViewStrokeRenderer(renderer, this)
     }
-    private val inkCache = HashMap<String, Pair<Long, Stroke>>()
+    private val inkCache = HashMap<String, Pair<InkStroke, Stroke>>()
     private val drawMatrix = Matrix()
     private val matrixValues = FloatArray(9)
     private val clipRect = Rect()
@@ -54,21 +54,96 @@ class CompletedStrokesView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
-            inkCache.clear()
+            remapCachedBrushesForAppearance()
             invalidate()
         }
+
+    /**
+     * Re-brushes already tessellated strokes in place via [Stroke.copy], sharing the native
+     * [androidx.ink.geometry.PartitionedMesh] without triggering UI-thread mesh rebuilds.
+     */
+    private fun remapCachedBrushesForAppearance() {
+        if (inkCache.isEmpty()) return
+        val iter = inkCache.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            val (domain, existingInk) = entry.value
+            val recolored = runCatching {
+                val targetBrush = contrastAdjustedBrush(domain)
+                if (existingInk.brush == targetBrush) existingInk else existingInk.copy(targetBrush)
+            }.getOrNull()
+            if (recolored != null) {
+                entry.setValue(domain to recolored)
+            } else {
+                iter.remove()
+            }
+        }
+    }
+
+    /**
+     * Pre-populates [inkCache] with an already-tessellated page-space [Stroke] handed off from
+     * [WetStrokeSurface] so the first HWUI frame after handoff skips native mesh construction.
+     */
+    internal fun cacheHandedOffStroke(domain: InkStroke, pageSpaceStroke: Stroke) {
+        if (pageSpaceStroke.inputs.isEmpty()) return
+        val dryStroke = runCatching {
+            val targetBrush = contrastAdjustedBrush(domain)
+            if (pageSpaceStroke.brush == targetBrush) {
+                pageSpaceStroke
+            } else {
+                pageSpaceStroke.copy(targetBrush)
+            }
+        }.getOrNull() ?: return
+        inkCache[domain.id] = domain to dryStroke
+    }
+
+    internal fun matchesSubmittedStrokes(strokes: List<InkStroke>): Boolean =
+        strokes === cachedSourceStrokes || !strokesDiffer(strokes, cachedSourceStrokes)
+
+    private fun isSortedByZOrder(strokes: List<InkStroke>): Boolean {
+        for (i in 1 until strokes.size) {
+            if (strokes[i - 1].zOrder > strokes[i].zOrder) return false
+        }
+        return true
+    }
 
     /**
      * Submits strokes with their page->viewport transforms. Rebuilt ink strokes are
      * cached per (id, updatedAt) so scrolling/zooming redraws without mesh rebuilds,
      * and transform-only updates avoid re-sorting or re-allocating when unchanged.
      */
+    private fun strokesMatchContent(s1: InkStroke, s2: InkStroke): Boolean =
+        s1 === s2 || (
+            s1.id == s2.id &&
+                s1.updatedAt == s2.updatedAt &&
+                s1.zOrder == s2.zOrder &&
+                s1.brushPresetId == s2.brushPresetId &&
+                s1.style == s2.style &&
+                s1.bounds == s2.bounds &&
+                s1.samples.size == s2.samples.size &&
+                s1.samples == s2.samples
+            )
+
+    private fun strokesDiffer(a: List<InkStroke>, b: List<InkStroke>): Boolean {
+        if (a.size != b.size) return true
+        for (i in a.indices) {
+            if (!strokesMatchContent(a[i], b[i])) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun submit(strokes: List<InkStroke>, transforms: Map<Int, InkAffineTransform>) {
         val strokesChanged = strokes !== cachedSourceStrokes &&
-            (strokes.size != cachedSourceStrokes.size || strokes != cachedSourceStrokes)
+            strokesDiffer(strokes, cachedSourceStrokes)
         if (strokesChanged) {
             cachedSourceStrokes = strokes
-            sortedStrokes = if (strokes.size <= 1) strokes else strokes.sortedBy { it.zOrder }
+            sortedStrokes = if (strokes.size <= 1 || isSortedByZOrder(strokes)) {
+                strokes
+            } else {
+                strokes.sortedBy { it.zOrder }
+            }
             if (inkCache.size > sortedStrokes.size + 32) {
                 val liveIds = HashSet<String>(sortedStrokes.size * 2)
                 for (s in sortedStrokes) liveIds.add(s.id)
@@ -199,11 +274,11 @@ class CompletedStrokesView @JvmOverloads constructor(
 
     private fun cachedInkStroke(domain: InkStroke): Stroke? {
         val cached = inkCache[domain.id]
-        if (cached != null && cached.first == domain.updatedAt) return cached.second
+        if (cached != null && strokesMatchContent(cached.first, domain)) return cached.second
         return try {
             val brush = contrastAdjustedBrush(domain)
             val ink = StrokeRebuilder.toInkStroke(domain, brush)
-            inkCache[domain.id] = domain.updatedAt to ink
+            inkCache[domain.id] = domain to ink
             ink
         } catch (e: Exception) {
             null

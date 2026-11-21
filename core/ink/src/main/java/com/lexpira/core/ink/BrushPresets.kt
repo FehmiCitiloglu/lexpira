@@ -84,20 +84,43 @@ object InkBrushFactory {
         val slantBucket: Int,
     )
 
+    private data class BrushKey(
+        val family: FamilyKey,
+        val argb: Int,
+        val sizeBits: Int,
+        val epsilonBits: Int,
+    )
+
+    private const val BRUSH_CACHE_MAX_SIZE = 64
+
     private val familyCache = ConcurrentHashMap<FamilyKey, BrushFamily>()
+    private val brushCache = object : LinkedHashMap<BrushKey, Brush>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BrushKey, Brush>?): Boolean =
+            size > BRUSH_CACHE_MAX_SIZE
+    }
 
     fun createBrush(spec: BrushSpec, @ColorInt colorArgbOverride: Int? = null): Brush {
-        val family = cachedFamily(spec)
+        val fKey = familyKeyOf(spec)
         val baseArgb = colorArgbOverride ?: spec.colorArgb
         val alphaByte = (spec.opacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
         val argb = (baseArgb and 0x00FFFFFF) or (alphaByte shl 24)
+        val size = spec.thickness.coerceAtLeast(0.5f)
         val epsilon = (spec.thickness * 0.035f).coerceIn(0.02f, 0.22f)
-        return Brush.createWithColorIntArgb(
+        val bKey = BrushKey(fKey, argb, size.toBits(), epsilon.toBits())
+        synchronized(brushCache) {
+            brushCache[bKey]?.let { return it }
+        }
+        val family = familyCache.getOrPut(fKey) { buildBrushFamily(spec) }
+        val brush = Brush.createWithColorIntArgb(
             family = family,
             colorIntArgb = argb,
-            size = spec.thickness.coerceAtLeast(0.5f),
+            size = size,
             epsilon = epsilon,
         )
+        synchronized(brushCache) {
+            brushCache[bKey] = brush
+        }
+        return brush
     }
 
     /** Utility used by UI previews and dark-mode contrast calculators. */
@@ -109,19 +132,16 @@ object InkBrushFactory {
         return InkColor(r, g, b, alpha)
     }
 
-    private fun cachedFamily(spec: BrushSpec): BrushFamily {
-        val key = FamilyKey(
-            kind = spec.kind,
-            pressureBucket = (spec.pressureSensitivity * 20f).roundToInt(),
-            tiltBucket = (spec.tiltSensitivity * 20f).roundToInt(),
-            scaleXBucket = (spec.tipScaleX * 100f).roundToInt(),
-            scaleYBucket = (spec.tipScaleY * 100f).roundToInt(),
-            roundingBucket = (spec.cornerRounding * 100f).roundToInt(),
-            pinchBucket = (spec.pinch * 100f).roundToInt(),
-            slantBucket = spec.slantDegrees.roundToInt(),
-        )
-        return familyCache.getOrPut(key) { buildBrushFamily(spec) }
-    }
+    private fun familyKeyOf(spec: BrushSpec): FamilyKey = FamilyKey(
+        kind = spec.kind,
+        pressureBucket = (spec.pressureSensitivity * 20f).roundToInt(),
+        tiltBucket = (spec.tiltSensitivity * 20f).roundToInt(),
+        scaleXBucket = (spec.tipScaleX * 100f).roundToInt(),
+        scaleYBucket = (spec.tipScaleY * 100f).roundToInt(),
+        roundingBucket = (spec.cornerRounding * 100f).roundToInt(),
+        pinchBucket = (spec.pinch * 100f).roundToInt(),
+        slantBucket = spec.slantDegrees.roundToInt(),
+    )
 
     private val stylusOnly = setOf(InputToolType.STYLUS)
 

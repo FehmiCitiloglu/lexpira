@@ -18,6 +18,16 @@ import com.lexpira.core.database.dao.ReadingPositionDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
 import com.lexpira.core.database.dao.TagDao
+import com.lexpira.core.database.dao.CardSchedulingStateDao
+import com.lexpira.core.database.dao.CardTemplateDao
+import com.lexpira.core.database.dao.LearningDeckDao
+import com.lexpira.core.database.dao.LearningNoteDao
+import com.lexpira.core.database.dao.LearningSettingsDao
+import com.lexpira.core.database.dao.PracticeAttemptDao
+import com.lexpira.core.database.dao.ReviewEventDao
+import com.lexpira.core.database.dao.SchedulerPresetDao
+import com.lexpira.core.database.dao.StudyCardDao
+import com.lexpira.core.database.dao.StudySessionDao
 import com.lexpira.core.database.dao.VocabularyDao
 import dagger.Module
 import dagger.Provides
@@ -81,4 +91,34 @@ object DatabaseModule {
 
     @Provides
     fun provideLookupHistoryDao(db: LexpiraDatabase): LookupHistoryDao = db.lookupHistoryDao()
+
+    @Provides
+    fun provideSchedulerPresetDao(db: LexpiraDatabase): SchedulerPresetDao = db.schedulerPresetDao()
+
+    @Provides
+    fun provideLearningDeckDao(db: LexpiraDatabase): LearningDeckDao = db.learningDeckDao()
+
+    @Provides
+    fun provideLearningNoteDao(db: LexpiraDatabase): LearningNoteDao = db.learningNoteDao()
+
+    @Provides
+    fun provideCardTemplateDao(db: LexpiraDatabase): CardTemplateDao = db.cardTemplateDao()
+
+    @Provides
+    fun provideStudyCardDao(db: LexpiraDatabase): StudyCardDao = db.studyCardDao()
+
+    @Provides
+    fun provideCardSchedulingStateDao(db: LexpiraDatabase): CardSchedulingStateDao = db.cardSchedulingStateDao()
+
+    @Provides
+    fun provideReviewEventDao(db: LexpiraDatabase): ReviewEventDao = db.reviewEventDao()
+
+    @Provides
+    fun provideStudySessionDao(db: LexpiraDatabase): StudySessionDao = db.studySessionDao()
+
+    @Provides
+    fun providePracticeAttemptDao(db: LexpiraDatabase): PracticeAttemptDao = db.practiceAttemptDao()
+
+    @Provides
+    fun provideLearningSettingsDao(db: LexpiraDatabase): LearningSettingsDao = db.learningSettingsDao()
 }

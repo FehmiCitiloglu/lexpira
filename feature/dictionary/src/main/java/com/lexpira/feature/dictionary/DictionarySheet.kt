@@ -4,14 +4,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lexpira.core.common.i18n.SupportedLanguages
+import com.lexpira.core.designsystem.LanguageSelectorDialog
+import com.lexpira.core.designsystem.LanguageSelectorPill
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.dictionary.domain.*
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DictionarySheet(
     state: DictionaryUiState,
@@ -28,28 +31,82 @@ fun DictionarySheet(
     var customMeaning by remember(request.word, request.pageIndex) { mutableStateOf("") }
     var customSynonyms by remember(request.word, request.pageIndex) { mutableStateOf("") }
     var customAlternatives by remember(request.word, request.pageIndex) { mutableStateOf("") }
+    var showSourcePicker by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 650.dp), contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Text(request.word, style = MaterialTheme.typography.headlineSmall)
-                Text(strings.dictionary.subtitle, style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = state.language == "en", onClick = { onLanguage("en") }, label = { Text(strings.dictionary.langEnglish) })
-                    FilterChip(selected = state.language == "tr", onClick = { onLanguage("tr") }, label = { Text(strings.dictionary.langTurkish) })
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = request.word,
+                        style = if (state.isPassageSelection) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                        maxLines = if (state.isPassageSelection) 5 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (state.preferTranslationView) strings.dictionary.contextTranslationHeader else strings.dictionary.subtitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = state.language == "auto",
+                            onClick = { onLanguage("auto") },
+                            label = { Text(strings.dictionary.langAuto) },
+                        )
+                        FilterChip(
+                            selected = state.language == "en",
+                            onClick = { onLanguage("en") },
+                            label = { Text(strings.dictionary.langEnglish) },
+                        )
+                        FilterChip(
+                            selected = state.language == "tr",
+                            onClick = { onLanguage("tr") },
+                            label = { Text(strings.dictionary.langTurkish) },
+                        )
+                        val customSourceLabel = if (state.language !in setOf("auto", "en", "tr")) {
+                            SupportedLanguages.displayName(state.language, strings.language)
+                        } else {
+                            strings.dictionary.pickSourceLanguage
+                        }
+                        LanguageSelectorPill(
+                            label = customSourceLabel,
+                            onClick = { showSourcePicker = true },
+                            highlighted = state.language !in setOf("auto", "en", "tr"),
+                        )
+                    }
+                    if (request.sentence.isNotBlank() && request.sentence.trim() != request.word.trim()) {
+                        Text(request.sentence, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (!state.isPassageSelection) {
+                        Text(strings.dictionary.chooseMeaningHint, style = MaterialTheme.typography.bodySmall)
+                    }
+                    state.detectedLanguage?.let { detected ->
+                        val label = SupportedLanguages.displayName(detected, strings.language)
+                        Text(
+                            text = if (state.language == "auto") {
+                                strings.dictionary.langAutoDetected(label)
+                            } else {
+                                strings.dictionary.detectedLanguage(label)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                Text(request.sentence, style = MaterialTheme.typography.bodyMedium)
-                Text(strings.dictionary.chooseMeaningHint, style = MaterialTheme.typography.bodySmall)
-                state.detectedLanguage?.let { Text(strings.dictionary.detectedLanguage(it)) }
             }
             item { languageContent() }
-            if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (state.loading && !state.isPassageSelection) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.message?.let { message -> item { Text(message) } }
-            if (!state.loading && state.lookup == null && state.message != null) item {
+            if (!state.loading && state.lookup == null && state.message != null && !state.isPassageSelection) item {
                 TextButton(onClick = { onLanguage(state.language) }) { Text(strings.dictionary.retryLookup) }
             }
             val lookup = state.lookup
-            if (lookup != null && lookup.entries.isEmpty()) item {
+            if (lookup != null && lookup.entries.isEmpty() && !state.isPassageSelection && !state.preferTranslationView) item {
                 Text(if (lookup.packMissing) strings.dictionary.packMissing else strings.dictionary.wordNotFound)
             }
             lookup?.entries?.forEach { entry ->
@@ -160,6 +217,21 @@ fun DictionarySheet(
                 }
             }
         }
+    }
+    if (showSourcePicker) {
+        LanguageSelectorDialog(
+            title = strings.dictionary.pickSourceLanguage,
+            selectedCode = state.language.takeUnless { it == "auto" },
+            onSelect = { selected ->
+                showSourcePicker = false
+                onLanguage(selected ?: "auto")
+            },
+            onDismiss = { showSourcePicker = false },
+            allowAuto = true,
+            autoOptionTitle = strings.dictionary.langAuto,
+            autoOptionSubtitle = strings.reader.languagePickerAutoSubtitle,
+            appLanguage = strings.language,
+        )
     }
 }
 

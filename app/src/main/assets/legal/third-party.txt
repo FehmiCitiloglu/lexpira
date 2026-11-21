@@ -275,6 +275,11 @@ POM license metadata SHA-256: 74791c31313009659bd0bf09008bd514a163aa04452dd4cb82
 License: The Apache Software License, Version 2.0
 License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 
+Coordinate: androidx.concurrent:concurrent-futures-ktx:1.1.0
+POM license metadata SHA-256: c903f8f51e3f4ea5e7e1f0a6fe3be873c357221227d103d08d7fd042f4b7570c
+License: The Apache Software License, Version 2.0
+License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
+
 Coordinate: androidx.concurrent:concurrent-futures:1.1.0
 POM license metadata SHA-256: 748a34eb5d13d19d187adecaea82667fded5f1b0b98a655e13ed2e4a8b3d8ae6
 License: The Apache Software License, Version 2.0
@@ -600,6 +605,11 @@ POM license metadata SHA-256: c804e72f7795e17b44ab7e4be95ceb7fc22c19a07818e29f8a
 License: The Apache Software License, Version 2.0
 License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 
+Coordinate: androidx.lifecycle:lifecycle-service:2.11.0
+POM license metadata SHA-256: ade67ab3ef85ba4a18f28a6eaf558c2128b01021cd0ca20c3999a566f1a29454
+License: The Apache Software License, Version 2.0
+License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
+
 Coordinate: androidx.lifecycle:lifecycle-viewmodel-android:2.11.0
 POM license metadata SHA-256: c6d78741c43ccf10d5da5f0e040dedfffda20b9748caa038dc58be25d35c90a3
 License: The Apache Software License, Version 2.0
@@ -815,6 +825,11 @@ POM license metadata SHA-256: 3b2064b50360f6c62356fced0327e9c79feb74b04257c6cfd0
 License: The Apache Software License, Version 2.0
 License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 
+Coordinate: androidx.tracing:tracing-ktx:2.0.1
+POM license metadata SHA-256: 2dc476b4f6057b75f0e6622f4092ba95f659ef5172e8749cab0f69ce59b6c42c
+License: The Apache Software License, Version 2.0
+License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
+
 Coordinate: androidx.tracing:tracing:2.0.1
 POM license metadata SHA-256: bf8746609d53a10652196df9ca5e275ce0a186930fdc41cb25e411ca849d62d6
 License: The Apache Software License, Version 2.0
@@ -862,6 +877,16 @@ License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 
 Coordinate: androidx.window:window:1.5.0
 POM license metadata SHA-256: d4f22b991a69600e2ffc36b42ac199626fd96d5f1648c3beeccd35de06fcc351
+License: The Apache Software License, Version 2.0
+License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
+
+Coordinate: androidx.work:work-runtime-ktx:2.12.0
+POM license metadata SHA-256: f19d2d7fceb36ce076f9777e9924cc0643da62918bfbb8e4aa71a72f799a289a
+License: The Apache Software License, Version 2.0
+License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
+
+Coordinate: androidx.work:work-runtime:2.12.0
+POM license metadata SHA-256: 68544d4ed7062252edc5cbc2540b3e071a31ab045baea017c6684c150d357379
 License: The Apache Software License, Version 2.0
 License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 

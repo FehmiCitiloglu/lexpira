@@ -24,6 +24,7 @@ class InkSelectionController {
 
     fun crosses(stroke: InkStroke, lasso: List<InkPagePoint>): Boolean {
         val pts = stroke.samples.map { InkPagePoint(it.x, it.y) }
+        if (pts.isEmpty() || lasso.size < 3) return false
         for (i in 0 until lasso.size) {
             val a = lasso[i]
             val b = lasso[(i + 1) % lasso.size]
@@ -66,6 +67,29 @@ class InkSelectionController {
         updatedAt: Long,
     ): InkCommand.ChangeStrokeStyle? =
         if (selection.isEmpty()) null else InkCommand.ChangeStrokeStyle(selection, style, updatedAt)
+
+    /**
+     * Builds an undoable command updating [colorArgb] and/or [thickness] while keeping each
+     * stroke's own opacity, pressure sensitivity, and any unspecified attribute intact.
+     */
+    fun recolorCommand(
+        selection: List<InkStroke>,
+        colorArgb: Int? = null,
+        thickness: Float? = null,
+        updatedAt: Long,
+    ): InkCommand.ChangeStrokeStyles? {
+        if (selection.isEmpty()) return null
+        val after = selection.map { stroke ->
+            stroke.withStyle(
+                stroke.style.copy(
+                    colorArgb = colorArgb ?: stroke.style.colorArgb,
+                    baseThickness = thickness ?: stroke.style.baseThickness,
+                ),
+                updatedAt,
+            )
+        }
+        return InkCommand.ChangeStrokeStyles(before = selection, after = after)
+    }
 
     fun deleteCommand(selection: List<InkStroke>): InkCommand.DeleteSelection? =
         if (selection.isEmpty()) null else InkCommand.DeleteSelection(selection)
