@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -55,12 +57,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.dictionary.domain.AcademicDomain
 import com.lexpira.core.dictionary.domain.LexicalProvenance
+import com.lexpira.core.dictionary.domain.PartOfSpeech
 import com.lexpira.core.learning.ai.AiCardAssistTask
 import com.lexpira.core.learning.domain.CardType
 import com.lexpira.core.learning.domain.LearningDeck
 import com.lexpira.core.learning.domain.StudyCard
+import com.lexpira.core.learning.scheduler.LearningState
 import com.lexpira.core.learning.templates.ClozeResolution
 import com.lexpira.feature.learning.CardEditorViewModel
 import com.lexpira.feature.learning.LearningFormatters
@@ -72,6 +77,8 @@ fun CardEditorScreen(
     onBack: () -> Unit,
     viewModel: CardEditorViewModel = hiltViewModel(),
 ) {
+    val strings = LocalAppStrings.current
+    val e = strings.learning.editor
     val state by viewModel.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     var resettingCard by remember { mutableStateOf<StudyCard?>(null) }
@@ -91,10 +98,12 @@ fun CardEditorScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text(state.note?.surfaceForm?.let { "Edit Note · $it" } ?: "Card & Note Editor") },
+                title = {
+                    Text(state.note?.surfaceForm?.let { e.editNoteTitle(it) } ?: e.cardEditorFallbackTitle)
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.common.back)
                     }
                 },
                 actions = {
@@ -104,7 +113,7 @@ fun CardEditorScreen(
                         modifier = Modifier.padding(end = 8.dp),
                     ) {
                         Icon(Icons.Default.Save, contentDescription = null)
-                        Text("Save", modifier = Modifier.padding(start = 6.dp))
+                        Text(strings.common.save, modifier = Modifier.padding(start = 6.dp))
                     }
                 },
             )
@@ -129,7 +138,7 @@ fun CardEditorScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Editing a learning note updates its cards while preserving all FSRS scheduling states and review history.",
+                        text = e.editPreservesHistoryBanner,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(12.dp),
                     )
@@ -141,58 +150,81 @@ fun CardEditorScreen(
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = "${note.surfaceForm} (lemma: ${note.lemma}) · ${note.sourceLanguage.uppercase()} → ${note.targetLanguage.uppercase()}",
+                            text = e.noteHeaderMeta(
+                                note.surfaceForm,
+                                note.lemma,
+                                note.sourceLanguage.uppercase(strings.locale),
+                                note.targetLanguage.uppercase(strings.locale),
+                            ),
                             style = MaterialTheme.typography.titleLarge,
                         )
                         OutlinedTextField(
                             value = state.contextualMeaning,
                             onValueChange = viewModel::updateContextualMeaning,
-                            label = { Text("Contextual meaning") },
+                            label = { Text(e.contextualMeaningLabel) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = state.alternativeMeaningsText,
                             onValueChange = viewModel::updateAlternativeMeanings,
-                            label = { Text("Alternative meanings (comma separated)") },
+                            label = { Text(e.alternativeMeaningsInputLabel) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = state.synonymsText,
                             onValueChange = viewModel::updateSynonyms,
-                            label = { Text("Sense-specific synonyms (comma separated)") },
+                            label = { Text(e.synonymsInputLabel) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = state.translatedSentence,
                             onValueChange = viewModel::updateTranslatedSentence,
-                            label = { Text("Translated sentence") },
+                            label = { Text(e.translatedSentenceLabel) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = state.grammarNote,
                             onValueChange = viewModel::updateGrammarNote,
-                            label = { Text("Grammar / usage note") },
+                            label = { Text(e.grammarNoteInputLabel) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = state.tagsText,
                             onValueChange = viewModel::updateTags,
-                            label = { Text("Tags (comma separated)") },
+                            label = { Text(e.tagsInputLabel) },
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        Text("Academic domain", style = MaterialTheme.typography.labelLarge)
+                        // Part of speech selector
+                        Text(e.partOfSpeechHeading, style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = state.partOfSpeech == null,
+                                onClick = { viewModel.setPartOfSpeech(null) },
+                                label = { Text(e.unassignedChip) },
+                            )
+                            PartOfSpeech.entries.forEach { pos ->
+                                FilterChip(
+                                    selected = state.partOfSpeech == pos,
+                                    onClick = { viewModel.setPartOfSpeech(pos) },
+                                    label = { Text(strings.partOfSpeechLabel(pos.name)) },
+                                )
+                            }
+                        }
+
+                        // Academic domain selector
+                        Text(e.academicDomainHeading, style = MaterialTheme.typography.labelLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
                                 selected = state.academicDomain == null,
                                 onClick = { viewModel.setAcademicDomain(null) },
-                                label = { Text("Unassigned") },
+                                label = { Text(e.unassignedChip) },
                             )
                             AcademicDomain.entries.forEach { domain ->
                                 FilterChip(
                                     selected = state.academicDomain == domain,
                                     onClick = { viewModel.setAcademicDomain(domain) },
-                                    label = { Text(domain.name.lowercase().replace('_', ' ')) },
+                                    label = { Text(strings.academicDomainLabel(domain.name)) },
                                 )
                             }
                         }
@@ -203,11 +235,11 @@ fun CardEditorScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Verbatim Source Sentence", style = MaterialTheme.typography.titleSmall)
+                            Text(e.verbatimSentenceHeading, style = MaterialTheme.typography.titleSmall)
                             if (!state.sourceSentenceUnlocked) {
                                 TextButton(onClick = viewModel::unlockSourceSentence) {
                                     Icon(Icons.Default.LockOpen, contentDescription = null)
-                                    Text("Unlock edit", modifier = Modifier.padding(start = 4.dp))
+                                    Text(e.unlockEditBtn, modifier = Modifier.padding(start = 4.dp))
                                 }
                             }
                         }
@@ -221,20 +253,20 @@ fun CardEditorScreen(
                             OutlinedTextField(
                                 value = state.sourceSentenceDraft,
                                 onValueChange = viewModel::updateSourceSentenceDraft,
-                                label = { Text("Source sentence (editing overrides original PDF quote)") },
+                                label = { Text(e.sourceSentenceOverrideLabel) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
 
                         if (note.additionalExamples.isNotEmpty()) {
                             HorizontalDivider()
-                            Text("Additional Examples (${note.additionalExamples.size})", style = MaterialTheme.typography.titleSmall)
+                            Text(e.additionalExamplesHeading(note.additionalExamples.size), style = MaterialTheme.typography.titleSmall)
                             note.additionalExamples.forEach { ex ->
                                 val badge = when (val prov = ex.provenance) {
-                                    is LexicalProvenance.AiGenerated -> "AI-generated (${prov.providerId})"
+                                    is LexicalProvenance.AiGenerated -> e.provenanceAiLabel(prov.providerId)
                                     is LexicalProvenance.Dataset -> prov.sourceId
-                                    is LexicalProvenance.MachineTranslated -> "Machine translated"
-                                    is LexicalProvenance.UserAuthored -> "Document / user example"
+                                    is LexicalProvenance.MachineTranslated -> e.provenanceMachineLabel
+                                    is LexicalProvenance.UserAuthored -> e.provenanceUserLabel
                                 }
                                 Text("• ${ex.sentence} [$badge]", style = MaterialTheme.typography.bodySmall)
                             }
@@ -249,13 +281,13 @@ fun CardEditorScreen(
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Disambiguate Cloze Target", style = MaterialTheme.typography.titleMedium)
+                            Text(e.disambiguateClozeTitle, style = MaterialTheme.typography.titleMedium)
                             Text(cloze.reason, style = MaterialTheme.typography.bodySmall)
                             cloze.candidateSpans.forEachIndexed { idx, span ->
                                 OutlinedButton(
                                     onClick = { viewModel.addCardType(CardType.CONTEXTUAL_CLOZE, defaultDeckId, span) },
                                 ) {
-                                    Text("Use occurrence #${idx + 1} (chars ${span.startIndex}..${span.endIndex}): '${span.matchedText}'")
+                                    Text(e.useOccurrenceBtn(idx + 1, span.startIndex, span.endIndex, span.matchedText))
                                 }
                             }
                         }
@@ -265,7 +297,7 @@ fun CardEditorScreen(
 
             // Study Cards derived from this LearningNote
             item {
-                Text("Derived Study Cards (${state.cards.size})", style = MaterialTheme.typography.titleLarge)
+                Text(e.derivedStudyCardsHeading(state.cards.size), style = MaterialTheme.typography.titleLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -274,7 +306,7 @@ fun CardEditorScreen(
                     CardType.entries.forEach { type ->
                         OutlinedButton(onClick = { viewModel.addCardType(type, defaultDeckId) }) {
                             Icon(Icons.Default.Add, contentDescription = null)
-                            Text(LearningFormatters.cardTypeLabel(type), modifier = Modifier.padding(start = 4.dp))
+                            Text(LearningFormatters.cardTypeLabel(type, strings), modifier = Modifier.padding(start = 4.dp))
                         }
                     }
                 }
@@ -291,65 +323,72 @@ fun CardEditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = LearningFormatters.cardTypeLabel(card.cardType),
+                                text = LearningFormatters.cardTypeLabel(card.cardType, strings),
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             AssistChip(
                                 onClick = {},
                                 label = {
                                     Text(
-                                        if (card.suspended) "Suspended"
-                                        else LearningFormatters.learningStateLabel(sched?.learningState ?: com.lexpira.core.learning.scheduler.LearningState.NEW),
+                                        if (card.suspended) e.suspendedLabel
+                                        else LearningFormatters.learningStateLabel(sched?.learningState ?: LearningState.NEW, strings),
                                     )
                                 },
                             )
                         }
                         Text(
-                            text = "Deck: $deckTitle · Reviews: ${sched?.reviewCount ?: 0} · Lapses: ${sched?.lapseCount ?: 0}" +
-                                (sched?.stability?.let { " · S=${"%.1f".format(it)}d" } ?: "") +
-                                (sched?.difficulty?.let { " · D=${"%.2f".format(it)}" } ?: ""),
+                            text = e.cardStatsLine(
+                                deckTitle,
+                                sched?.reviewCount ?: 0,
+                                sched?.lapseCount ?: 0,
+                                sched?.stability?.let { String.format(strings.locale, "%.1f", it) },
+                                sched?.difficulty?.let { String.format(strings.locale, "%.2f", it) },
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { viewModel.toggleSuspend(card) }) {
                                 Icon(if (card.suspended) Icons.Default.PlayCircle else Icons.Default.PauseCircle, contentDescription = null)
-                                Text(if (card.suspended) "Unsuspend" else "Suspend", modifier = Modifier.padding(start = 4.dp))
+                                Text(if (card.suspended) e.unsuspendBtn else e.suspendBtn, modifier = Modifier.padding(start = 4.dp))
                             }
-                            TextButton(onClick = { movingCard = card }) { Text("Move Deck") }
+                            TextButton(onClick = { movingCard = card }) { Text(e.moveDeckBtn) }
                             TextButton(onClick = { resettingCard = card }) {
                                 Icon(Icons.Default.RestartAlt, contentDescription = null)
-                                Text("Reset FSRS", modifier = Modifier.padding(start = 4.dp))
+                                Text(e.resetFsrsBtn, modifier = Modifier.padding(start = 4.dp))
                             }
                             TextButton(onClick = { viewModel.deleteCard(card.id) }) {
                                 Icon(Icons.Default.Delete, contentDescription = null)
-                                Text("Delete", modifier = Modifier.padding(start = 4.dp))
+                                Text(strings.common.delete, modifier = Modifier.padding(start = 4.dp))
                             }
                         }
                     }
                 }
             }
 
-            // Optional EVREN AI Card Assistant
+            // Optional EVREN AI Card Assistant (all 8 AiCardAssistTask options)
             item {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Optional EVREN Study Assistant", style = MaterialTheme.typography.titleMedium)
+                            Text(e.aiAssistantTitle, style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            text = "Runs only when explicitly requested. Shows exact JSON payload before sending, validates output, and labels applied content AI-generated without modifying your original PDF quote.",
+                            text = e.aiAssistantSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (state.aiBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.CLEARER_DEFINITION) }) { Text("Clearer Definition") }
-                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.CONTEXTUAL_EXAMPLE) }) { Text("Contextual Example") }
-                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.GRAMMAR_NOTE) }) { Text("Grammar Note") }
-                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.MEANING_DIFFERENCE) }) { Text("Compare Senses") }
-                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.SIMPLIFY_EXPLANATION) }) { Text("Simplify") }
+                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.CLEARER_DEFINITION) }) { Text(e.aiTaskClearerDefinition) }
+                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.CONTEXTUAL_EXAMPLE) }) { Text(e.aiTaskContextualExample) }
+                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.GRAMMAR_NOTE) }) { Text(e.aiTaskGrammarNote) }
+                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.MEANING_DIFFERENCE) }) { Text(e.aiTaskCompareSenses) }
+                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.SIMPLIFY_EXPLANATION) }) { Text(e.aiTaskSimplify) }
+                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.CLOZE_SUGGESTION) }) { Text(e.aiTaskClozeSuggestion) }
+                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.PLAUSIBLE_DISTRACTORS) }) { Text(e.aiTaskPlausibleDistractors) }
+                            OutlinedButton(onClick = { viewModel.prepareAiAssistPreview(AiCardAssistTask.PROPOSE_CARDS_FROM_NOTE) }) { Text(e.aiTaskProposeCards) }
                         }
                     }
                 }
@@ -360,9 +399,9 @@ fun CardEditorScreen(
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Related Notes for '${note.lemma}' (${state.duplicates.size})", style = MaterialTheme.typography.titleMedium)
+                            Text(e.relatedNotesHeading(note.lemma, state.duplicates.size), style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Different senses are kept separate automatically. You may intentionally merge true duplicates without losing any review history.",
+                                text = e.relatedNotesHint,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -370,12 +409,12 @@ fun CardEditorScreen(
                                 HorizontalDivider()
                                 Text("${dup.existingNote.surfaceForm} — ${dup.existingNote.contextualMeaning}", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "Match: ${dup.reasons.joinToString { it.name.lowercase().replace('_', ' ') }}",
+                                    text = e.matchReasonLine(dup.reasons.joinToString { it.name.lowercase().replace('_', ' ') }),
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                                 TextButton(onClick = { viewModel.mergeDuplicateIntoCurrent(dup.existingNote.id) }) {
                                     Icon(Icons.Default.MergeType, contentDescription = null)
-                                    Text("Merge into this note (keep review history)", modifier = Modifier.padding(start = 4.dp))
+                                    Text(e.mergeIntoNoteBtn, modifier = Modifier.padding(start = 4.dp))
                                 }
                             }
                         }
@@ -389,12 +428,12 @@ fun CardEditorScreen(
     resettingCard?.let { card ->
         AlertDialog(
             onDismissRequest = { resettingCard = null },
-            title = { Text("Reset Card Scheduling?") },
-            text = { Text("This resets the FSRS stability and difficulty of this ${LearningFormatters.cardTypeLabel(card.cardType)} card back to New. Historical review logs remain audited.") },
+            title = { Text(e.resetScheduleDialogTitle) },
+            text = { Text(e.resetScheduleDialogBody(LearningFormatters.cardTypeLabel(card.cardType, strings))) },
             confirmButton = {
-                TextButton(onClick = { viewModel.resetCardSchedule(card.id); resettingCard = null }) { Text("Reset") }
+                TextButton(onClick = { viewModel.resetCardSchedule(card.id); resettingCard = null }) { Text(e.resetBtn) }
             },
-            dismissButton = { TextButton(onClick = { resettingCard = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { resettingCard = null }) { Text(strings.common.cancel) } },
         )
     }
 
@@ -402,7 +441,7 @@ fun CardEditorScreen(
     movingCard?.let { card ->
         AlertDialog(
             onDismissRequest = { movingCard = null },
-            title = { Text("Move Card to Deck") },
+            title = { Text(e.moveCardDialogTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     state.decks.filterNot { it.archived }.forEach { deck ->
@@ -412,7 +451,7 @@ fun CardEditorScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { movingCard = null }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { movingCard = null }) { Text(strings.common.close) } },
         )
     }
 
@@ -420,62 +459,126 @@ fun CardEditorScreen(
     state.aiPreview?.let { preview ->
         AlertDialog(
             onDismissRequest = viewModel::cancelAiAssist,
-            title = { Text("Review Data Sent to ${preview.providerName}") },
+            title = { Text(e.aiPreviewDialogTitle(preview.providerName)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Only the following bounded JSON payload will be sent:", style = MaterialTheme.typography.bodySmall)
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(e.aiPreviewDialogBody, style = MaterialTheme.typography.bodySmall)
                     Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.small) {
                         Text(preview.exactJsonPayload, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = viewModel::sendApprovedAiAssistRequest) { Text("Send Request") }
+                Button(onClick = viewModel::sendApprovedAiAssistRequest) { Text(e.sendRequestBtn) }
             },
-            dismissButton = { TextButton(onClick = viewModel::cancelAiAssist) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = viewModel::cancelAiAssist) { Text(strings.common.cancel) } },
         )
     }
 
-    // Validated AI suggestion approval dialog
+    // Validated AI suggestion approval dialog (supports all 8 task outputs)
     state.aiResult?.let { aiRes ->
         val payload = aiRes.suggestion
         var applyDef by remember(aiRes) { mutableStateOf(!payload.clearerDefinition.isNullOrBlank()) }
         var applyEx by remember(aiRes) { mutableStateOf(!payload.exampleSentence.isNullOrBlank()) }
         var applyGram by remember(aiRes) { mutableStateOf(!payload.grammarNote.isNullOrBlank()) }
+        var applySimp by remember(aiRes) { mutableStateOf(!payload.simplifiedExplanation.isNullOrBlank()) }
+        var applyDiff by remember(aiRes) { mutableStateOf(!payload.senseDifferenceExplanation.isNullOrBlank()) }
+        var applyCloze by remember(aiRes) { mutableStateOf(!payload.clozeSentence.isNullOrBlank() || !payload.clozeAnswer.isNullOrBlank()) }
+        var applyDist by remember(aiRes) { mutableStateOf(payload.distractors.isNotEmpty()) }
+        var applyProposed by remember(aiRes) { mutableStateOf(payload.proposedCardNotes.isNotEmpty()) }
 
         AlertDialog(
             onDismissRequest = viewModel::cancelAiAssist,
-            title = { Text("AI-Generated Suggestion (${aiRes.provenance.providerId})") },
+            title = { Text(e.aiSuggestionDialogTitle(aiRes.provenance.providerId)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     payload.clearerDefinition?.let { def ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = applyDef, onCheckedChange = { applyDef = it })
-                            Text("Definition: $def", style = MaterialTheme.typography.bodySmall)
+                            Text(e.aiFieldDefinition(def), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     payload.exampleSentence?.let { ex ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = applyEx, onCheckedChange = { applyEx = it })
-                            Text("Additional AI Example: $ex", style = MaterialTheme.typography.bodySmall)
+                            Text(e.aiFieldExample(ex), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     payload.grammarNote?.let { gn ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = applyGram, onCheckedChange = { applyGram = it })
-                            Text("Grammar Note: $gn", style = MaterialTheme.typography.bodySmall)
+                            Text(e.aiFieldGrammar(gn), style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    payload.simplifiedExplanation?.let { Text("Simplified: $it", style = MaterialTheme.typography.bodySmall) }
-                    payload.senseDifferenceExplanation?.let { Text("Sense difference: $it", style = MaterialTheme.typography.bodySmall) }
+                    payload.simplifiedExplanation?.let { simp ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = applySimp, onCheckedChange = { applySimp = it })
+                            Text(e.aiFieldSimplified(simp), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    payload.senseDifferenceExplanation?.let { diff ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = applyDiff, onCheckedChange = { applyDiff = it })
+                            Text(e.aiFieldSenseDiff(diff), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (!payload.clozeSentence.isNullOrBlank() || !payload.clozeAnswer.isNullOrBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = applyCloze, onCheckedChange = { applyCloze = it })
+                            Text(
+                                e.aiFieldCloze(payload.clozeSentence.orEmpty(), payload.clozeAnswer.orEmpty()),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    if (payload.distractors.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = applyDist, onCheckedChange = { applyDist = it })
+                            Text(
+                                e.aiFieldDistractors(payload.distractors.joinToString(", ")),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    if (payload.proposedCardNotes.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = applyProposed, onCheckedChange = { applyProposed = it })
+                            Text(
+                                e.aiFieldProposedCards(payload.proposedCardNotes.size),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        payload.proposedCardNotes.forEach { item ->
+                            Text("• ${item.word} — ${item.meaning}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = { viewModel.approveAiSuggestion(applyDef, applyEx, applyGram) }) {
-                    Text("Approve & Apply")
+                Button(
+                    onClick = {
+                        viewModel.approveAiSuggestion(
+                            applyDefinition = applyDef,
+                            applyExample = applyEx,
+                            applyGrammar = applyGram,
+                            applySimplified = applySimp,
+                            applySenseDifference = applyDiff,
+                            applyCloze = applyCloze,
+                            applyDistractors = applyDist,
+                            applyProposedCards = applyProposed,
+                        )
+                    },
+                ) {
+                    Text(e.approveAndApplyBtn)
                 }
             },
-            dismissButton = { TextButton(onClick = viewModel::cancelAiAssist) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = viewModel::cancelAiAssist) { Text(e.discardBtn) } },
         )
     }
 }

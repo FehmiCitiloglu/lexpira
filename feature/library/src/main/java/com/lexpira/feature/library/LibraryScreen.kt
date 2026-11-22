@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -59,6 +61,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
@@ -100,12 +103,17 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
+    val pendingDeletion by viewModel.pendingDeletion.collectAsState()
     val strings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri -> uri?.let { viewModel.importFromUri(it, onImported = onOpenDocument) } }
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importFromUris(uris, onSingleImported = onOpenDocument)
+        }
+    }
 
     var searchOpen by remember { mutableStateOf(state.searchQuery.isNotEmpty()) }
 
@@ -240,7 +248,7 @@ fun LibraryScreen(
                                 DocumentCard(
                                     document = doc,
                                     onOpen = { onOpenDocument(doc.id.value) },
-                                    onDelete = { viewModel.delete(doc.id.value) },
+                                    onDelete = { viewModel.requestDelete(doc) },
                                 )
                             }
                         }
@@ -248,6 +256,38 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    pendingDeletion?.let { pending ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelDelete,
+            title = { Text(strings.library.deleteDocTitle) },
+            text = {
+                Text(
+                    strings.library.deleteDocBody(
+                        pending.document.title,
+                        pending.impact.annotationCount,
+                        pending.impact.inkStrokeCount,
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::confirmDelete,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(strings.common.delete)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelDelete) {
+                    Text(strings.common.cancel)
+                }
+            },
+        )
     }
 }
 

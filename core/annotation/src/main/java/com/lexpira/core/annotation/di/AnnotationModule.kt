@@ -1,15 +1,19 @@
 package com.lexpira.core.annotation.di
 
+import com.lexpira.core.annotation.repository.AnchorHistoryRepository
 import com.lexpira.core.annotation.repository.AnnotationRepository
 import com.lexpira.core.annotation.repository.CommentThreadRepository
+import com.lexpira.core.annotation.repository.ResearchBackupRestoreRepository
 import com.lexpira.core.annotation.repository.ResearchLinkRepository
 import com.lexpira.core.annotation.repository.ResearchNotebookRepository
 import com.lexpira.core.annotation.repository.ResearchSearchEngine
 import com.lexpira.core.annotation.repository.TagRepository
 import com.lexpira.core.annotation.repository.CollectionRepository
+import com.lexpira.core.annotation.repository.impl.DefaultAnchorHistoryRepository
 import com.lexpira.core.annotation.repository.impl.DefaultAnnotationRepository
 import com.lexpira.core.annotation.repository.impl.DefaultCollectionRepository
 import com.lexpira.core.annotation.repository.impl.DefaultCommentThreadRepository
+import com.lexpira.core.annotation.repository.impl.DefaultResearchBackupRepository
 import com.lexpira.core.annotation.repository.impl.DefaultResearchLinkRepository
 import com.lexpira.core.annotation.repository.impl.DefaultResearchNotebookRepository
 import com.lexpira.core.annotation.repository.impl.DefaultTagRepository
@@ -39,7 +43,8 @@ object AnnotationModule {
     fun provideResearchIndexer(
         ftsDao: ResearchFtsDao,
         documentDao: DocumentDao,
-    ): ResearchIndexer = ResearchIndexer(ftsDao, documentDao)
+        commentDao: CommentDao,
+    ): ResearchIndexer = ResearchIndexer(ftsDao, documentDao, commentDao)
 
     @Provides
     @Singleton
@@ -52,10 +57,44 @@ object AnnotationModule {
 
     @Provides
     @Singleton
+    fun provideAnchorHistoryRepository(
+        annotationDao: AnnotationDao,
+    ): AnchorHistoryRepository = DefaultAnchorHistoryRepository(annotationDao)
+
+    @Provides
+    @Singleton
     fun provideCommentThreadRepository(
         db: LexpiraDatabase,
         commentDao: CommentDao,
-    ): CommentThreadRepository = DefaultCommentThreadRepository(db, commentDao)
+        annotationDao: AnnotationDao,
+        tagDao: TagDao,
+        indexer: ResearchIndexer,
+    ): CommentThreadRepository =
+        DefaultCommentThreadRepository(db, commentDao, annotationDao, tagDao, indexer)
+
+    @Provides
+    @Singleton
+    fun provideResearchBackupRestoreRepository(
+        db: LexpiraDatabase,
+        documentDao: DocumentDao,
+        annotationDao: AnnotationDao,
+        commentDao: CommentDao,
+        tagDao: TagDao,
+        collectionDao: CollectionDao,
+        categoryDao: CategoryDao,
+        relationDao: RelationDao,
+        indexer: ResearchIndexer,
+    ): ResearchBackupRestoreRepository = DefaultResearchBackupRepository(
+        db = db,
+        documentDao = documentDao,
+        annotationDao = annotationDao,
+        commentDao = commentDao,
+        tagDao = tagDao,
+        collectionDao = collectionDao,
+        categoryDao = categoryDao,
+        relationDao = relationDao,
+        indexer = indexer,
+    )
 
     @Provides
     @Singleton

@@ -72,7 +72,7 @@ data class ProviderEditorState(
     val requiresApiKey: Boolean = true,
     val supportsModelDiscovery: Boolean = true,
     val activateAfterSave: Boolean = true,
-    val enableCloudAndHoverTranslation: Boolean = true,
+    val enableCloudAndHoverTranslation: Boolean = false,
     val keyMatchedPreset: AiProviderPresetTemplate? = null,
     val validationError: String? = null,
 ) {
@@ -184,16 +184,6 @@ class AiSettingsViewModel @Inject constructor(
             }
             when (val saved = credentialStore.saveApiKey(state.providerId, key)) {
                 is AppResult.Ok -> {
-                    preferencesStore.updateAi { current ->
-                        if (!current.cloudProcessingEnabled && current.providerId == state.providerId) {
-                            current.copy(
-                                cloudProcessingEnabled = true,
-                                sendSelectedTextOnly = false,
-                            )
-                        } else {
-                            current
-                        }
-                    }
                     reloadUiState(clearStatus = false)
                     _uiState.value = _uiState.value.copy(
                         apiKeyInput = "",
@@ -540,7 +530,7 @@ class AiSettingsViewModel @Inject constructor(
                 }
                 val nextProviderId = if (editor.activateAfterSave) targetId else current.providerId
                 val nextModelId = if (editor.activateAfterSave) updatedModels[targetId] else current.modelId
-                val autoEnableTranslation = editor.activateAfterSave &&
+                val autoEnableCloud = editor.activateAfterSave &&
                     editor.enableCloudAndHoverTranslation &&
                     profileHasCredentials
                 current.copy(
@@ -548,9 +538,7 @@ class AiSettingsViewModel @Inject constructor(
                     modelId = nextModelId,
                     customProviders = updatedProfiles,
                     providerModels = updatedModels,
-                    cloudProcessingEnabled = if (autoEnableTranslation) true else current.cloudProcessingEnabled,
-                    sendSelectedTextOnly = if (autoEnableTranslation) false else current.sendSelectedTextOnly,
-                    rememberConsent = if (autoEnableTranslation) true else current.rememberConsent,
+                    cloudProcessingEnabled = if (autoEnableCloud) true else current.cloudProcessingEnabled,
                 )
             }
 

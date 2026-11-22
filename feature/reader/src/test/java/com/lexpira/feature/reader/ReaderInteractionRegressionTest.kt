@@ -848,4 +848,78 @@ class ReaderInteractionRegressionTest {
         compose.onNodeWithText("Riski hafifletmeye yönelik önlemler.").assertIsDisplayed()
         compose.onNodeWithText("+ Flashcard").assertIsDisplayed()
     }
+
+    @Test
+    fun `HoverWordCard touch clicks do not lock card hover state and corridor leaves neighboring lines open`() {
+        val cardBelowBounds = androidx.compose.ui.geometry.Rect(
+            left = 400f,
+            top = 540f,
+            right = 760f,
+            bottom = 800f,
+        )
+        // Moving down from anchor (500, 500) into the card stays inside the corridor.
+        assertTrue(
+            isPointInHoverCorridor(
+                x = 500f,
+                y = 520f,
+                anchorX = 500f,
+                anchorY = 500f,
+                cardBounds = cardBelowBounds,
+                corridorPadPx = 16f,
+            ),
+        )
+        // Moving to a word on the line ABOVE anchor (y = 460) or far to the right (x = 850) must NOT be trapped.
+        org.junit.Assert.assertFalse(
+            isPointInHoverCorridor(
+                x = 500f,
+                y = 460f,
+                anchorX = 500f,
+                anchorY = 500f,
+                cardBounds = cardBelowBounds,
+                corridorPadPx = 16f,
+            ),
+        )
+        org.junit.Assert.assertFalse(
+            isPointInHoverCorridor(
+                x = 850f,
+                y = 500f,
+                anchorX = 500f,
+                anchorY = 500f,
+                cardBounds = cardBelowBounds,
+                corridorPadPx = 16f,
+            ),
+        )
+
+        var cardHoverChangedToTrue = false
+        var interactCalls = 0
+        val candidate = com.lexpira.core.input.HoverWordResult.Candidate(
+            word = "resilient",
+            sentence = "A resilient pipeline.",
+            anchorX = 500f,
+            anchorY = 500f,
+        )
+        compose.setContent {
+            MaterialTheme {
+                HoverWordCard(
+                    candidate = candidate,
+                    preview = null,
+                    savedToCards = false,
+                    onQuickSaveCard = {},
+                    onAiExplain = {},
+                    onOpenDictionary = {},
+                    onDismiss = {},
+                    onCardHoverChange = { inside ->
+                        if (inside) cardHoverChangedToTrue = true
+                    },
+                    onCardInteract = { interactCalls++ },
+                )
+            }
+        }
+        compose.onNodeWithText("resilient").performClick()
+        assertTrue(interactCalls >= 1)
+        org.junit.Assert.assertFalse(
+            "Touch click must not lock isPointerInHoverCard=true because touch emits no Exit event",
+            cardHoverChangedToTrue,
+        )
+    }
 }

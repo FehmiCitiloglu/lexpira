@@ -3,7 +3,10 @@ package com.lexpira.feature.learning
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.document.DocumentRepository
+import com.lexpira.core.learning.domain.CardType
 import com.lexpira.core.learning.domain.LearningSettings
 import com.lexpira.core.learning.domain.LearningSettingsRepository
 import com.lexpira.core.learning.domain.StudyCardWithDetails
@@ -59,6 +62,7 @@ class StudySessionViewModel @Inject constructor(
     private val evaluator: AnswerEvaluationEngine,
     private val documentRepository: DocumentRepository,
     private val settingsRepository: LearningSettingsRepository,
+    private val preferencesSource: UserPreferenceSource,
     private val clock: StudyDayClock,
 ) : ViewModel() {
 
@@ -91,11 +95,12 @@ class StudySessionViewModel @Inject constructor(
                 when (val started = sessionManager.startSession(deckId = deckId)) {
                     is AppResult.Ok -> started.value
                     is AppResult.Err -> {
+                        val strings = preferencesSource.currentStrings()
                         _state.update {
                             it.copy(
                                 loading = false,
                                 settings = settings,
-                                message = started.error.displayMessage(),
+                                message = started.error.displayMessage(strings),
                             )
                         }
                         return@launch
@@ -145,9 +150,31 @@ class StudySessionViewModel @Inject constructor(
         val typed = current.typedAnswer.trim()
         val eval = if (typed.isNotEmpty()) {
             val details = current.currentCard
-            val expected = current.renderedCard?.back?.primaryText ?: details.note.contextualMeaning
-            val alts = (details.card.frontConfig.acceptedAnswers + details.note.alternativeMeanings).distinct()
-            evaluator.evaluate(typed, expected, alts, details.note.targetLanguage)
+            val note = details.note
+            val card = details.card
+            val (expected, alts, answerLanguage) = when (card.cardType) {
+                CardType.CONTEXTUAL_CLOZE -> Triple(
+                    card.frontConfig.clozeTargetText?.takeIf { it.isNotBlank() } ?: note.surfaceForm,
+                    (card.frontConfig.acceptedAnswers + listOf(note.surfaceForm, note.lemma)).distinct(),
+                    note.sourceLanguage,
+                )
+                CardType.REVERSE_TRANSLATION, CardType.LISTENING_RECOGNITION -> Triple(
+                    note.surfaceForm,
+                    (card.frontConfig.acceptedAnswers + listOf(note.lemma)).distinct(),
+                    note.sourceLanguage,
+                )
+                CardType.SYNONYM_RECOGNITION -> Triple(
+                    note.synonyms.firstOrNull() ?: note.surfaceForm,
+                    (card.frontConfig.acceptedAnswers + note.synonyms).distinct(),
+                    note.sourceLanguage,
+                )
+                CardType.WORD_RECOGNITION, CardType.MEANING_DISAMBIGUATION -> Triple(
+                    current.renderedCard?.back?.primaryText ?: note.contextualMeaning,
+                    (card.frontConfig.acceptedAnswers + note.alternativeMeanings).distinct(),
+                    note.targetLanguage,
+                )
+            }
+            evaluator.evaluate(typed, expected, alts, answerLanguage)
         } else {
             null
         }
@@ -177,7 +204,10 @@ class StudySessionViewModel @Inject constructor(
             )
             when (res) {
                 is AppResult.Ok -> loadCurrentCardForSession(res.value.session)
-                is AppResult.Err -> _state.update { it.copy(grading = false, message = res.error.displayMessage()) }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _state.update { it.copy(grading = false, message = res.error.displayMessage(strings)) }
+                }
             }
         }
     }
@@ -188,12 +218,13 @@ class StudySessionViewModel @Inject constructor(
         if (snap.grading || !snap.canUndo) return
         _state.update { it.copy(grading = true, message = null) }
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             when (val res = sessionManager.undoLastGrade(session.id)) {
                 is AppResult.Ok -> {
                     loadCurrentCardForSession(res.value.session)
-                    _state.update { it.copy(message = "Undid last rating and restored previous FSRS schedule.") }
+                    _state.update { it.copy(message = strings.learning.common.msgUndidLastRating) }
                 }
-                is AppResult.Err -> _state.update { it.copy(grading = false, message = res.error.displayMessage()) }
+                is AppResult.Err -> _state.update { it.copy(grading = false, message = res.error.displayMessage(strings)) }
             }
         }
     }

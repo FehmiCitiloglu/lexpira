@@ -21,6 +21,7 @@ import com.lexpira.core.annotation.model.AnnotationPayload
 import com.lexpira.core.annotation.model.AnnotationRelation
 import com.lexpira.core.annotation.model.AnnotationType
 import com.lexpira.core.annotation.model.AnchorId
+import com.lexpira.core.annotation.model.CategoryId
 import com.lexpira.core.annotation.model.Comment
 import com.lexpira.core.annotation.model.CommentId
 import com.lexpira.core.annotation.model.CommentStatus
@@ -28,6 +29,7 @@ import com.lexpira.core.annotation.model.CommentThread
 import com.lexpira.core.annotation.model.DocumentTextAnchor
 import com.lexpira.core.annotation.model.ExtractionMethod
 import com.lexpira.core.annotation.model.HighlightSemantic
+import com.lexpira.core.annotation.model.NoteCategory
 import com.lexpira.core.annotation.model.NoteType
 import com.lexpira.core.annotation.model.PageGeometry
 import com.lexpira.core.annotation.model.RefType
@@ -107,7 +109,7 @@ internal fun ResearchExportBundle.toCore(): com.lexpira.core.annotation.export.R
     }
     return com.lexpira.core.annotation.export.ResearchExportBundle(
         documents = documents.map {
-            BackupDocument(it.documentId.value, it.title, null, 0)
+            BackupDocument(it.documentId.value, it.title, null, it.documentRevision)
         },
         annotations = flatAnnotations,
         anchors = anchors,
@@ -126,7 +128,9 @@ internal fun ResearchExportBundle.toCore(): com.lexpira.core.annotation.export.R
         relations = relations.map {
             BackupRelation(it.id, it.fromType.name, it.fromId, it.relation.name, it.toType.name, it.toId, it.createdAt)
         },
-        categories = emptyList(),
+        categories = categories.map {
+            BackupCategory(it.id.value, it.name, it.colorArgb, it.sortOrder)
+        },
     )
 }
 
@@ -256,7 +260,7 @@ private fun com.lexpira.core.annotation.export.ResearchExportBundle.toLocal(expo
     return ResearchBackup(
         formatVersion = ResearchExportBundle.FORMAT_VERSION,
         exportedAt = exportedAt,
-        documents = documents.map { BundleDocument(DocumentId(it.documentId), it.title) },
+        documents = documents.map { BundleDocument(DocumentId(it.documentId), it.title, it.revision) },
         annotations = localAnnotations,
         commentThreads = localThreads,
         tags = tags.map { Tag(TagId(it.tagId), it.name, it.normalizedName, it.colorArgb, it.createdAt) },
@@ -278,6 +282,7 @@ private fun com.lexpira.core.annotation.export.ResearchExportBundle.toLocal(expo
                 createdAt = it.createdAt,
             )
         },
+        categories = categories.map { NoteCategory(CategoryId(it.categoryId), it.name, it.colorArgb, it.sortOrder) },
     )
 }
 
@@ -293,6 +298,7 @@ private fun ResearchBackup.toBundleLocal(): ResearchExportBundle = ResearchExpor
     relations = relations,
     tagAssignments = tagAssignments,
     collectionMemberships = collectionMemberships,
+    categories = categories,
 )
 
 private fun BackupAnchor.toDomain(): DocumentTextAnchor = DocumentTextAnchor(

@@ -8,8 +8,11 @@ import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
 import com.lexpira.core.common.preferences.LibrarySort
+import com.lexpira.core.database.dao.AiMetadataDao
+import com.lexpira.core.database.dao.AnnotationDao
 import com.lexpira.core.database.dao.DocumentDao
 import com.lexpira.core.database.dao.DocumentWithPosition
+import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.dao.ReadingPositionDao
 import com.lexpira.core.database.entity.DocumentEntity
 import com.lexpira.core.database.entity.ReadingPositionEntity
@@ -28,6 +31,9 @@ class DefaultDocumentRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val documentDao: DocumentDao,
     private val readingPositionDao: ReadingPositionDao,
+    private val annotationDao: AnnotationDao,
+    private val inkStrokeDao: InkStrokeDao,
+    private val aiMetadataDao: AiMetadataDao,
     private val metadataReader: DocumentMetadataReader,
     private val timeProvider: TimeProvider,
 ) : DocumentRepository {
@@ -37,15 +43,24 @@ class DefaultDocumentRepository @Inject constructor(
             LibrarySort.RECENTLY_OPENED -> documentDao.observeAllWithPositionByRecent()
             LibrarySort.TITLE_ASC -> documentDao.observeAllWithPositionByTitleAsc()
             LibrarySort.TITLE_DESC -> documentDao.observeAllWithPositionByTitleDesc()
-            LibrarySort.PROGRESS_DESC -> documentDao.observeAllWithPositionByRecent()
+            LibrarySort.PROGRESS_DESC -> documentDao.observeAllWithPositionByProgressDesc()
         }
         return source.map { rows -> rows.map { it.toDomain() } }
     }
 
     override fun search(query: String): Flow<List<LibraryDocument>> =
-        documentDao.searchByTitle(query.trim()).map { rows ->
-            rows.map { entity -> entity.toDomain(position = null) }
+        search(query, LibrarySort.RECENTLY_OPENED)
+
+    override fun search(query: String, sort: LibrarySort): Flow<List<LibraryDocument>> {
+        val trimmed = query.trim()
+        val source = when (sort) {
+            LibrarySort.RECENTLY_OPENED -> documentDao.searchWithPositionByRecent(trimmed)
+            LibrarySort.TITLE_ASC -> documentDao.searchWithPositionByTitleAsc(trimmed)
+            LibrarySort.TITLE_DESC -> documentDao.searchWithPositionByTitleDesc(trimmed)
+            LibrarySort.PROGRESS_DESC -> documentDao.searchWithPositionByProgressDesc(trimmed)
         }
+        return source.map { rows -> rows.map { it.toDomain() } }
+    }
 
     override fun observe(id: DocumentId): Flow<LibraryDocument?> =
         documentDao.observeById(id.value).map { it?.toDomain(position = null) }
@@ -53,10 +68,19 @@ class DefaultDocumentRepository @Inject constructor(
     override suspend fun get(id: DocumentId): AppResult<LibraryDocument> {
         val entity = documentDao.getById(id.value)
             ?: return AppResult.Err(AppError.NotFound("Document not found"))
-        return AppResult.Ok(entity.toDomain(position = null))
+        return AppResult.Ok(entity.toDomain(position = readingPositionDao.get(entity.documentId)))
     }
 
-    override suspend fun importFromUri(uri: Uri, copyToStorage: Boolean): AppResult<LibraryDocument> {
+    override suspend fun importFromUri(uri: Uri, copyToStorage: Boolean): AppResult<LibraryDocument> =
+        when (val outcome = importFromUriWithStatus(uri, copyToStorage)) {
+            is AppResult.Ok -> AppResult.Ok(outcome.value.document)
+            is AppResult.Err -> outcome
+        }
+
+    override suspend fun importFromUriWithStatus(
+        uri: Uri,
+        copyToStorage: Boolean,
+    ): AppResult<DocumentImportOutcome> {
         return try {
             val now = timeProvider.nowMillis()
             val documentId = UUID.randomUUID().toString()
@@ -65,6 +89,12 @@ class DefaultDocumentRepository @Inject constructor(
 
             if (copyToStorage) {
                 val copy = copyIntoStorage(documentId, uri)
+                val existing = findExistingDuplicate(contentHash = copy.sha256, sourceUri = uri.toString())
+                if (existing != null) {
+                    copy.file.delete()
+                    val pos = readingPositionDao.get(existing.documentId)
+                    return AppResult.Ok(DocumentImportOutcome(existing.toDomain(pos), wasDuplicate = true))
+                }
                 val metadata = readMetadata(DocumentSource.LocalCopy(copy.file.absolutePath), copy.file)
                 if (metadata is AppResult.Err && metadata.error !is AppError.DocumentProtected) {
                     copy.file.delete()
@@ -85,14 +115,26 @@ class DefaultDocumentRepository @Inject constructor(
                     lastOpenedAt = now,
                 )
                 documentDao.upsert(entity)
-                AppResult.Ok(entity.toDomain(null))
+                AppResult.Ok(DocumentImportOutcome(entity.toDomain(null), wasDuplicate = false))
             } else {
-                // Reference in place: keep a persistable read permission.
+                // Reference in place: check URI & content hash before inserting.
+                val existingByUri = findExistingDuplicate(contentHash = null, sourceUri = uri.toString())
+                if (existingByUri != null) {
+                    val pos = readingPositionDao.get(existingByUri.documentId)
+                    return AppResult.Ok(DocumentImportOutcome(existingByUri.toDomain(pos), wasDuplicate = true))
+                }
+                // Keep a persistable read permission.
                 runCatching {
                     context.contentResolver.takePersistableUriPermission(
                         uri,
                         android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
                     )
+                }
+                val sha256 = computeSha256(uri)
+                val existingByHash = sha256?.let { findExistingDuplicate(contentHash = it, sourceUri = null) }
+                if (existingByHash != null) {
+                    val pos = readingPositionDao.get(existingByHash.documentId)
+                    return AppResult.Ok(DocumentImportOutcome(existingByHash.toDomain(pos), wasDuplicate = true))
                 }
                 val metadata = readMetadata(DocumentSource.ReferencedUri(uri.toString()), localFile = null)
                 if (metadata is AppResult.Err && metadata.error !is AppError.DocumentProtected) {
@@ -108,12 +150,12 @@ class DefaultDocumentRepository @Inject constructor(
                     sizeBytes = declaredSize,
                     pageCount = meta?.pageCount ?: 0,
                     mimeType = "application/pdf",
-                    contentHash = null,
+                    contentHash = sha256,
                     addedAt = now,
                     lastOpenedAt = now,
                 )
                 documentDao.upsert(entity)
-                AppResult.Ok(entity.toDomain(null))
+                AppResult.Ok(DocumentImportOutcome(entity.toDomain(null), wasDuplicate = false))
             }
         } catch (e: SecurityException) {
             AppResult.Err(AppError.PermissionRevoked("Cannot read the selected document: ${e.message}"))
@@ -123,6 +165,35 @@ class DefaultDocumentRepository @Inject constructor(
             AppResult.Err(AppError.Unknown("Import failed: ${e.message}", e))
         }
     }
+
+    private suspend fun findExistingDuplicate(
+        contentHash: String?,
+        sourceUri: String?,
+    ): DocumentEntity? {
+        val candidate = contentHash?.let { documentDao.getByContentHash(it) }
+            ?: sourceUri?.let { documentDao.getBySourceUri(it) }
+            ?: return null
+        return when (candidate.storageMode) {
+            StorageMode.COPIED.name -> {
+                val file = candidate.localFileName?.let { File(storageDir(), it) }
+                if (file != null && file.exists()) candidate else null
+            }
+            else -> if (!candidate.accessRevoked) candidate else null
+        }
+    }
+
+    private fun computeSha256(uri: Uri): String? = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
+    }.getOrNull()
 
     override suspend fun resolveSource(id: DocumentId): AppResult<DocumentSource> {
         val entity = documentDao.getById(id.value)
@@ -177,9 +248,16 @@ class DefaultDocumentRepository @Inject constructor(
         documentDao.setAppearanceOverride(id.value, appearanceId)
     }
 
+    override suspend fun deletionImpact(id: DocumentId): DocumentDeletionImpact =
+        DocumentDeletionImpact(
+            annotationCount = annotationDao.countActiveForDocument(id.value),
+            inkStrokeCount = inkStrokeDao.countForDocument(id.value),
+        )
+
     override suspend fun delete(id: DocumentId): AppResult<Unit> {
         val entity = documentDao.getById(id.value) ?: return AppResult.Ok(Unit)
         entity.localFileName?.let { File(storageDir(), it).delete() }
+        aiMetadataDao.clearCacheForDocument(id.value)
         documentDao.delete(id.value) // cascades to positions and anchors
         return AppResult.Ok(Unit)
     }

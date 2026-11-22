@@ -44,6 +44,7 @@ data class TranslationUiState(
     val needsAiSetup: Boolean = false,
     val canEnableCloudProviderName: String? = null,
     val needsMlKitDownload: Boolean = false,
+    val mlKitEnabled: Boolean = false,
     val message: String? = null,
 )
 
@@ -81,6 +82,7 @@ class TranslationViewModel @Inject constructor(
                         targetLanguagePreference = allPrefs.ai.translationTargetLanguage,
                         aiTargetLanguage = resolvedTarget,
                         webSearchEnabled = allPrefs.ai.webSearchForTranslation,
+                        mlKitEnabled = languagePreferences?.mlKitEnabled == true,
                     )
                 }
             }
@@ -95,6 +97,7 @@ class TranslationViewModel @Inject constructor(
             targetLanguagePreference = prev.targetLanguagePreference,
             aiTargetLanguage = prev.aiTargetLanguage,
             webSearchEnabled = prev.webSearchEnabled,
+            mlKitEnabled = languagePreferences?.mlKitEnabled == true,
         )
     }
 
@@ -199,6 +202,7 @@ class TranslationViewModel @Inject constructor(
             return@runAction
         }
         languagePreferences?.mlKitEnabled = true
+        _state.update { it.copy(mlKitEnabled = true) }
         val required = requiredTranslationModels(resolvedSource, target)
         val wifiOnly = languagePreferences?.wifiOnly ?: true
         _state.update { it.copy(downloadingMlKit = true, message = null) }
@@ -293,14 +297,13 @@ class TranslationViewModel @Inject constructor(
         request: DictionaryRequest,
         source: String,
         lookup: DictionaryLookup?,
-        rememberConsent: Boolean = true,
+        rememberConsent: Boolean = false,
         isPassage: Boolean = isPassageRequest(request),
         forceWebSearch: Boolean = false,
     ) = runAction {
         preferencesSource.updateAi { current ->
             current.copy(
                 cloudProcessingEnabled = true,
-                sendSelectedTextOnly = false,
                 rememberConsent = rememberConsent || current.rememberConsent,
             )
         }
@@ -420,7 +423,6 @@ class TranslationViewModel @Inject constructor(
                 preferencesSource.updateAi { current ->
                     current.copy(
                         rememberConsent = true,
-                        sendSelectedTextOnly = false,
                     )
                 }
             }

@@ -220,7 +220,7 @@ class TranslationViewModelTest {
 
         val updated = prefs.state.value.ai
         assertTrue(updated.cloudProcessingEnabled)
-        assertFalse(updated.sendSelectedTextOnly)
+        assertTrue(updated.sendSelectedTextOnly)
         assertTrue(updated.rememberConsent)
         assertEquals("hipotez", vm.state.value.ai?.interpretation?.wordMeaning)
         assertFalse(vm.state.value.needsAiSetup)

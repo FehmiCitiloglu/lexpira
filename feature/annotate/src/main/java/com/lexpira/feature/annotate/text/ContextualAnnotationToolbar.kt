@@ -3,10 +3,13 @@ package com.lexpira.feature.annotate.text
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,14 +27,17 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Subject
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AssistChip
@@ -40,6 +46,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,11 +59,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +75,19 @@ import com.lexpira.core.annotation.model.Comment
 import com.lexpira.core.annotation.model.CommentStatus
 import com.lexpira.core.annotation.model.CommentThread
 import com.lexpira.core.annotation.model.HighlightSemantic
+import com.lexpira.core.annotation.model.Tag
 import com.lexpira.core.designsystem.LocalAppStrings
+
+/** Curated custom accent swatches for highlights, underlines, and strikethroughs. */
+val CustomTextMarkColors: List<Long> = listOf(
+    0xFFFF6B6BL, // Coral Red
+    0xFF26A69AL, // Academic Teal
+    0xFF5C6BC0L, // Indigo
+    0xFFFFB74DL, // Warm Amber
+    0xFFEC407AL, // Rose Magenta
+    0xFF66BB6AL, // Sage Green
+    0xFF455A64L, // Charcoal Slate
+)
 
 /**
  * Contextual annotation toolbar (Phase 3 §10). Appears after a VALID text selection;
@@ -101,8 +122,13 @@ fun ContextualAnnotationToolbar(
     onRemoveMarks: (() -> Unit)? = null,
     aiProviderName: String? = null,
     onTranslate: (() -> Unit)? = null,
+    onHighlightCustom: ((Long) -> Unit)? = null,
+    onUnderlineWithColor: ((Long) -> Unit)? = null,
+    onStrikethroughWithColor: ((Long) -> Unit)? = null,
 ) {
     var moreOpen by remember { mutableStateOf(false) }
+    var customPaletteOpen by remember { mutableStateOf(false) }
+    var selectedCustomColor by remember { mutableLongStateOf(CustomTextMarkColors.first()) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val strings = LocalAppStrings.current
     val resolvedProvider = aiProviderName?.takeIf { it.isNotBlank() } ?: strings.aiSettings.builtInEvrenName
@@ -301,9 +327,15 @@ fun ContextualAnnotationToolbar(
                             .padding(horizontal = 2.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                     )
-                    HighlightSemantic.entries.take(5).forEach { semantic ->
+                    HighlightSemantic.entries.forEach { semantic ->
                         AssistChip(
-                            onClick = { onHighlight(semantic) },
+                            onClick = {
+                                if (semantic == HighlightSemantic.CUSTOM) {
+                                    customPaletteOpen = !customPaletteOpen
+                                } else {
+                                    onHighlight(semantic)
+                                }
+                            },
                             label = {
                                 Text(
                                     strings.highlightSemanticLabel(semantic.name, semantic.defaultLabel),
@@ -311,28 +343,49 @@ fun ContextualAnnotationToolbar(
                                 )
                             },
                             leadingIcon = {
-                                Box(
-                                    Modifier
-                                        .size(12.dp)
-                                        .background(
-                                            Color(semantic.defaultArgb.toInt()),
-                                            CircleShape,
-                                        )
-                                        .border(
-                                            width = 0.75.dp,
-                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                                            shape = CircleShape,
-                                        ),
-                                )
+                                if (semantic == HighlightSemantic.CUSTOM) {
+                                    Icon(
+                                        Icons.Default.Palette,
+                                        contentDescription = strings.reader.customColorLabel,
+                                        tint = Color(selectedCustomColor.toInt()),
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                } else {
+                                    Box(
+                                        Modifier
+                                            .size(12.dp)
+                                            .background(
+                                                Color(semantic.defaultArgb.toInt()),
+                                                CircleShape,
+                                            )
+                                            .border(
+                                                width = 0.75.dp,
+                                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                                shape = CircleShape,
+                                            ),
+                                    )
+                                }
                             },
                         )
                     }
                     TextButton(
-                        onClick = onUnderline,
+                        onClick = {
+                            if (customPaletteOpen && onUnderlineWithColor != null) {
+                                onUnderlineWithColor(selectedCustomColor)
+                            } else {
+                                onUnderline()
+                            }
+                        },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) { Text(strings.annotate.underline, style = MaterialTheme.typography.labelMedium) }
                     TextButton(
-                        onClick = onStrikethrough,
+                        onClick = {
+                            if (customPaletteOpen && onStrikethroughWithColor != null) {
+                                onStrikethroughWithColor(selectedCustomColor)
+                            } else {
+                                onStrikethrough()
+                            }
+                        },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) { Text(strings.annotate.strikethrough, style = MaterialTheme.typography.labelMedium) }
                     IconButton(onClick = onAddNote) {
@@ -368,6 +421,70 @@ fun ContextualAnnotationToolbar(
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = strings.annotate.dismissToolbarDesc)
                     }
+                }
+            }
+            if (isStudyMode && customPaletteOpen) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 3.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 2.dp),
+                ) {
+                    CustomTextMarkColors.forEach { argb ->
+                        val isSelected = argb == selectedCustomColor
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb.toInt()), CircleShape)
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    shape = CircleShape,
+                                )
+                                .clickable { selectedCustomColor = argb },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            if (onHighlightCustom != null) {
+                                onHighlightCustom(selectedCustomColor)
+                            } else {
+                                onHighlight(HighlightSemantic.CUSTOM)
+                            }
+                            customPaletteOpen = false
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    ) { Text(strings.annotate.labelHighlight, style = MaterialTheme.typography.labelSmall) }
+                    TextButton(
+                        onClick = {
+                            if (onUnderlineWithColor != null) onUnderlineWithColor(selectedCustomColor) else onUnderline()
+                            customPaletteOpen = false
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text(strings.annotate.underline, style = MaterialTheme.typography.labelSmall) }
+                    TextButton(
+                        onClick = {
+                            if (onStrikethroughWithColor != null) onStrikethroughWithColor(selectedCustomColor) else onStrikethrough()
+                            customPaletteOpen = false
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text(strings.annotate.strikethrough, style = MaterialTheme.typography.labelSmall) }
                 }
             }
         }
@@ -413,6 +530,121 @@ fun CommentComposerSheet(
                 }
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Quick margin-note composer attached directly to the active text selection. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun MarginNoteComposerSheet(
+    selectedQuote: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var body by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Text(strings.reader.marginNoteTitle, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            QuoteBlock(quote = selectedQuote)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = body,
+                onValueChange = { if (it.length <= 20_000) body = it },
+                modifier = Modifier.fillMaxWidth().height(130.dp),
+                placeholder = { Text(strings.reader.marginNotePlaceholder) },
+                supportingText = { Text("${body.length} / 20000") },
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = onDismiss) { Text(strings.common.cancel) }
+                FilledTonalButton(
+                    onClick = { onSave(body) },
+                    enabled = body.isNotBlank(),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.NoteAdd, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.reader.saveMarginNote)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Real quick tag picker for tagging a selected passage or existing annotation. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun QuickTagPickerSheet(
+    selectedQuote: String,
+    tags: List<Tag>,
+    attachedTagIds: Set<String>,
+    onToggleTag: (Tag, Boolean) -> Unit,
+    onCreateAndAttachTag: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var newTagName by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(strings.reader.quickTagPickerTitle, style = MaterialTheme.typography.titleMedium)
+            if (selectedQuote.isNotBlank()) {
+                QuoteBlock(quote = selectedQuote)
+            }
+            if (tags.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tags.forEach { tag ->
+                        val isAttached = tag.id.value in attachedTagIds
+                        FilterChip(
+                            selected = isAttached,
+                            onClick = { onToggleTag(tag, !isAttached) },
+                            label = { Text(tag.name) },
+                            leadingIcon = if (isAttached) {
+                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = newTagName,
+                    onValueChange = { newTagName = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text(strings.reader.quickTagCreateHint) },
+                    singleLine = true,
+                )
+                FilledTonalButton(
+                    onClick = {
+                        val trimmed = newTagName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onCreateAndAttachTag(trimmed)
+                            newTagName = ""
+                        }
+                    },
+                    enabled = newTagName.isNotBlank(),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = strings.research.createTagDesc)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = onDismiss) { Text(strings.common.done) }
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

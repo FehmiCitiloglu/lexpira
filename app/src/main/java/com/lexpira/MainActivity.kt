@@ -2,6 +2,7 @@ package com.lexpira
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,10 +13,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.i18n.AppStrings
 import com.lexpira.core.common.preferences.UserPreferences
 import com.lexpira.core.common.preferences.UserPreferencesStore
 import com.lexpira.core.document.DocumentRepository
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -28,17 +31,23 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var preferencesStore: UserPreferencesStore
 
-    /** Set when a PDF arrives via the Sharesheet / file manager (ACTION_VIEW). */
-    private var sharedImportRoute by mutableStateOf<String?>(null)
+    /** Set when a PDF arrives via ACTION_VIEW / ACTION_SEND or a notification deep-link. */
+    private var pendingRoute by mutableStateOf<String?>(null)
+
+    /** Set when opening/importing a shared PDF fails so the user sees a clear message. */
+    private var intentErrorMessage by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleViewIntent(intent)
+        handleIncomingIntent(intent)
         setContent {
             val prefs by preferencesStore.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
             LexpiraApp(
-                navigateToRoute = sharedImportRoute,
+                navigateToRoute = pendingRoute,
+                onRouteHandled = { pendingRoute = null },
+                intentErrorMessage = intentErrorMessage,
+                onDismissIntentError = { intentErrorMessage = null },
                 appLanguage = prefs.appLanguage,
             )
         }
@@ -46,17 +55,59 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleViewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleViewIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
-        val uri: Uri = intent.data ?: return
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val deepLinkRoute = intent.getStringExtra(EXTRA_NAVIGATE_ROUTE)?.takeIf { it.isNotBlank() }
+        if (deepLinkRoute != null) {
+            pendingRoute = deepLinkRoute
+            return
+        }
+
+        val uri: Uri? = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> extractSharedStreamUri(intent)
+            else -> null
+        }
+        if (uri == null) return
+
         lifecycleScope.launch {
-            when (val result = documentRepository.importFromUri(uri, copyToStorage = true)) {
-                is AppResult.Ok -> sharedImportRoute = "reader/${result.value.id.value}"
-                is AppResult.Err -> Unit
+            val prefs = preferencesStore.preferences.first()
+            val strings = AppStrings.forLanguage(prefs.appLanguage)
+            when (val result = documentRepository.importFromUri(uri, copyToStorage = prefs.copyImportedDocuments)) {
+                is AppResult.Ok -> {
+                    intentErrorMessage = null
+                    pendingRoute = Routes.reader(result.value.id.value)
+                }
+                is AppResult.Err -> {
+                    intentErrorMessage = strings.formatAppError(
+                        result.error,
+                        strings.library.openIntentImportFailed,
+                    )
+                }
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSharedStreamUri(intent: Intent): Uri? {
+        val stream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        }
+        if (stream != null) return stream
+        val clip = intent.clipData
+        if (clip != null && clip.itemCount > 0) {
+            return clip.getItemAt(0).uri
+        }
+        return intent.data
+    }
+
+    companion object {
+        const val EXTRA_NAVIGATE_ROUTE = "com.lexpira.extra.NAVIGATE_ROUTE"
     }
 }

@@ -20,9 +20,11 @@ import com.lexpira.core.common.text.PdfTextCleaner
 import com.lexpira.core.document.DocumentEngine
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
+import com.lexpira.core.document.DocumentSession
 import com.lexpira.core.document.DocumentSource
 import com.lexpira.core.document.ReadingAppearance
 import com.lexpira.core.document.ReadingPosition
+import com.lexpira.core.document.SearchHit
 import com.lexpira.core.input.HoverWordResult
 import com.lexpira.core.pdf.AndroidxPdfSession
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -65,9 +67,22 @@ class ReaderViewModel @Inject constructor(
             val title: String,
             val pageCount: Int,
             val appearance: ReadingAppearance,
+            val hasAppearanceOverride: Boolean = false,
             val initialPageIndex: Int,
+            val initialPageOffsetFraction: Float = 0f,
+            val initialPageHeightPoints: Float = 0f,
             val initialZoom: Float,
         ) : UiState
+    }
+
+    data class SearchUiState(
+        val query: String = "",
+        val hits: List<SearchHit> = emptyList(),
+        val activeHitIndex: Int = -1,
+        val isSearching: Boolean = false,
+    ) {
+        val activeHit: SearchHit? get() = hits.getOrNull(activeHitIndex)
+        val totalHits: Int get() = hits.size
     }
 
     data class ExplainSourceContext(
@@ -115,6 +130,13 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesStore.preferences.collect { prefs ->
                 cachedStrings = AppStrings.forLanguage(prefs.appLanguage)
+                val current = _uiState.value
+                if (current is UiState.Ready && !current.hasAppearanceOverride) {
+                    val globalAppearance = ReadingAppearance.byId(prefs.globalAppearanceId)
+                    if (current.appearance != globalAppearance) {
+                        _uiState.value = current.copy(appearance = globalAppearance)
+                    }
+                }
             }
         }
     }
@@ -154,9 +176,12 @@ class ReaderViewModel @Inject constructor(
     val explanation: StateFlow<ExplanationUi> = _explanation.asStateFlow()
 
     private var documentId: String? = null
-    private var session: AndroidxPdfSession? = null
+    private var session: DocumentSession? = null
+    private var sessionPassword: String? = null
     var viewportState: android.util.SparseArray<android.os.Parcelable>? = null
         private set
+
+    fun activeDocumentPassword(): String? = sessionPassword
 
     fun retainViewport(state: android.util.SparseArray<android.os.Parcelable>) {
         viewportState = state
@@ -184,7 +209,7 @@ class ReaderViewModel @Inject constructor(
         _shareState.value = ShareUi.Working
         viewModelScope.launch {
             val strings = preferencesStore.currentStrings()
-            _shareState.value = when (val result = pdfSharing.prepare(id, annotated)) {
+            _shareState.value = when (val result = pdfSharing.prepare(id, annotated, password = sessionPassword)) {
                 is AppResult.Ok -> ShareUi.Ready(result.value)
                 is AppResult.Err -> ShareUi.Error(strings.reader.sharePrepareError)
             }
@@ -316,7 +341,7 @@ class ReaderViewModel @Inject constructor(
                 selectedText = PdfTextCleaner.cleanExtractedText(text, preserveParagraphBreaks = true),
                 targetLanguage = prefs.responseLanguage,
                 providerId = prefs.providerId,
-                modelId = prefs.modelId,
+                modelId = prefs.effectiveModelIdFor(prefs.providerId),
             )
             when (val res = explainWordService.summarize(request, documentId = documentId, explicitConsent = true)) {
                 is AppResult.Ok -> {
@@ -349,7 +374,7 @@ class ReaderViewModel @Inject constructor(
             return
         }
         if (_ocr.value.loading) return
-        val current = session ?: return
+        val current = session as? AndroidxPdfSession ?: return
         if (page !in 0 until current.pageCount) return
         val id = documentId ?: return
         _ocr.value = OcrUi(loading = true, page = page)
@@ -431,7 +456,7 @@ class ReaderViewModel @Inject constructor(
             _regionOcr.value = RegionOcrUi.ConsentRequired(region, regionStrokes)
             return
         }
-        val current = session ?: return
+        val current = session as? AndroidxPdfSession ?: return
         val id = documentId ?: return
         val page = region.pageIndex
         if (page !in 0 until current.pageCount) return
@@ -868,26 +893,39 @@ class ReaderViewModel @Inject constructor(
                 }
             }
             is AppResult.Ok -> {
-                val pdfSession = opened.value as? AndroidxPdfSession
-                if (pdfSession == null) {
-                    _uiState.value = UiState.Error(strings.reader.unexpectedSessionError, recoverable = false)
-                    return
-                }
+                val pdfSession = opened.value
                 session = pdfSession
+                sessionPassword = password
                 val id = documentId ?: return
                 val doc = (repository.get(DocumentId(id)) as? AppResult.Ok)?.value
                 val position = repository.readingPosition(DocumentId(id))
                 val prefs = preferencesStore.preferences.first()
                 val resolvedStrings = AppStrings.forLanguage(prefs.appLanguage)
                 cachedStrings = resolvedStrings
-                val appearanceId = doc?.appearanceOverrideId ?: prefs.globalAppearanceId
+                val overrideId = doc?.appearanceOverrideId
+                val appearanceId = overrideId ?: prefs.globalAppearanceId
+                val targetPage = (pendingJumpToPage ?: position?.pageIndex ?: 0)
+                    .coerceIn(0, (pdfSession.pageCount - 1).coerceAtLeast(0))
+                val targetOffsetFraction = if (pendingJumpToPage != null) {
+                    0f
+                } else {
+                    (position?.pageOffsetFraction ?: 0f).coerceIn(0f, 1f)
+                }
+                val targetPageHeight = if (targetOffsetFraction > 0f) {
+                    runCatching { pdfSession.pageSizePoints(targetPage).heightPoints }.getOrDefault(0f)
+                } else {
+                    0f
+                }
                 repository.markOpened(DocumentId(id), timeProvider.nowMillis())
                 _uiState.value = UiState.Ready(
                     documentId = id,
                     title = doc?.title ?: resolvedStrings.reader.documentFallbackTitle,
                     pageCount = pdfSession.pageCount,
                     appearance = ReadingAppearance.byId(appearanceId),
-                    initialPageIndex = pendingJumpToPage ?: position?.pageIndex ?: 0,
+                    hasAppearanceOverride = overrideId != null,
+                    initialPageIndex = targetPage,
+                    initialPageOffsetFraction = targetOffsetFraction,
+                    initialPageHeightPoints = targetPageHeight,
                     initialZoom = position?.zoom ?: 1f,
                 )
                 pendingJumpToPage = null
@@ -901,7 +939,25 @@ class ReaderViewModel @Inject constructor(
             repository.setAppearanceOverride(DocumentId(id), appearanceId)
             val current = _uiState.value
             if (current is UiState.Ready) {
-                _uiState.value = current.copy(appearance = ReadingAppearance.byId(appearanceId))
+                _uiState.value = current.copy(
+                    appearance = ReadingAppearance.byId(appearanceId),
+                    hasAppearanceOverride = true,
+                )
+            }
+        }
+    }
+
+    fun resetAppearanceToGlobal() {
+        val id = documentId ?: return
+        viewModelScope.launch {
+            repository.setAppearanceOverride(DocumentId(id), null)
+            val prefs = preferencesStore.preferences.first()
+            val current = _uiState.value
+            if (current is UiState.Ready) {
+                _uiState.value = current.copy(
+                    appearance = ReadingAppearance.byId(prefs.globalAppearanceId),
+                    hasAppearanceOverride = false,
+                )
             }
         }
     }
@@ -928,7 +984,7 @@ class ReaderViewModel @Inject constructor(
 
     /** The live engine session for the ready state (bound to the rendering view). */
     fun sessionFor(state: UiState): AndroidxPdfSession? =
-        if (state is UiState.Ready) session else null
+        if (state is UiState.Ready) session as? AndroidxPdfSession else null
 
     fun nextPage() {
         session?.navigation()?.nextPage()
@@ -938,24 +994,76 @@ class ReaderViewModel @Inject constructor(
         session?.navigation()?.previousPage()
     }
 
-    private val _searchResultCount = MutableStateFlow(0)
-    val searchResultCount: StateFlow<Int> = _searchResultCount.asStateFlow()
+    private val _searchState = MutableStateFlow(SearchUiState())
+    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+    private var searchJob: Job? = null
 
-    fun search(query: String, onFirstHit: (Int) -> Unit) {
-        val current = session ?: return
+    fun search(query: String, onHitSelected: (SearchHit) -> Unit = {}) {
+        searchJob?.cancel()
         if (query.isBlank()) {
-            _searchResultCount.value = 0
+            _searchState.value = SearchUiState(query = query)
             return
         }
-        viewModelScope.launch {
+        val current = session ?: run {
+            _searchState.value = SearchUiState(query = query)
+            return
+        }
+        _searchState.value = _searchState.value.copy(
+            query = query,
+            isSearching = true,
+        )
+        searchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
             when (val hits = current.textSelection().search(query)) {
                 is AppResult.Ok -> {
-                    _searchResultCount.value = hits.value.size
-                    hits.value.firstOrNull()?.let { onFirstHit(it.pageIndex) }
+                    val list = hits.value
+                    val activeIdx = if (list.isNotEmpty()) 0 else -1
+                    _searchState.value = SearchUiState(
+                        query = query,
+                        hits = list,
+                        activeHitIndex = activeIdx,
+                        isSearching = false,
+                    )
+                    list.firstOrNull()?.let(onHitSelected)
                 }
-                is AppResult.Err -> _searchResultCount.value = 0
+                is AppResult.Err -> {
+                    _searchState.value = SearchUiState(
+                        query = query,
+                        hits = emptyList(),
+                        activeHitIndex = -1,
+                        isSearching = false,
+                    )
+                }
             }
         }
+    }
+
+    fun nextSearchHit(onHitSelected: (SearchHit) -> Unit = {}) {
+        val state = _searchState.value
+        if (state.hits.isEmpty()) return
+        val nextIndex = if (state.activeHitIndex < 0) 0 else (state.activeHitIndex + 1) % state.hits.size
+        _searchState.value = state.copy(activeHitIndex = nextIndex)
+        onHitSelected(state.hits[nextIndex])
+    }
+
+    fun previousSearchHit(onHitSelected: (SearchHit) -> Unit = {}) {
+        val state = _searchState.value
+        if (state.hits.isEmpty()) return
+        val prevIndex = if (state.activeHitIndex <= 0) state.hits.lastIndex else state.activeHitIndex - 1
+        _searchState.value = state.copy(activeHitIndex = prevIndex)
+        onHitSelected(state.hits[prevIndex])
+    }
+
+    fun selectSearchHit(index: Int, onHitSelected: (SearchHit) -> Unit = {}) {
+        val state = _searchState.value
+        if (index !in state.hits.indices) return
+        _searchState.value = state.copy(activeHitIndex = index)
+        onHitSelected(state.hits[index])
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        _searchState.value = SearchUiState()
     }
 
     // ---- hover-to-word ---------------------------------------------------------
@@ -1046,7 +1154,11 @@ class ReaderViewModel @Inject constructor(
                     PdfTextCleaner.normalizeForMatching(it) != PdfTextCleaner.normalizeForMatching(word)
             }
             val boundedWord = word.take(MAX_SELECTION_CHARS)
-            val boundedSentence = sentence?.take(maxOf(prefs.contextLengthChars, MAX_SENTENCE_CHARS))
+            val boundedSentence = if (prefs.contextLengthChars <= 0) {
+                null
+            } else {
+                sentence?.take(prefs.contextLengthChars)
+            }
             lastExplainInputs = Triple(boundedWord, boundedSentence, sourceContext)
 
             if (prefs.providerId == AiPreferences.PROVIDER_DISABLED) {
@@ -1066,7 +1178,7 @@ class ReaderViewModel @Inject constructor(
                 targetLanguage = prefs.responseLanguage,
                 domainHint = null,
                 providerId = prefs.providerId,
-                modelId = prefs.modelId,
+                modelId = prefs.effectiveModelIdFor(prefs.providerId),
             )
 
             if (prefs.showDataPreview && !prefs.rememberConsent) {
@@ -1115,7 +1227,7 @@ class ReaderViewModel @Inject constructor(
                         targetLanguage = normalized,
                         domainHint = null,
                         providerId = prefs.providerId,
-                        modelId = prefs.modelId,
+                        modelId = prefs.effectiveModelIdFor(prefs.providerId),
                     )
                     runExplain(req, ctx, providerName)
                 }
@@ -1251,8 +1363,12 @@ class ReaderViewModel @Inject constructor(
         append(strings.reader.sendPreviewFooter)
     }
 
+    fun isMlKitEnabled(): Boolean = languagePreferences.mlKitEnabled
+
     override fun onCleared() {
         positionSaveJob?.cancel()
+        searchJob?.cancel()
+        sessionPassword = null
         hoverOrchestrator.clearSessionCaches()
         session?.close()
         super.onCleared()
@@ -1295,6 +1411,7 @@ class ReaderViewModel @Inject constructor(
 
     companion object {
         private const val POSITION_SAVE_DEBOUNCE_MS = 800L
+        internal const val SEARCH_DEBOUNCE_MS = 250L
         const val MAX_SELECTION_CHARS = 3000
         const val MAX_SENTENCE_CHARS = 1500
     }

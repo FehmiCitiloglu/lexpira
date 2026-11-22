@@ -32,12 +32,14 @@ import com.lexpira.core.document.SearchHit
 import com.lexpira.core.document.TextSelectionProvider
 import com.lexpira.core.document.WordHit
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.hypot
 
 /**
  * [DocumentEngine] over AndroidX PDF (pdf-core + pdf-document-service, 1.0.0-beta01).
@@ -155,15 +157,21 @@ internal class AndroidxTextSelectionProvider(
                 preserveParagraphBreaks = true,
             ),
         )
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         AppResult.Err(AppError.Unknown("Text extraction failed: ${e.message}", e))
     }
 
     override suspend fun wordAt(pageIndex: Int, pageX: Float, pageY: Float): AppResult<WordHit?> = try {
-        val point = PointF(pageX, pageY)
-        val selection: PageSelection? = pdfDocument.getSelectionBounds(pageIndex, point, point)
-        val wordHit = selection?.toWordHit(pageIndex)
+        val wordHit = resolveWordWithLocalTolerance(pageX, pageY) { probeX, probeY ->
+            val point = PointF(probeX, probeY)
+            val selection: PageSelection? = pdfDocument.getSelectionBounds(pageIndex, point, point)
+            selection?.toWordHit(pageIndex)
+        }
         AppResult.Ok(wordHit)
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         AppResult.Err(AppError.Unknown("Word hit-test failed: ${e.message}", e))
     }
@@ -203,12 +211,22 @@ internal class AndroidxTextSelectionProvider(
                         charStart = start,
                         charEnd = end,
                         context = contextAround(pageText, start, end),
+                        bounds = match.bounds.map { r ->
+                            PageRect(
+                                left = r.left,
+                                top = r.top,
+                                right = r.right,
+                                bottom = r.bottom,
+                            )
+                        },
                     )
                     if (hits.size >= maxResults) break@outer
                 }
             }
             AppResult.Ok(hits)
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         AppResult.Err(AppError.Unknown("Search failed: ${e.message}", e))
     }
@@ -320,6 +338,64 @@ internal class AndroidxTextSelectionProvider(
         val to = (end + radius).coerceAtMost(text.length)
         return text.substring(from, to).trim()
     }
+}
+
+internal const val HOVER_WORD_MAX_SNAP_DISTANCE_PT = 8f
+
+private val HOVER_LOCAL_PROBE_OFFSETS: Array<Pair<Float, Float>> = arrayOf(
+    0f to 3f,
+    0f to -3f,
+    3f to 0f,
+    -3f to 0f,
+    0f to 5.5f,
+    0f to -5.5f,
+)
+
+/**
+ * Resolves the word at exact `(pageX, pageY)` first; if the stylus air-hover point sits
+ * slightly above lowercase x-height, in a kerning gap, or just off the baseline, probes a
+ * tight micro-ring and accepts only hits whose bounding box lies within [maxSnapDistancePt]
+ * of the original pointer — never guessing across margins or empty whitespace.
+ */
+internal suspend fun resolveWordWithLocalTolerance(
+    pageX: Float,
+    pageY: Float,
+    maxSnapDistancePt: Float = HOVER_WORD_MAX_SNAP_DISTANCE_PT,
+    probe: suspend (Float, Float) -> WordHit?,
+): WordHit? {
+    probe(pageX, pageY)?.let { exact ->
+        if (distanceFromPointToRect(pageX, pageY, exact.bounds) <= maxSnapDistancePt) {
+            return exact
+        }
+    }
+    var bestHit: WordHit? = null
+    var bestDistance = Float.POSITIVE_INFINITY
+    for ((dx, dy) in HOVER_LOCAL_PROBE_OFFSETS) {
+        val px = (pageX + dx).coerceAtLeast(0f)
+        val py = (pageY + dy).coerceAtLeast(0f)
+        val candidate = probe(px, py) ?: continue
+        val dist = distanceFromPointToRect(pageX, pageY, candidate.bounds)
+        if (dist <= maxSnapDistancePt && dist < bestDistance) {
+            bestDistance = dist
+            bestHit = candidate
+            if (dist <= 3.5f) break
+        }
+    }
+    return bestHit
+}
+
+internal fun distanceFromPointToRect(x: Float, y: Float, rect: PageRect): Float {
+    val dx = when {
+        x < rect.left -> rect.left - x
+        x > rect.right -> x - rect.right
+        else -> 0f
+    }
+    val dy = when {
+        y < rect.top -> rect.top - y
+        y > rect.bottom -> y - rect.bottom
+        else -> 0f
+    }
+    return hypot(dx, dy)
 }
 
 /**

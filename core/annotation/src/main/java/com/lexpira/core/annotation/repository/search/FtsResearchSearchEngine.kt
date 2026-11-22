@@ -79,6 +79,7 @@ class FtsResearchSearchEngine(
                 snippet = snippet,
                 matchRanges = ranges,
                 updatedAt = annotation.updatedAt,
+                title = annotation.title,
             )
             if (results.size >= limit) break
         }

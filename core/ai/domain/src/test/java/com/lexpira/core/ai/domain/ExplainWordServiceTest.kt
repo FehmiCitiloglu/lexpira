@@ -170,4 +170,56 @@ class ExplainWordServiceTest {
         assertEquals(15, usage.totalTokens)
         assertFalse(dao.usage.toString().contains("quantum"))
     }
+
+    @Test
+    fun `explain and summarize honor per-provider model override via effectiveModelIdFor`() = runTest {
+        val provider = FakeProvider(
+            providerId = "fake",
+            models = listOf(
+                AIModel(
+                    id = "fake-default",
+                    providerId = "fake",
+                    capabilities = listOf(
+                        CapabilityClaim(AICapability.TEXT_GENERATION, CapabilityEvidence.CONFIRMED_BY_API),
+                        CapabilityClaim(AICapability.CONTEXT_EXPLANATION, CapabilityEvidence.CONFIRMED_BY_API),
+                    ),
+                ),
+                AIModel(
+                    id = "fake-override-model",
+                    providerId = "fake",
+                    capabilities = listOf(
+                        CapabilityClaim(AICapability.TEXT_GENERATION, CapabilityEvidence.CONFIRMED_BY_API),
+                        CapabilityClaim(AICapability.CONTEXT_EXPLANATION, CapabilityEvidence.CONFIRMED_BY_API),
+                    ),
+                ),
+            ),
+        )
+        val prefs = FakePreferences(
+            AiPreferences(
+                providerId = "fake",
+                modelId = null,
+                providerModels = mapOf("fake" to "fake-override-model"),
+                cloudProcessingEnabled = true,
+                rememberConsent = true,
+            )
+        )
+        val (service, _, _) = service(prefs, provider)
+
+        val explainRes = service.explain(request.copy(modelId = null), documentId = "doc", explicitConsent = true)
+        assertTrue(explainRes is AppResult.Ok)
+        assertEquals("fake-override-model", provider.requests.last().modelId)
+
+        val summaryRes = service.summarize(
+            TextSummaryRequest(
+                selectedText = "Quantum entanglement exhibits non-local correlations across spatially separated systems.",
+                targetLanguage = "tr",
+                providerId = "fake",
+                modelId = null,
+            ),
+            documentId = "doc",
+            explicitConsent = true,
+        )
+        assertTrue(summaryRes is AppResult.Ok)
+        assertEquals("fake-override-model", provider.requests.last().modelId)
+    }
 }

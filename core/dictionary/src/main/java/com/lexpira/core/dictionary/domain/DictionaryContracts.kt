@@ -194,6 +194,7 @@ data class VocabularyCapture(
     val providerProvenance: List<LexicalProvenance>,
     val savedAt: Long,
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val partOfSpeech: PartOfSpeech? = null,
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1

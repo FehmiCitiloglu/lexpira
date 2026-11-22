@@ -226,6 +226,103 @@ class HoverWordPipelineTest {
         pipeline.dispose()
     }
 
+    @Test
+    fun `miss reprobe triggers on small nudge onto word and unpin clears stale target`() = runTest {
+        var calls = 0
+        val pipeline = HoverWordPipeline(
+            scope = this,
+            resolver = { x, _ ->
+                calls++
+                if (x >= 105f) {
+                    HoverWordResult.Candidate("target", "A target word.", x, 100f)
+                } else {
+                    HoverWordResult.None
+                }
+            },
+            gestureController = StylusGestureController(
+                hoverDwellMillis = 100L,
+                wordLookupDebounceMillis = 50L,
+            ),
+            dwellMillis = 200L,
+            movementTolerancePx = 16f,
+        )
+        pipeline.outputs.test {
+            // 1. Hover lands 6px short of the word -> resolves to None.
+            pipeline.onEvent(
+                StylusEvent(
+                    type = StylusEvent.Type.HOVER_ENTER,
+                    x = 100f,
+                    y = 100f,
+                    eventTimeMillis = 0L,
+                    toolKind = StylusToolKind.STYLUS,
+                )
+            )
+            advanceTimeBy(250L)
+            runCurrent()
+            assertEquals(1, calls)
+            assertEquals(HoverWordPipeline.Output.PopupDismissed, awaitItem())
+
+            // 2. Small 6px nudge (smaller than 16px dwell tolerance) onto the word must re-probe!
+            pipeline.onEvent(hoverMove(time = 300L, x = 106f, y = 100f))
+            advanceTimeBy(250L)
+            runCurrent()
+            assertEquals(2, calls)
+            val popup = awaitItem() as HoverWordPipeline.Output.PopupRequested
+            assertEquals("target", popup.result.word)
+
+            // 3. Pin while over card, then unpin -> stale target must clear so hovering near old pos resolves immediately.
+            pipeline.setPopupPinned(true)
+            pipeline.setPopupPinned(false)
+            pipeline.onEvent(hoverMove(time = 650L, x = 107f, y = 100f))
+            advanceTimeBy(250L)
+            runCurrent()
+            assertEquals(3, calls)
+            assertTrue(awaitItem() is HoverWordPipeline.Output.PopupRequested)
+            cancelAndIgnoreRemainingEvents()
+        }
+        pipeline.dispose()
+    }
+
+    @Test
+    fun `stale lookup that ignores cancellation cannot overwrite newer lookup`() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var calls = 0
+        val pipeline = HoverWordPipeline(
+            scope = this,
+            resolver = { x, _ ->
+                val callNum = ++calls
+                if (callNum == 1) {
+                    try {
+                        gate.await()
+                    } catch (_: kotlinx.coroutines.CancellationException) {
+                        // Simulate a buggy engine catching CancellationException and returning None.
+                        return@HoverWordPipeline HoverWordResult.None
+                    }
+                }
+                HoverWordResult.Candidate("fresh", null, x, 100f)
+            },
+            dwellMillis = 100L,
+            movementTolerancePx = 8f,
+        )
+        pipeline.outputs.test {
+            pipeline.onEvent(hoverEnter(time = 0L))
+            advanceTimeBy(100L)
+            runCurrent()
+            assertEquals(1, calls)
+
+            // Move to new word while lookup #1 is suspended; lookup #1's stale None must be ignored.
+            pipeline.onEvent(hoverMove(time = 150L, x = 200f, y = 100f))
+            advanceTimeBy(150L)
+            runCurrent()
+            assertEquals(2, calls)
+            val item = awaitItem() as HoverWordPipeline.Output.PopupRequested
+            assertEquals("fresh", item.result.word)
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+        pipeline.dispose()
+    }
+
     private fun pipeline(
         scope: TestScope,
         resolver: suspend (Float, Float) -> HoverWordResult,

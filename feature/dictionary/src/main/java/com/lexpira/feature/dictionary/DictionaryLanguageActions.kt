@@ -42,8 +42,9 @@ fun DictionaryLanguageActions(
     val uriHandler = LocalUriHandler.current
     val speech = remember(context) { LocalSpeech(context) }
     var speechMessage by remember { mutableStateOf<String?>(null) }
-    var rememberConsentChecked by remember(request, state.language) { mutableStateOf(true) }
+    var rememberConsentChecked by remember(request, state.language) { mutableStateOf(false) }
     var showTargetPicker by remember { mutableStateOf(false) }
+    var showMlKitConsentDialog by remember { mutableStateOf(false) }
     DisposableEffect(speech) { onDispose { speech.close() } }
     LaunchedEffect(request, state.language) { viewModel.reset() }
     LaunchedEffect(state.autoTranslateNonce) {
@@ -214,7 +215,7 @@ fun DictionaryLanguageActions(
                         request = request,
                         source = state.language,
                         lookup = state.lookup,
-                        rememberConsent = true,
+                        rememberConsent = false,
                         isPassage = state.isPassageSelection,
                     )
                 },
@@ -227,11 +228,15 @@ fun DictionaryLanguageActions(
             val dlLabel = SupportedLanguages.displayName(translation.offlineTargetLanguage, strings.language)
             OutlinedButton(
                 onClick = {
-                    viewModel.enableAndDownloadMlKit(
-                        request = request,
-                        source = state.language,
-                        isPassage = state.isPassageSelection,
-                    )
+                    if (translation.mlKitEnabled) {
+                        viewModel.enableAndDownloadMlKit(
+                            request = request,
+                            source = state.language,
+                            isPassage = state.isPassageSelection,
+                        )
+                    } else {
+                        showMlKitConsentDialog = true
+                    }
                 },
                 enabled = !translation.busy && !translation.downloadingMlKit,
             ) {
@@ -479,6 +484,44 @@ fun DictionaryLanguageActions(
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissPreview) { Text(strings.common.cancel) }
+            },
+        )
+    }
+
+    if (showMlKitConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showMlKitConsentDialog = false },
+            title = { Text(strings.vocabulary.googleToolsDialogTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(strings.vocabulary.googleToolsDialogBody)
+                    TextButton(
+                        onClick = {
+                            runCatching { uriHandler.openUri("https://developers.google.com/ml-kit/terms#privacy") }
+                        },
+                    ) {
+                        Text(strings.vocabulary.googlePrivacyLink)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showMlKitConsentDialog = false
+                        viewModel.enableAndDownloadMlKit(
+                            request = request,
+                            source = state.language,
+                            isPassage = state.isPassageSelection,
+                        )
+                    },
+                ) {
+                    Text(strings.vocabulary.agreeEnable)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMlKitConsentDialog = false }) {
+                    Text(strings.vocabulary.keepDisabled)
+                }
             },
         )
     }

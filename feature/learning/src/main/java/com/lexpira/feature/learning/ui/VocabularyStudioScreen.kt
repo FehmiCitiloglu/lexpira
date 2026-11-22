@@ -72,6 +72,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.designsystem.LocalAppStrings
+import com.lexpira.core.dictionary.domain.AcademicDomain
 import com.lexpira.core.dictionary.domain.VocabularyCapture
 import com.lexpira.core.learning.audio.AndroidPronunciationService
 import com.lexpira.core.learning.audio.SpeechOutcome
@@ -120,6 +122,16 @@ fun VocabularyStudioScreen(
     DisposableEffect(speech) { onDispose { speech.shutdown() } }
     var speechError by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(
+        state.settings.ttsSpeechRate,
+        state.settings.ttsPreferredVoiceEn,
+        state.settings.ttsPreferredVoiceTr,
+    ) {
+        speech.setSpeechRate(state.settings.ttsSpeechRate)
+        speech.setPreferredVoice("en", state.settings.ttsPreferredVoiceEn)
+        speech.setPreferredVoice("tr", state.settings.ttsPreferredVoiceTr)
+    }
+
     VocabularyStudioContent(
         state = state,
         filteredNotes = filteredNotes,
@@ -155,6 +167,11 @@ fun VocabularyStudioScreen(
         onPracticeNext = viewModel::nextPracticeQuestion,
         onPracticeExit = viewModel::exitPractice,
         onClearMessage = viewModel::clearMessage,
+        onFilterLanguagePair = viewModel::setLanguagePairFilter,
+        onFilterDomain = viewModel::setDomainFilter,
+        onFilterTag = viewModel::setTagFilter,
+        onToggleArchiveDeck = viewModel::toggleArchiveDeck,
+        onCreateDeckWithDomain = { title, desc, domain -> viewModel.createDeck(title, desc, domain) },
     )
 }
 
@@ -192,7 +209,14 @@ fun VocabularyStudioContent(
     onPracticeNext: () -> Unit,
     onPracticeExit: () -> Unit,
     onClearMessage: () -> Unit,
+    onFilterLanguagePair: (String?) -> Unit = {},
+    onFilterDomain: (AcademicDomain?) -> Unit = {},
+    onFilterTag: (String?) -> Unit = {},
+    onToggleArchiveDeck: (LearningDeck) -> Unit = {},
+    onCreateDeckWithDomain: ((title: String, description: String, domain: AcademicDomain?) -> Unit)? = null,
 ) {
+    val strings = LocalAppStrings.current
+    val st = strings.learning.studio
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -202,11 +226,11 @@ fun VocabularyStudioContent(
     }
 
     val navItems = listOf(
-        Triple(StudioTab.TODAY, "Today", Icons.Default.Today),
-        Triple(StudioTab.MY_VOCABULARY, "My Vocabulary", Icons.AutoMirrored.Filled.LibraryBooks),
-        Triple(StudioTab.DECKS, "Decks", Icons.Default.Folder),
-        Triple(StudioTab.PRACTICE, "Practice", Icons.Default.Quiz),
-        Triple(StudioTab.INSIGHTS, "Insights", Icons.Default.Analytics),
+        Triple(StudioTab.TODAY, st.tabToday, Icons.Default.Today),
+        Triple(StudioTab.MY_VOCABULARY, st.tabMyVocabulary, Icons.AutoMirrored.Filled.LibraryBooks),
+        Triple(StudioTab.DECKS, st.tabDecks, Icons.Default.Folder),
+        Triple(StudioTab.PRACTICE, st.tabPractice, Icons.Default.Quiz),
+        Triple(StudioTab.INSIGHTS, st.tabInsights, Icons.Default.Analytics),
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -216,19 +240,19 @@ fun VocabularyStudioContent(
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
                 TopAppBar(
-                    title = { Text("Vocabulary Studio") },
+                    title = { Text(st.studioTitle) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.common.back)
                         }
                     },
                     actions = {
                         TextButton(onClick = onOpenDictionaryPacks) {
                             Icon(Icons.Default.Translate, contentDescription = null)
-                            Text("Packs & Tools", modifier = Modifier.padding(start = 4.dp))
+                            Text(st.packsAndToolsBtn, modifier = Modifier.padding(start = 4.dp))
                         }
                         IconButton(onClick = onOpenSettingsAndExport) {
-                            Icon(Icons.Default.Settings, contentDescription = "Learning settings and Anki export")
+                            Icon(Icons.Default.Settings, contentDescription = st.settingsAndExportDesc)
                         }
                     },
                 )
@@ -284,6 +308,9 @@ fun VocabularyStudioContent(
                             onSearchQuery = onSearchQuery,
                             onFilterDeck = onFilterDeck,
                             onFilterDocument = onFilterDocument,
+                            onFilterLanguagePair = onFilterLanguagePair,
+                            onFilterDomain = onFilterDomain,
+                            onFilterTag = onFilterTag,
                             onFilterStatus = onFilterStatus,
                             onClearFilters = onClearFilters,
                             onConvertCapture = onConvertCapture,
@@ -295,8 +322,15 @@ fun VocabularyStudioContent(
                         StudioTab.DECKS -> DecksTab(
                             summaries = state.deckSummaries,
                             onReviewDeck = { deckId -> onStartReview(deckId, false) },
-                            onCreateDeck = onCreateDeck,
+                            onCreateDeck = { title, desc, domain ->
+                                if (onCreateDeckWithDomain != null) {
+                                    onCreateDeckWithDomain(title, desc, domain)
+                                } else {
+                                    onCreateDeck(title, desc)
+                                }
+                            },
                             onRenameDeck = onRenameDeck,
+                            onToggleArchiveDeck = onToggleArchiveDeck,
                             onDeleteDeck = onDeleteDeck,
                         )
                         StudioTab.PRACTICE -> PracticeTab(
@@ -330,6 +364,8 @@ private fun TodayTab(
     onOpenPractice: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val st = strings.learning.studio
     val analytics = state.analytics
     val dueNow = (analytics?.learningCardsCount ?: 0) +
         (analytics?.dueReviewCardsCount ?: 0) +
@@ -350,20 +386,16 @@ private fun TodayTab(
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("Today's Study Plan", style = MaterialTheme.typography.headlineMedium)
+                    Text(st.todayPlanTitle, style = MaterialTheme.typography.headlineMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricPill("Due for review", "$dueNow")
-                        MetricPill("New cards available", "$newAvailable")
-                        MetricPill("Reviewed today", "${analytics?.reviewsToday ?: 0}")
-                        MetricPill("Suggested session", "$suggestedTotal cards")
+                        MetricPill(st.metricDueForReview, "$dueNow")
+                        MetricPill(st.metricNewAvailable, "$newAvailable")
+                        MetricPill(st.metricReviewedToday, "${analytics?.reviewsToday ?: 0}")
+                        MetricPill(st.metricSuggestedSession, st.cardsCountValue(suggestedTotal))
                     }
 
                     Text(
-                        text = if (dueNow > 0 || newAvailable > 0) {
-                            "Offline FSRS-6 scheduling is ready. Reviews continue smoothly without internet or EVREN."
-                        } else {
-                            "You are caught up on scheduled reviews. Save words while reading PDFs or use Practice mode."
-                        },
+                        text = if (dueNow > 0 || newAvailable > 0) st.fsrsReadyMessage else st.fsrsCaughtUpMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -373,7 +405,7 @@ private fun TodayTab(
                             Button(onClick = { onStartReview(state.openSession.deckId, true) }) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                                 Text(
-                                    "Resume Session (${state.openSession.remainingCount} left)",
+                                    st.resumeSessionLeft(state.openSession.remainingCount),
                                     modifier = Modifier.padding(start = 6.dp),
                                 )
                             }
@@ -383,13 +415,13 @@ private fun TodayTab(
                             enabled = dueNow > 0 || newAvailable > 0,
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
-                            Text("Start Review", modifier = Modifier.padding(start = 6.dp))
+                            Text(st.startReviewBtn, modifier = Modifier.padding(start = 6.dp))
                         }
                         FilledTonalButton(onClick = onOpenPractice, enabled = state.notes.isNotEmpty()) {
-                            Text("Ungraded Practice")
+                            Text(st.ungradedPracticeBtn)
                         }
                         OutlinedButton(onClick = onOpenSettings) {
-                            Text("FSRS & Anki Export")
+                            Text(st.fsrsAndAnkiExportBtn)
                         }
                     }
                 }
@@ -408,17 +440,17 @@ private fun TodayTab(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Saved PDF Words Ready for Study (${state.unmigratedCaptures.size})",
+                                    text = st.savedPdfWordsReadyTitle(state.unmigratedCaptures.size),
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    text = "Convert saved captures into sense-specific FSRS study cards while preserving verbatim sentences and PDF anchors.",
+                                    text = st.savedPdfWordsReadySubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Button(onClick = onConvertAllCaptures) {
-                                Text("Convert All")
+                                Text(st.convertAllBtn)
                             }
                         }
                         HorizontalDivider()
@@ -437,7 +469,7 @@ private fun TodayTab(
                                     )
                                 }
                                 OutlinedButton(onClick = { onConvertCapture(cap) }) {
-                                    Text("Create Study Cards")
+                                    Text(st.createStudyCardsBtn)
                                 }
                             }
                         }
@@ -449,7 +481,7 @@ private fun TodayTab(
         // Quick Decks Overview
         if (state.deckSummaries.isNotEmpty()) {
             item {
-                Text("Decks", style = MaterialTheme.typography.titleLarge)
+                Text(st.tabDecks, style = MaterialTheme.typography.titleLarge)
             }
             items(state.deckSummaries.filterNot { it.deck.archived }, key = { "today-deck-${it.deck.id}" }) { summary ->
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -461,7 +493,7 @@ private fun TodayTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(summary.deck.title, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "${summary.dueNowCount} due · ${summary.newCards} new · ${summary.totalCards} cards",
+                                text = st.deckSummaryStats(summary.dueNowCount, summary.newCards, summary.totalCards),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -470,7 +502,7 @@ private fun TodayTab(
                             onClick = { onStartReview(summary.deck.id, false) },
                             enabled = summary.dueNowCount > 0 || summary.newCards > 0,
                         ) {
-                            Text("Study Deck")
+                            Text(st.studyDeckBtn)
                         }
                     }
                 }
@@ -488,6 +520,9 @@ private fun MyVocabularyTab(
     onSearchQuery: (String) -> Unit,
     onFilterDeck: (String?) -> Unit,
     onFilterDocument: (String?) -> Unit,
+    onFilterLanguagePair: (String?) -> Unit,
+    onFilterDomain: (AcademicDomain?) -> Unit,
+    onFilterTag: (String?) -> Unit,
     onFilterStatus: (LearningStatusFilter) -> Unit,
     onClearFilters: () -> Unit,
     onConvertCapture: (VocabularyCapture) -> Unit,
@@ -496,8 +531,34 @@ private fun MyVocabularyTab(
     onSpeak: (String, String) -> Unit,
     onOpenSource: (String, Int, String) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val st = strings.learning.studio
     val cardsByNote = remember(state.cards) { state.cards.groupBy { it.learningNoteId } }
     var deletingNote by remember { mutableStateOf<LearningNote?>(null) }
+
+    val documentOptions = remember(state.notes, state.documents) {
+        state.notes.mapNotNull { note ->
+            val docId = note.documentId ?: return@mapNotNull null
+            val title = state.documents[docId]?.title ?: note.documentTitleSnapshot ?: docId
+            docId to title
+        }.distinctBy { it.first }.sortedBy { it.second.lowercase(strings.locale) }
+    }
+    val languagePairOptions = remember(state.notes) {
+        state.notes.map { "${it.sourceLanguage}-${it.targetLanguage}" }.distinct().sorted()
+    }
+    val domainOptions = remember(state.notes) {
+        state.notes.mapNotNull { it.academicDomain }.distinct().sortedBy { it.ordinal }
+    }
+    val tagOptions = remember(state.notes) {
+        state.notes.flatMap { it.tags }.distinct().sorted()
+    }
+    val hasActiveFilter = state.filterDeckId != null ||
+        state.filterDocumentId != null ||
+        state.filterLanguagePair != null ||
+        state.filterDomain != null ||
+        state.filterTag != null ||
+        state.filterStatus != LearningStatusFilter.ALL ||
+        state.searchQuery.isNotBlank()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -508,29 +569,30 @@ private fun MyVocabularyTab(
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = onSearchQuery,
-                label = { Text("Search saved words, meanings, sentences, or tags") },
+                label = { Text(st.searchVocabLabel) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LearningStatusFilter.entries.forEach { st ->
+                LearningStatusFilter.entries.forEach { status ->
                     FilterChip(
-                        selected = state.filterStatus == st,
-                        onClick = { onFilterStatus(st) },
-                        label = { Text(st.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                        selected = state.filterStatus == status,
+                        onClick = { onFilterStatus(status) },
+                        label = { Text(LearningFormatters.statusFilterLabel(status, strings)) },
                     )
                 }
-                if (state.filterDeckId != null || state.filterDocumentId != null || state.filterStatus != LearningStatusFilter.ALL || state.searchQuery.isNotBlank()) {
-                    TextButton(onClick = onClearFilters) { Text("Reset filters") }
+                if (hasActiveFilter) {
+                    TextButton(onClick = onClearFilters) { Text(st.resetFiltersBtn) }
                 }
             }
+
             if (state.decks.size > 1) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
                         selected = state.filterDeckId == null,
                         onClick = { onFilterDeck(null) },
-                        label = { Text("All Decks") },
+                        label = { Text(st.allDecksChip) },
                     )
                     state.decks.filterNot { it.archived }.forEach { deck ->
                         FilterChip(
@@ -541,6 +603,89 @@ private fun MyVocabularyTab(
                     }
                 }
             }
+
+            // Document filter
+            if (documentOptions.isNotEmpty()) {
+                Text(st.filterDocumentLabel, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = state.filterDocumentId == null,
+                        onClick = { onFilterDocument(null) },
+                        label = { Text(st.allDocumentsChip) },
+                    )
+                    documentOptions.forEach { (docId, title) ->
+                        FilterChip(
+                            selected = state.filterDocumentId == docId,
+                            onClick = { onFilterDocument(if (state.filterDocumentId == docId) null else docId) },
+                            label = { Text(title.take(36)) },
+                        )
+                    }
+                }
+            }
+
+            // Language pair filter
+            if (languagePairOptions.size > 1 || state.filterLanguagePair != null) {
+                Text(st.filterLanguagePairLabel, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = state.filterLanguagePair == null,
+                        onClick = { onFilterLanguagePair(null) },
+                        label = { Text(st.allLanguagesChip) },
+                    )
+                    languagePairOptions.forEach { pair ->
+                        val parts = pair.split("-")
+                        val displayPair = if (parts.size == 2) {
+                            "${parts[0].uppercase(strings.locale)} → ${parts[1].uppercase(strings.locale)}"
+                        } else {
+                            pair.uppercase(strings.locale)
+                        }
+                        FilterChip(
+                            selected = state.filterLanguagePair == pair,
+                            onClick = { onFilterLanguagePair(if (state.filterLanguagePair == pair) null else pair) },
+                            label = { Text(displayPair) },
+                        )
+                    }
+                }
+            }
+
+            // Academic domain filter
+            if (domainOptions.isNotEmpty() || state.filterDomain != null) {
+                Text(st.filterDomainLabel, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = state.filterDomain == null,
+                        onClick = { onFilterDomain(null) },
+                        label = { Text(st.allDomainsChip) },
+                    )
+                    domainOptions.forEach { domain ->
+                        FilterChip(
+                            selected = state.filterDomain == domain,
+                            onClick = { onFilterDomain(if (state.filterDomain == domain) null else domain) },
+                            label = { Text(strings.academicDomainLabel(domain.name)) },
+                        )
+                    }
+                }
+            }
+
+            // Tag filter
+            if (tagOptions.isNotEmpty() || state.filterTag != null) {
+                Text(st.filterTagLabel, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = state.filterTag == null,
+                        onClick = { onFilterTag(null) },
+                        label = { Text(st.allTagsChip) },
+                    )
+                    tagOptions.forEach { tag ->
+                        FilterChip(
+                            selected = state.filterTag == tag,
+                            onClick = { onFilterTag(if (state.filterTag == tag) null else tag) },
+                            label = { Text("#$tag") },
+                        )
+                    }
+                }
+            }
+
             speechError?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
@@ -560,9 +705,9 @@ private fun MyVocabularyTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${cap.surfaceForm} — ${cap.contextualMeaning}", style = MaterialTheme.typography.titleSmall)
-                            Text("Saved PDF word (not yet converted into study cards)", style = MaterialTheme.typography.labelSmall)
+                            Text(st.unmigratedCaptureHint, style = MaterialTheme.typography.labelSmall)
                         }
-                        Button(onClick = { onConvertCapture(cap) }) { Text("Convert to Cards") }
+                        Button(onClick = { onConvertCapture(cap) }) { Text(st.convertToCardsBtn) }
                     }
                 }
             }
@@ -571,7 +716,7 @@ private fun MyVocabularyTab(
         if (notes.isEmpty() && state.unmigratedCaptures.isEmpty()) {
             item {
                 Text(
-                    text = "No vocabulary notes match your current filter. Highlight or hover words while reading a PDF to save them here.",
+                    text = st.noMatchingVocab,
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(top = 16.dp),
                 )
@@ -597,22 +742,22 @@ private fun MyVocabularyTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(note.surfaceForm, style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = "${note.sourceLanguage.uppercase()} → ${note.targetLanguage.uppercase()}" +
+                                text = "${note.sourceLanguage.uppercase(strings.locale)} → ${note.targetLanguage.uppercase(strings.locale)}" +
                                     (note.pronunciationMetadata.ipa?.let { " · $it" } ?: "") +
-                                    " · ${noteCards.size} card(s)",
+                                    " · ${st.cardsCountBadge(noteCards.size)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Row {
                             IconButton(onClick = { onSpeak(note.surfaceForm, note.sourceLanguage) }) {
-                                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Pronounce ${note.surfaceForm}")
+                                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = st.pronounceWordDesc(note.surfaceForm))
                             }
                             IconButton(onClick = { onEditNote(note.id) }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit ${note.surfaceForm}")
+                                Icon(Icons.Default.Edit, contentDescription = st.editWordDesc(note.surfaceForm))
                             }
                             IconButton(onClick = { deletingNote = note }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete ${note.surfaceForm}")
+                                Icon(Icons.Default.Delete, contentDescription = st.deleteWordDesc(note.surfaceForm))
                             }
                         }
                     }
@@ -628,19 +773,31 @@ private fun MyVocabularyTab(
                     }
 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AssistChip(onClick = {}, label = { Text(LearningFormatters.learningStateLabel(primaryState)) })
+                        AssistChip(onClick = {}, label = { Text(LearningFormatters.learningStateLabel(primaryState, strings)) })
                         AssistChip(
                             onClick = {},
-                            label = { Text("Last: ${LearningFormatters.formatDate(lastReviewed)}") },
+                            label = { Text(st.lastReviewedChip(LearningFormatters.formatDate(lastReviewed, strings = strings))) },
                         )
                         nextDue?.let { due ->
                             AssistChip(
                                 onClick = {},
-                                label = { Text("Next: ${LearningFormatters.formatDueSummary(due, state.nowMillis, primaryState)}") },
+                                label = { Text(st.nextDueChip(LearningFormatters.formatDueSummary(due, state.nowMillis, primaryState, strings))) },
+                            )
+                        }
+                        note.partOfSpeech?.let { pos ->
+                            AssistChip(onClick = {}, label = { Text(strings.partOfSpeechLabel(pos.name)) })
+                        }
+                        note.academicDomain?.let { dom ->
+                            AssistChip(
+                                onClick = { onFilterDomain(if (state.filterDomain == dom) null else dom) },
+                                label = { Text(strings.academicDomainLabel(dom.name)) },
                             )
                         }
                         note.tags.take(4).forEach { tag ->
-                            AssistChip(onClick = {}, label = { Text("#$tag") })
+                            AssistChip(
+                                onClick = { onFilterTag(if (state.filterTag == tag) null else tag) },
+                                label = { Text("#$tag") },
+                            )
                         }
                     }
 
@@ -651,11 +808,14 @@ private fun MyVocabularyTab(
                     ) {
                         Text(
                             text = if (docAvailable) {
-                                "${doc.title} · Page ${note.pageIndex + 1}"
+                                st.sourceDocPageLabel(doc.title, note.pageIndex + 1)
                             } else if (note.documentId != null) {
-                                "Source document unavailable (${note.documentTitleSnapshot ?: "PDF removed"}) · p. ${note.pageIndex + 1}"
+                                st.sourceDocUnavailableLabel(
+                                    note.documentTitleSnapshot ?: st.sourceDocRemovedFallback,
+                                    note.pageIndex + 1,
+                                )
                             } else {
-                                "Manual / imported note"
+                                st.manualOrImportedNote
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -673,7 +833,7 @@ private fun MyVocabularyTab(
                                 enabled = docAvailable,
                             ) {
                                 Icon(Icons.Default.MenuBook, contentDescription = null)
-                                Text("Open Source", modifier = Modifier.padding(start = 4.dp))
+                                Text(st.openSourceBtn, modifier = Modifier.padding(start = 4.dp))
                             }
                         }
                     }
@@ -685,12 +845,12 @@ private fun MyVocabularyTab(
     deletingNote?.let { note ->
         AlertDialog(
             onDismissRequest = { deletingNote = null },
-            title = { Text("Delete Learning Note?") },
-            text = { Text("Delete '${note.surfaceForm}' and its derived study cards? Your original PDF document is unaffected.") },
+            title = { Text(st.deleteNoteDialogTitle) },
+            text = { Text(st.deleteNoteDialogBody(note.surfaceForm)) },
             confirmButton = {
-                TextButton(onClick = { onDeleteNote(note.id); deletingNote = null }) { Text("Delete") }
+                TextButton(onClick = { onDeleteNote(note.id); deletingNote = null }) { Text(strings.common.delete) }
             },
-            dismissButton = { TextButton(onClick = { deletingNote = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deletingNote = null }) { Text(strings.common.cancel) } },
         )
     }
 }
@@ -700,13 +860,17 @@ private fun MyVocabularyTab(
 private fun DecksTab(
     summaries: List<DeckSummary>,
     onReviewDeck: (String) -> Unit,
-    onCreateDeck: (String, String) -> Unit,
+    onCreateDeck: (String, String, AcademicDomain?) -> Unit,
     onRenameDeck: (LearningDeck, String) -> Unit,
+    onToggleArchiveDeck: (LearningDeck) -> Unit,
     onDeleteDeck: (String) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val st = strings.learning.studio
     var showCreate by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf("") }
     var newDesc by remember { mutableStateOf("") }
+    var newDomain by remember { mutableStateOf<AcademicDomain?>(null) }
     var renaming by remember { mutableStateOf<LearningDeck?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<LearningDeck?>(null) }
@@ -722,10 +886,10 @@ private fun DecksTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Study Decks (${summaries.size})", style = MaterialTheme.typography.headlineSmall)
+                Text(st.studyDecksTitle(summaries.size), style = MaterialTheme.typography.headlineSmall)
                 Button(onClick = { showCreate = true }) {
                     Icon(Icons.Default.Add, contentDescription = null)
-                    Text("New Deck", modifier = Modifier.padding(start = 6.dp))
+                    Text(st.newDeckBtn, modifier = Modifier.padding(start = 6.dp))
                 }
             }
         }
@@ -746,26 +910,35 @@ private fun DecksTab(
                         }
                         Button(
                             onClick = { onReviewDeck(summary.deck.id) },
-                            enabled = summary.dueNowCount > 0 || summary.newCards > 0,
+                            enabled = !summary.deck.archived && (summary.dueNowCount > 0 || summary.newCards > 0),
                         ) {
-                            Text("Review")
+                            Text(st.reviewBtn)
                         }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AssistChip(onClick = {}, label = { Text("${summary.totalCards} cards") })
-                        AssistChip(onClick = {}, label = { Text("${summary.dueNowCount} due") })
-                        AssistChip(onClick = {}, label = { Text("${summary.newCards} new") })
+                        AssistChip(onClick = {}, label = { Text(st.deckCardsChip(summary.totalCards)) })
+                        AssistChip(onClick = {}, label = { Text(st.deckDueChip(summary.dueNowCount)) })
+                        AssistChip(onClick = {}, label = { Text(st.deckNewChip(summary.newCards)) })
                         if (summary.suspendedCards > 0) {
-                            AssistChip(onClick = {}, label = { Text("${summary.suspendedCards} suspended") })
+                            AssistChip(onClick = {}, label = { Text(st.deckSuspendedChip(summary.suspendedCards)) })
+                        }
+                        summary.deck.academicDomain?.let { dom ->
+                            AssistChip(onClick = {}, label = { Text(strings.academicDomainLabel(dom.name)) })
+                        }
+                        if (summary.deck.archived) {
+                            AssistChip(onClick = {}, label = { Text(st.deckArchivedChip) })
                         }
                     }
                     if (!summary.deck.isDefault) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { renaming = summary.deck; renameText = summary.deck.title }) {
-                                Text("Rename")
+                                Text(st.renameDeckBtn)
+                            }
+                            TextButton(onClick = { onToggleArchiveDeck(summary.deck) }) {
+                                Text(if (summary.deck.archived) st.unarchiveDeckBtn else st.archiveDeckBtn)
                             }
                             TextButton(onClick = { deleting = summary.deck }) {
-                                Text("Delete Deck (Keep Notes)")
+                                Text(st.deleteDeckKeepNotesBtn)
                             }
                         }
                     }
@@ -777,44 +950,65 @@ private fun DecksTab(
     if (showCreate) {
         AlertDialog(
             onDismissRequest = { showCreate = false },
-            title = { Text("Create Study Deck") },
+            title = { Text(st.createDeckDialogTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = newTitle, onValueChange = { newTitle = it }, label = { Text("Deck title") }, singleLine = true)
-                    OutlinedTextField(value = newDesc, onValueChange = { newDesc = it }, label = { Text("Description (optional)") })
+                    OutlinedTextField(value = newTitle, onValueChange = { newTitle = it }, label = { Text(st.deckTitleLabel) }, singleLine = true)
+                    OutlinedTextField(value = newDesc, onValueChange = { newDesc = it }, label = { Text(st.deckDescriptionLabel) })
+                    Text(strings.learning.editor.academicDomainHeading, style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(
+                            selected = newDomain == null,
+                            onClick = { newDomain = null },
+                            label = { Text(strings.learning.editor.unassignedChip) },
+                        )
+                        AcademicDomain.entries.take(6).forEach { dom ->
+                            FilterChip(
+                                selected = newDomain == dom,
+                                onClick = { newDomain = dom },
+                                label = { Text(strings.academicDomainLabel(dom.name)) },
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
-                    onClick = { onCreateDeck(newTitle, newDesc); newTitle = ""; newDesc = ""; showCreate = false },
+                    onClick = {
+                        onCreateDeck(newTitle, newDesc, newDomain)
+                        newTitle = ""
+                        newDesc = ""
+                        newDomain = null
+                        showCreate = false
+                    },
                     enabled = newTitle.isNotBlank(),
-                ) { Text("Create") }
+                ) { Text(st.createBtn) }
             },
-            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { showCreate = false }) { Text(strings.common.cancel) } },
         )
     }
 
     renaming?.let { deck ->
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text("Rename Deck") },
-            text = { OutlinedTextField(value = renameText, onValueChange = { renameText = it }, label = { Text("New title") }, singleLine = true) },
+            title = { Text(st.renameDeckDialogTitle) },
+            text = { OutlinedTextField(value = renameText, onValueChange = { renameText = it }, label = { Text(st.newTitleLabel) }, singleLine = true) },
             confirmButton = {
-                Button(onClick = { onRenameDeck(deck, renameText); renaming = null }, enabled = renameText.isNotBlank()) { Text("Save") }
+                Button(onClick = { onRenameDeck(deck, renameText); renaming = null }, enabled = renameText.isNotBlank()) { Text(strings.common.save) }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text(strings.common.cancel) } },
         )
     }
 
     deleting?.let { deck ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete Deck '${deck.title}'?") },
-            text = { Text("Deleting this deck will NOT delete your vocabulary notes or review history. All cards in this deck will be moved safely to Academic Vocabulary.") },
+            title = { Text(st.deleteDeckDialogTitle(deck.title)) },
+            text = { Text(st.deleteDeckDialogBody) },
             confirmButton = {
-                TextButton(onClick = { onDeleteDeck(deck.id); deleting = null }) { Text("Delete Deck") }
+                TextButton(onClick = { onDeleteDeck(deck.id); deleting = null }) { Text(st.deleteDeckConfirmBtn) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(strings.common.cancel) } },
         )
     }
 }
@@ -833,6 +1027,9 @@ private fun PracticeTab(
     onExit: () -> Unit,
     onSpeak: (String, String) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val st = strings.learning.studio
+
     if (practice.mode == null) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -840,14 +1037,14 @@ private fun PracticeTab(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text("Active Practice Modes", style = MaterialTheme.typography.headlineSmall)
+                Text(st.activePracticeTitle, style = MaterialTheme.typography.headlineSmall)
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) {
                     Text(
-                        text = "Practice exercises are completely separate from FSRS scheduled reviews — practicing here never alters your spaced-repetition intervals.",
+                        text = st.practiceIsolationBanner,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(12.dp),
                     )
@@ -861,15 +1058,15 @@ private fun PracticeTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(LearningFormatters.practiceModeTitle(mode), style = MaterialTheme.typography.titleMedium)
+                            Text(LearningFormatters.practiceModeTitle(mode, strings), style = MaterialTheme.typography.titleMedium)
                             Text(
-                                LearningFormatters.practiceModeDescription(mode),
+                                LearningFormatters.practiceModeDescription(mode, strings),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Button(onClick = { onStartPractice(mode) }) { Text("Start") }
+                        Button(onClick = { onStartPractice(mode) }) { Text(st.startBtn) }
                     }
                 }
             }
@@ -883,9 +1080,9 @@ private fun PracticeTab(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Practice Complete", style = MaterialTheme.typography.headlineMedium)
-            Text("Score: ${practice.correctCount} / ${practice.completedCount} (Ungraded — FSRS schedule unchanged)")
-            Button(onClick = onExit) { Text("Back to Practice Modes") }
+            Text(st.practiceCompleteTitle, style = MaterialTheme.typography.headlineMedium)
+            Text(st.practiceScoreSummary(practice.correctCount, practice.completedCount))
+            Button(onClick = onExit) { Text(st.backToPracticeModesBtn) }
         }
         return
     }
@@ -903,17 +1100,21 @@ private fun PracticeTab(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "${LearningFormatters.practiceModeTitle(practice.mode)} · ${practice.currentIndex + 1}/${practice.questions.size}",
+                    "${LearningFormatters.practiceModeTitle(practice.mode, strings)} · ${practice.currentIndex + 1}/${practice.questions.size}",
                     style = MaterialTheme.typography.titleMedium,
                 )
-                TextButton(onClick = onExit) { Text("Exit Practice") }
+                TextButton(onClick = onExit) { Text(st.exitPracticeBtn) }
             }
         }
 
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(q.promptTitle, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        LearningFormatters.practiceModeTitle(practice.mode, strings),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                     Text(q.promptBody, style = MaterialTheme.typography.headlineSmall)
                     q.contextSentence?.let {
                         Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -921,7 +1122,7 @@ private fun PracticeTab(
                     if (q.requiresAudio) {
                         FilledTonalButton(onClick = { onSpeak(q.note.surfaceForm, q.note.sourceLanguage) }) {
                             Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
-                            Text("Play Spoken Word", modifier = Modifier.padding(start = 6.dp))
+                            Text(st.playSpokenWordBtn, modifier = Modifier.padding(start = 6.dp))
                         }
                     }
                 }
@@ -958,9 +1159,9 @@ private fun PracticeTab(
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Explanation", style = MaterialTheme.typography.titleSmall)
+                            Text(st.explanationHeading, style = MaterialTheme.typography.titleSmall)
                             Text(q.explanation, style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = onNext) { Text("Next Question") }
+                            Button(onClick = onNext) { Text(st.nextQuestionBtn) }
                         }
                     }
                 }
@@ -971,7 +1172,7 @@ private fun PracticeTab(
                     OutlinedTextField(
                         value = practice.typedResponse,
                         onValueChange = onTypedChange,
-                        label = { Text("Your answer") },
+                        label = { Text(st.yourAnswerLabel) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !practice.revealed,
@@ -983,22 +1184,25 @@ private fun PracticeTab(
                         onClick = { if (q.requiresHandwriting) onReveal() else onCheckTyped() },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (q.requiresHandwriting) "Reveal Answer" else "Check Answer")
+                        Text(if (q.requiresHandwriting) st.revealAnswerBtn else st.checkAnswerBtn)
                     }
                 } else {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Expected Answer: ${q.expectedAnswer}", style = MaterialTheme.typography.titleMedium)
+                            Text(st.expectedAnswerLabel(q.expectedAnswer), style = MaterialTheme.typography.titleMedium)
                             practice.evaluation?.let { eval ->
                                 Text(
-                                    "Detected: ${eval.matchKind.name.replace('_', ' ')} — ${eval.matchingRuleExplanation}",
+                                    st.detectedMatchLabel(
+                                        LearningFormatters.matchKindLabel(eval.matchKind, strings),
+                                        eval.matchingRuleExplanation,
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                             Text(q.explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(onClick = { onSelfConfirm(false) }) { Text("Needs More Practice") }
-                                Button(onClick = { onSelfConfirm(true) }) { Text("I Got It Right") }
+                                OutlinedButton(onClick = { onSelfConfirm(false) }) { Text(st.needsMorePracticeBtn) }
+                                Button(onClick = { onSelfConfirm(true) }) { Text(st.gotItRightBtn) }
                             }
                         }
                     }
@@ -1011,6 +1215,8 @@ private fun PracticeTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InsightsTab(state: VocabularyStudioUiState) {
+    val strings = LocalAppStrings.current
+    val st = strings.learning.studio
     val snap = state.analytics
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1023,9 +1229,9 @@ private fun InsightsTab(state: VocabularyStudioUiState) {
         }
 
         item {
-            Text("Learning Insights", style = MaterialTheme.typography.headlineSmall)
+            Text(st.insightsTitle, style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Inventory counts, observed review outcomes, and FSRS model estimates are reported separately so saved words are never mistaken for measured mastery.",
+                text = st.insightsDisclaimer,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1034,14 +1240,14 @@ private fun InsightsTab(state: VocabularyStudioUiState) {
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("1. Vocabulary Inventory", style = MaterialTheme.typography.titleMedium)
+                    Text(st.insightsInventorySection, style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricPill("Learning notes", "${snap.totalLearningNotes}")
-                        MetricPill("Active cards", "${snap.totalActiveCards}")
-                        MetricPill("New", "${snap.newCardsCount}")
-                        MetricPill("Learning / Relearn", "${snap.learningCardsCount + snap.relearningCardsCount}")
-                        MetricPill("Due review", "${snap.dueReviewCardsCount}")
-                        MetricPill("Suspended", "${snap.totalSuspendedCards}")
+                        MetricPill(st.metricLearningNotes, "${snap.totalLearningNotes}")
+                        MetricPill(st.metricActiveCards, "${snap.totalActiveCards}")
+                        MetricPill(st.metricNew, "${snap.newCardsCount}")
+                        MetricPill(st.metricLearningRelearn, "${snap.learningCardsCount + snap.relearningCardsCount}")
+                        MetricPill(st.metricDueReview, "${snap.dueReviewCardsCount}")
+                        MetricPill(st.metricSuspended, "${snap.totalSuspendedCards}")
                     }
                 }
             }
@@ -1050,22 +1256,27 @@ private fun InsightsTab(state: VocabularyStudioUiState) {
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("2. Observed Review Outcomes", style = MaterialTheme.typography.titleMedium)
+                    Text(st.insightsOutcomesSection, style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricPill("Completed reviews", "${snap.totalCompletedReviews}")
-                        MetricPill("Today", "${snap.reviewsToday}")
+                        MetricPill(st.metricCompletedReviews, "${snap.totalCompletedReviews}")
+                        MetricPill(st.metricToday, "${snap.reviewsToday}")
                         MetricPill(
-                            "Observed recall rate",
-                            snap.observedRecallSuccessRate?.let { "${"%.1f".format(it * 100)}%" } ?: "—",
+                            st.metricObservedRecallRate,
+                            snap.observedRecallSuccessRate?.let { String.format(strings.locale, "%.1f%%", it * 100) } ?: "—",
                         )
                     }
                     Text(
-                        text = "Grade distribution — Again: ${snap.gradeDistribution[RecallGrade.AGAIN] ?: 0} · Hard: ${snap.gradeDistribution[RecallGrade.HARD] ?: 0} · Good: ${snap.gradeDistribution[RecallGrade.GOOD] ?: 0} · Easy: ${snap.gradeDistribution[RecallGrade.EASY] ?: 0}",
+                        text = st.gradeDistributionLine(
+                            snap.gradeDistribution[RecallGrade.AGAIN] ?: 0,
+                            snap.gradeDistribution[RecallGrade.HARD] ?: 0,
+                            snap.gradeDistribution[RecallGrade.GOOD] ?: 0,
+                            snap.gradeDistribution[RecallGrade.EASY] ?: 0,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (snap.isSampleSizeLimited) {
                         Text(
-                            text = "Note: Fewer than 20 completed reviews recorded; recall statistics remain preliminary.",
+                            text = st.sampleSizeWarning,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1077,15 +1288,36 @@ private fun InsightsTab(state: VocabularyStudioUiState) {
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("3. FSRS-6 Model Estimate (Not a Direct Test Score)", style = MaterialTheme.typography.titleMedium)
+                    Text(st.insightsModelEstimateSection, style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = snap.meanEstimatedRetrievability?.let {
-                            "Mean estimated retrievability R(t, S): ${"%.1f".format(it * 100)}% across ${snap.reviewedActiveCardsCount} reviewed active card(s)."
-                        } ?: "Complete graded reviews to compute FSRS retrievability estimates.",
+                            st.retrievabilityEstimateLine(
+                                String.format(strings.locale, "%.1f%%", it * 100),
+                                snap.reviewedActiveCardsCount,
+                            )
+                        } ?: st.retrievabilityEmptyHint,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     HorizontalDivider()
-                    Text("Separate Practice Activity: ${snap.totalPracticeAttempts} ungraded attempt(s)", style = MaterialTheme.typography.bodySmall)
+                    Text(st.separatePracticeActivityLine(snap.totalPracticeAttempts), style = MaterialTheme.typography.bodySmall)
+                    if (snap.practiceAttemptsByMode.isNotEmpty()) {
+                        Text(
+                            text = st.practiceByModeHeading,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        snap.practiceAttemptsByMode.entries
+                            .sortedByDescending { it.value }
+                            .forEach { (mode, count) ->
+                                Text(
+                                    text = st.practiceModeCountLine(
+                                        LearningFormatters.practiceModeTitle(mode, strings),
+                                        count,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                    }
                 }
             }
         }
@@ -1093,7 +1325,7 @@ private fun InsightsTab(state: VocabularyStudioUiState) {
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("4. Upcoming 14-Day Workload", style = MaterialTheme.typography.titleMedium)
+                    Text(st.insightsWorkloadSection, style = MaterialTheme.typography.titleMedium)
                     val maxDue = (snap.upcomingWorkload14Days.maxOfOrNull { it.dueCardsCount } ?: 1).coerceAtLeast(1)
                     snap.upcomingWorkload14Days.forEach { pt ->
                         Row(
@@ -1117,12 +1349,45 @@ private fun InsightsTab(state: VocabularyStudioUiState) {
             item {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("5. Most Difficult & Frequent-Lapse Cards", style = MaterialTheme.typography.titleMedium)
-                        snap.hardestCards.take(5).forEach { c ->
+                        Text(st.insightsDifficultSection, style = MaterialTheme.typography.titleMedium)
+                        if (snap.hardestCards.isNotEmpty()) {
                             Text(
-                                text = "• ${c.word} (${c.contextualMeaning}) — D=${"%.2f".format(c.difficulty)}, S=${"%.1f".format(c.stability)}d, lapses=${c.lapseCount}",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = st.hardestCardsHeading,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
                             )
+                            snap.hardestCards.take(5).forEach { c ->
+                                Text(
+                                    text = st.difficultCardLine(
+                                        c.word,
+                                        c.contextualMeaning,
+                                        String.format(strings.locale, "%.2f", c.difficulty),
+                                        String.format(strings.locale, "%.1f", c.stability),
+                                        c.lapseCount,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        if (snap.frequentLapseCards.isNotEmpty()) {
+                            if (snap.hardestCards.isNotEmpty()) HorizontalDivider()
+                            Text(
+                                text = st.frequentLapsesHeading,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            snap.frequentLapseCards.take(5).forEach { c ->
+                                Text(
+                                    text = st.difficultCardLine(
+                                        c.word,
+                                        c.contextualMeaning,
+                                        String.format(strings.locale, "%.2f", c.difficulty),
+                                        String.format(strings.locale, "%.1f", c.stability),
+                                        c.lapseCount,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                 }
@@ -1133,13 +1398,18 @@ private fun InsightsTab(state: VocabularyStudioUiState) {
             item {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("6. Vocabulary by Source Document & Domain", style = MaterialTheme.typography.titleMedium)
+                        Text(st.insightsBreakdownSection, style = MaterialTheme.typography.titleMedium)
                         snap.notesByDocument.entries.sortedByDescending { it.value }.take(6).forEach { (doc, count) ->
-                            Text("• $doc: $count note(s)", style = MaterialTheme.typography.bodySmall)
+                            Text(st.docNoteCountLine(doc, count), style = MaterialTheme.typography.bodySmall)
                         }
-                        HorizontalDivider()
+                        if (snap.notesByDocument.isNotEmpty() && snap.notesByDomain.isNotEmpty()) {
+                            HorizontalDivider()
+                        }
                         snap.notesByDomain.entries.sortedByDescending { it.value }.forEach { (domain, count) ->
-                            Text("• ${domain.lowercase().replace('_', ' ')}: $count note(s)", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                st.domainNoteCountLine(strings.academicDomainLabel(domain), count),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     }
                 }

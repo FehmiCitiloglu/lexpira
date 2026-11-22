@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -40,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,10 +56,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.designsystem.LocalAppStrings
+import com.lexpira.core.learning.audio.AndroidPronunciationService
+import com.lexpira.core.learning.audio.SpeechStatus
 import com.lexpira.core.learning.domain.ExportFormat
 import com.lexpira.core.learning.interoperability.anki.AnkiTextExporter
 import com.lexpira.core.learning.interoperability.backup.RestoreConflictPolicy
 import com.lexpira.core.learning.scheduler.ReviewOrder
+import com.lexpira.feature.learning.LearningFormatters
 import com.lexpira.feature.learning.VocabularyStudioViewModel
 import kotlin.math.roundToInt
 
@@ -67,16 +73,33 @@ fun LearningSettingsAndExportScreen(
     onBack: () -> Unit,
     viewModel: VocabularyStudioViewModel = hiltViewModel(),
 ) {
+    val strings = LocalAppStrings.current
+    val st = strings.learning.settings
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var showAdvancedFsrs by remember { mutableStateOf(false) }
     var showAnkiGuide by remember { mutableStateOf(false) }
     var notificationPermissionDeniedNote by remember { mutableStateOf(false) }
+    var pendingReplaceAllJson by remember { mutableStateOf<String?>(null) }
+
+    val speech = remember(context) { AndroidPronunciationService(context) }
+    val speechStatus by speech.status.collectAsState()
+    DisposableEffect(speech) { onDispose { speech.shutdown() } }
+
+    val enVoices = remember(speechStatus) {
+        if (speechStatus == SpeechStatus.READY) speech.availableVoices("en", offlineOnly = true) else emptyList()
+    }
+    val trVoices = remember(speechStatus) {
+        if (speechStatus == SpeechStatus.READY) speech.availableVoices("tr", offlineOnly = true) else emptyList()
+    }
 
     val defaultPreset = state.presets.firstOrNull { it.isDefault } ?: state.presets.firstOrNull()
     var retentionSlider by remember(defaultPreset?.configuration?.desiredRetention) {
         mutableFloatStateOf((defaultPreset?.configuration?.desiredRetention ?: 0.90).toFloat())
+    }
+    var ttsRateSlider by remember(state.settings.ttsSpeechRate) {
+        mutableFloatStateOf(state.settings.ttsSpeechRate)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -143,10 +166,10 @@ fun LearningSettingsAndExportScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("Learning Settings, Anki & Backup") },
+                title = { Text(st.settingsExportTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.common.back)
                     }
                 },
             )
@@ -161,14 +184,17 @@ fun LearningSettingsAndExportScreen(
             item {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Spaced Repetition (FSRS-6)", style = MaterialTheme.typography.titleLarge)
+                        Text(st.fsrsSectionTitle, style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "Pinned algorithm: ${defaultPreset?.configuration?.schedulerVersion?.id ?: "FSRS-6.1.0"} · Parameters: ${defaultPreset?.configuration?.parametersVersion ?: "fsrs-6.1.0-default"}",
+                            text = st.fsrsPinnedInfo(
+                                defaultPreset?.configuration?.schedulerVersion?.id ?: "FSRS-6.1.0",
+                                defaultPreset?.configuration?.parametersVersion ?: "fsrs-6.1.0-default",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = "Desired retention: ${(retentionSlider * 100).roundToInt()}% (recommended default: 90%)",
+                            text = st.desiredRetentionLabel((retentionSlider * 100).roundToInt()),
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Slider(
@@ -187,8 +213,8 @@ fun LearningSettingsAndExportScreen(
                         )
 
                         SettingSwitchRow(
-                            title = "Bury new sibling cards until next study day",
-                            subtitle = "Prevents showing multiple cards from the same learning note back-to-back.",
+                            title = st.buryNewSiblingsTitle,
+                            subtitle = st.buryNewSiblingsSubtitle,
                             checked = defaultPreset?.configuration?.buryNewSiblings ?: true,
                             onCheckedChange = { enabled ->
                                 defaultPreset?.let { preset ->
@@ -199,8 +225,8 @@ fun LearningSettingsAndExportScreen(
                             },
                         )
                         SettingSwitchRow(
-                            title = "Bury review sibling cards until next study day",
-                            subtitle = "Reduces answer spoilers between recognition, cloze, and reverse cards.",
+                            title = st.buryReviewSiblingsTitle,
+                            subtitle = st.buryReviewSiblingsSubtitle,
                             checked = defaultPreset?.configuration?.buryReviewSiblings ?: true,
                             onCheckedChange = { enabled ->
                                 defaultPreset?.let { preset ->
@@ -211,16 +237,16 @@ fun LearningSettingsAndExportScreen(
                             },
                         )
                         SettingSwitchRow(
-                            title = "S Pen stylus-only writing on Study Pad",
-                            subtitle = "Fingers scroll the card while S Pen writes on the handwriting answer pad.",
+                            title = st.spenStylusOnlyTitle,
+                            subtitle = st.spenStylusOnlySubtitle,
                             checked = state.settings.spenStylusOnlyDefault,
                             onCheckedChange = { enabled ->
                                 viewModel.updateLearningSettings { it.copy(spenStylusOnlyDefault = enabled) }
                             },
                         )
                         SettingSwitchRow(
-                            title = "Offline-only study mode",
-                            subtitle = "Blocks all optional EVREN / remote AI card assistance during study.",
+                            title = st.offlineStudyModeTitle,
+                            subtitle = st.offlineStudyModeSubtitle,
                             checked = state.settings.offlineOnlyStudyMode,
                             onCheckedChange = { enabled ->
                                 viewModel.updateLearningSettings { it.copy(offlineOnlyStudyMode = enabled) }
@@ -230,13 +256,13 @@ fun LearningSettingsAndExportScreen(
                         // Collapsible Advanced FSRS Settings
                         TextButton(onClick = { showAdvancedFsrs = !showAdvancedFsrs }) {
                             Icon(if (showAdvancedFsrs) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
-                            Text(if (showAdvancedFsrs) "Hide Advanced FSRS & Template Options" else "Show Advanced FSRS & Template Options")
+                            Text(if (showAdvancedFsrs) st.hideAdvancedFsrsBtn else st.showAdvancedFsrsBtn)
                         }
 
                         if (showAdvancedFsrs && defaultPreset != null) {
                             HorizontalDivider()
                             val cfg = defaultPreset.configuration
-                            Text("Daily new cards limit: ${cfg.newCardsPerDay}", style = MaterialTheme.typography.labelLarge)
+                            Text(st.dailyNewLimitLabel(cfg.newCardsPerDay), style = MaterialTheme.typography.labelLarge)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(10, 20, 30, 50).forEach { limit ->
                                     FilterChip(
@@ -244,11 +270,11 @@ fun LearningSettingsAndExportScreen(
                                         onClick = {
                                             viewModel.savePreset(defaultPreset.copy(configuration = cfg.copy(newCardsPerDay = limit)))
                                         },
-                                        label = { Text("$limit / day") },
+                                        label = { Text(st.perDayChip(limit)) },
                                     )
                                 }
                             }
-                            Text("Maximum reviews/day: ${cfg.maxReviewsPerDay}", style = MaterialTheme.typography.labelLarge)
+                            Text(st.maxReviewsLimitLabel(cfg.maxReviewsPerDay), style = MaterialTheme.typography.labelLarge)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(50, 100, 200, 400).forEach { limit ->
                                     FilterChip(
@@ -256,11 +282,11 @@ fun LearningSettingsAndExportScreen(
                                         onClick = {
                                             viewModel.savePreset(defaultPreset.copy(configuration = cfg.copy(maxReviewsPerDay = limit)))
                                         },
-                                        label = { Text("$limit / day") },
+                                        label = { Text(st.perDayChip(limit)) },
                                     )
                                 }
                             }
-                            Text("Review ordering", style = MaterialTheme.typography.labelLarge)
+                            Text(st.reviewOrderingHeading, style = MaterialTheme.typography.labelLarge)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ReviewOrder.entries.forEach { order ->
                                     FilterChip(
@@ -268,25 +294,103 @@ fun LearningSettingsAndExportScreen(
                                         onClick = {
                                             viewModel.savePreset(defaultPreset.copy(configuration = cfg.copy(reviewOrder = order)))
                                         },
-                                        label = { Text(order.name.lowercase().replace('_', ' ')) },
+                                        label = { Text(LearningFormatters.reviewOrderLabel(order, strings)) },
                                     )
                                 }
                             }
                             Text(
-                                text = "Learning steps: ${cfg.learningStepsSeconds.joinToString { "${it / 60}m" }} · Relearning: ${cfg.relearningStepsSeconds.joinToString { "${it / 60}m" }} · Max interval: ${cfg.maximumIntervalDays}d · Study day rollover: ${cfg.dayStartHour}:00 local",
+                                text = st.fsrsStepsSummary(
+                                    cfg.learningStepsSeconds.joinToString { strings.learning.common.intervalMinutes(it / 60L) },
+                                    cfg.relearningStepsSeconds.joinToString { strings.learning.common.intervalMinutes(it / 60L) },
+                                    cfg.maximumIntervalDays,
+                                    cfg.dayStartHour,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
 
                             HorizontalDivider()
-                            Text("Enabled Card Templates (for new vocabulary)", style = MaterialTheme.typography.titleSmall)
+                            Text(st.enabledTemplatesHeading, style = MaterialTheme.typography.titleSmall)
                             state.templates.forEach { tpl ->
                                 SettingSwitchRow(
-                                    title = tpl.name,
-                                    subtitle = tpl.cardType.name.lowercase().replace('_', ' '),
+                                    title = LearningFormatters.cardTypeLabel(tpl.cardType, strings),
+                                    subtitle = tpl.name,
                                     checked = tpl.enabled,
                                     onCheckedChange = { enabled -> viewModel.setTemplateEnabled(tpl.id, enabled) },
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Offline Pronunciation (TTS)
+            item {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(st.ttsSectionTitle, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = st.ttsSpeechRateLabel(String.format(strings.locale, "%.2f", ttsRateSlider)),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Slider(
+                            value = ttsRateSlider,
+                            onValueChange = { ttsRateSlider = it },
+                            onValueChangeFinished = {
+                                val snapped = ((ttsRateSlider * 20f).roundToInt() / 20f)
+                                    .coerceIn(AndroidPronunciationService.MIN_SPEECH_RATE, AndroidPronunciationService.MAX_SPEECH_RATE)
+                                ttsRateSlider = snapped
+                                viewModel.updateLearningSettings { it.copy(ttsSpeechRate = snapped) }
+                            },
+                            valueRange = AndroidPronunciationService.MIN_SPEECH_RATE..AndroidPronunciationService.MAX_SPEECH_RATE,
+                            steps = 19,
+                        )
+
+                        Text(st.ttsVoiceEnLabel, style = MaterialTheme.typography.labelLarge)
+                        if (enVoices.isEmpty()) {
+                            Text(
+                                text = st.ttsNoOfflineVoices,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = state.settings.ttsPreferredVoiceEn == null,
+                                    onClick = { viewModel.updateLearningSettings { it.copy(ttsPreferredVoiceEn = null) } },
+                                    label = { Text(st.ttsVoiceDefault) },
+                                )
+                                enVoices.forEach { voice ->
+                                    FilterChip(
+                                        selected = state.settings.ttsPreferredVoiceEn == voice.id,
+                                        onClick = { viewModel.updateLearningSettings { it.copy(ttsPreferredVoiceEn = voice.id) } },
+                                        label = { Text(voice.displayName) },
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(st.ttsVoiceTrLabel, style = MaterialTheme.typography.labelLarge)
+                        if (trVoices.isEmpty()) {
+                            Text(
+                                text = st.ttsNoOfflineVoices,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = state.settings.ttsPreferredVoiceTr == null,
+                                    onClick = { viewModel.updateLearningSettings { it.copy(ttsPreferredVoiceTr = null) } },
+                                    label = { Text(st.ttsVoiceDefault) },
+                                )
+                                trVoices.forEach { voice ->
+                                    FilterChip(
+                                        selected = state.settings.ttsPreferredVoiceTr == voice.id,
+                                        onClick = { viewModel.updateLearningSettings { it.copy(ttsPreferredVoiceTr = voice.id) } },
+                                        label = { Text(voice.displayName) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -297,10 +401,10 @@ fun LearningSettingsAndExportScreen(
             item {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Optional Review Reminders", style = MaterialTheme.typography.titleLarge)
+                        Text(st.remindersSectionTitle, style = MaterialTheme.typography.titleLarge)
                         SettingSwitchRow(
-                            title = "Daily review reminder",
-                            subtitle = "Neutral notification via WorkManager only when due cards meet your threshold. Never sent during quiet hours.",
+                            title = st.dailyReminderTitle,
+                            subtitle = st.dailyReminderSubtitle,
                             checked = state.settings.remindersEnabled,
                             onCheckedChange = { turnOn ->
                                 if (turnOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -312,41 +416,78 @@ fun LearningSettingsAndExportScreen(
                         )
                         if (notificationPermissionDeniedNote) {
                             Text(
-                                text = "Notification permission was denied. Review sessions and offline scheduling still work normally without reminders.",
+                                text = st.notificationDeniedNote,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         if (state.settings.remindersEnabled) {
                             Text(
-                                text = "Preferred time: ${"%02d:%02d".format(state.settings.reminderHour, state.settings.reminderMinute)} · Quiet hours: ${state.settings.quietHoursStartHour}:00–${state.settings.quietHoursEndHour}:00 · Min due cards: ${state.settings.reminderMinDueCards}",
+                                text = st.reminderSummaryLine(
+                                    "%02d:%02d".format(state.settings.reminderHour, state.settings.reminderMinute),
+                                    state.settings.quietHoursStartHour,
+                                    state.settings.quietHoursEndHour,
+                                    state.settings.reminderFrequencyDays,
+                                    state.settings.reminderMinDueCards,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(9, 13, 19, 20).forEach { hr ->
                                     FilterChip(
                                         selected = state.settings.reminderHour == hr,
                                         onClick = { viewModel.updateLearningSettings { it.copy(reminderHour = hr, reminderMinute = 0) } },
-                                        label = { Text("${"%02d:00".format(hr)}") },
+                                        label = { Text("%02d:00".format(hr)) },
                                     )
                                 }
                                 listOf(1, 5, 10).forEach { minDue ->
                                     FilterChip(
                                         selected = state.settings.reminderMinDueCards == minDue,
                                         onClick = { viewModel.updateLearningSettings { it.copy(reminderMinDueCards = minDue) } },
-                                        label = { Text("Min $minDue due") },
+                                        label = { Text(st.minDueChip(minDue)) },
                                     )
                                 }
                                 FilterChip(
                                     selected = state.settings.reminderLanguage == "en",
                                     onClick = { viewModel.updateLearningSettings { it.copy(reminderLanguage = "en") } },
-                                    label = { Text("English") },
+                                    label = { Text(strings.dictionary.langEnglish) },
                                 )
                                 FilterChip(
                                     selected = state.settings.reminderLanguage == "tr",
                                     onClick = { viewModel.updateLearningSettings { it.copy(reminderLanguage = "tr") } },
-                                    label = { Text("Türkçe") },
+                                    label = { Text(strings.dictionary.langTurkish) },
                                 )
+                            }
+
+                            Text(st.quietHoursLabel, style = MaterialTheme.typography.labelLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(21 to 7, 22 to 8, 23 to 8, 0 to 0).forEach { (qStart, qEnd) ->
+                                    FilterChip(
+                                        selected = state.settings.quietHoursStartHour == qStart &&
+                                            state.settings.quietHoursEndHour == qEnd,
+                                        onClick = {
+                                            viewModel.updateLearningSettings {
+                                                it.copy(quietHoursStartHour = qStart, quietHoursEndHour = qEnd)
+                                            }
+                                        },
+                                        label = {
+                                            Text(if (qStart == qEnd) strings.common.none else st.quietHoursChip(qStart, qEnd))
+                                        },
+                                    )
+                                }
+                            }
+
+                            Text(st.reminderFrequencyLabel, style = MaterialTheme.typography.labelLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1, 2, 3, 7).forEach { freqDays ->
+                                    FilterChip(
+                                        selected = state.settings.reminderFrequencyDays == freqDays,
+                                        onClick = {
+                                            viewModel.updateLearningSettings { it.copy(reminderFrequencyDays = freqDays) }
+                                        },
+                                        label = { Text(st.reminderEveryDaysChip(freqDays)) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -362,17 +503,17 @@ fun LearningSettingsAndExportScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Anki Interoperability & Backup", style = MaterialTheme.typography.titleLarge)
+                            Text(st.ankiBackupSectionTitle, style = MaterialTheme.typography.titleLarge)
                             IconButton(onClick = { showAnkiGuide = true }) {
-                                Icon(Icons.Default.HelpOutline, contentDescription = "Anki import guide")
+                                Icon(Icons.Default.HelpOutline, contentDescription = st.ankiGuideDesc)
                             }
                         }
                         Text(
-                            text = "All exports use UTF-8 without BOM and never include API credentials or private PDF bytes. Binary .apkg packaging is deferred until verified against a live Anki environment; use headered Anki TSV exports for full compatibility.",
+                            text = st.ankiExportNote,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text("Export", style = MaterialTheme.typography.titleSmall)
+                        Text(st.exportHeading, style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { viewModel.exportData(ExportFormat.CSV) }) {
                                 Icon(Icons.Default.Download, contentDescription = null)
@@ -383,30 +524,30 @@ fun LearningSettingsAndExportScreen(
                                 Text("TSV", modifier = Modifier.padding(start = 6.dp))
                             }
                             OutlinedButton(onClick = { viewModel.exportData(ExportFormat.ANKI_TEXT_BASIC) }) {
-                                Text("Anki Basic (.tsv)")
+                                Text(st.ankiBasicBtn)
                             }
                             OutlinedButton(onClick = { viewModel.exportData(ExportFormat.ANKI_TEXT_REVERSED) }) {
-                                Text("Anki Reversed (.tsv)")
+                                Text(st.ankiReversedBtn)
                             }
                             OutlinedButton(onClick = { viewModel.exportData(ExportFormat.ANKI_TEXT_CLOZE) }) {
-                                Text("Anki Cloze (.tsv)")
+                                Text(st.ankiClozeBtn)
                             }
                             Button(onClick = { viewModel.exportData(ExportFormat.JSON_BACKUP) }) {
                                 Icon(Icons.Default.Download, contentDescription = null)
-                                Text("Full JSON Backup (with FSRS history)", modifier = Modifier.padding(start = 6.dp))
+                                Text(st.fullJsonBackupBtn, modifier = Modifier.padding(start = 6.dp))
                             }
                         }
 
                         HorizontalDivider()
-                        Text("Import & Restore", style = MaterialTheme.typography.titleSmall)
+                        Text(st.importRestoreHeading, style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { importCsvLauncher.launch(arrayOf("text/*", "*/*")) }) {
                                 Icon(Icons.Default.Upload, contentDescription = null)
-                                Text("Import CSV / TSV", modifier = Modifier.padding(start = 6.dp))
+                                Text(st.importCsvTsvBtn, modifier = Modifier.padding(start = 6.dp))
                             }
                             Button(onClick = { restoreBackupLauncher.launch(arrayOf("application/json", "*/*")) }) {
                                 Icon(Icons.Default.Upload, contentDescription = null)
-                                Text("Validate & Restore JSON Backup", modifier = Modifier.padding(start = 6.dp))
+                                Text(st.validateRestoreBackupBtn, modifier = Modifier.padding(start = 6.dp))
                             }
                         }
                     }
@@ -418,47 +559,72 @@ fun LearningSettingsAndExportScreen(
     if (showAnkiGuide) {
         AlertDialog(
             onDismissRequest = { showAnkiGuide = false },
-            title = { Text("Anki Import Guide") },
+            title = { Text(st.ankiGuideDialogTitle) },
             text = { Text(AnkiTextExporter.importGuideMarkdown(), style = MaterialTheme.typography.bodySmall) },
-            confirmButton = { TextButton(onClick = { showAnkiGuide = false }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { showAnkiGuide = false }) { Text(strings.common.close) } },
         )
     }
 
     state.pendingRestoreValidation?.let { (rawJson, report) ->
         AlertDialog(
             onDismissRequest = viewModel::dismissRestoreValidation,
-            title = { Text(if (report.valid) "Backup Dry-Run Validated" else "Backup Validation Failed") },
+            title = { Text(if (report.valid) st.backupValidTitle else st.backupInvalidTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (report.valid) {
-                        Text("Notes: ${report.noteCount} · Cards: ${report.cardCount} · Decks: ${report.deckCount} · Review events: ${report.reviewEventCount}")
+                        Text(st.backupSummaryLine(report.noteCount, report.cardCount, report.deckCount, report.reviewEventCount))
                         if (report.warnings.isNotEmpty()) {
-                            Text("Warnings: ${report.warnings.joinToString("; ")}", style = MaterialTheme.typography.bodySmall)
+                            Text(st.backupWarningsLine(report.warnings.joinToString("; ")), style = MaterialTheme.typography.bodySmall)
                         }
-                        Text("Choose how to restore into your local database:", style = MaterialTheme.typography.bodySmall)
+                        Text(st.backupChoosePolicyHint, style = MaterialTheme.typography.bodySmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { viewModel.confirmRestoreBackup(rawJson, RestoreConflictPolicy.SKIP_EXISTING) }) {
+                                Text(st.policySkipExistingBtn)
+                            }
+                            Button(onClick = { viewModel.confirmRestoreBackup(rawJson, RestoreConflictPolicy.MERGE_KEEP_HISTORY) }) {
+                                Text(st.policyMergeKeepHistoryBtn)
+                            }
+                            OutlinedButton(
+                                onClick = { pendingReplaceAllJson = rawJson },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            ) {
+                                Text(st.policyReplaceAllBtn)
+                            }
+                        }
                     } else {
                         Text(report.errors.joinToString("\n"), color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
             confirmButton = {
-                if (report.valid) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { viewModel.confirmRestoreBackup(rawJson, RestoreConflictPolicy.SKIP_EXISTING) }) {
-                            Text("Skip Existing")
-                        }
-                        Button(onClick = { viewModel.confirmRestoreBackup(rawJson, RestoreConflictPolicy.MERGE_KEEP_HISTORY) }) {
-                            Text("Merge & Keep History")
-                        }
-                    }
-                } else {
-                    TextButton(onClick = viewModel::dismissRestoreValidation) { Text("Close") }
+                TextButton(onClick = viewModel::dismissRestoreValidation) {
+                    Text(if (report.valid) strings.common.cancel else strings.common.close)
+                }
+            },
+        )
+    }
+
+    pendingReplaceAllJson?.let { rawJson ->
+        AlertDialog(
+            onDismissRequest = { pendingReplaceAllJson = null },
+            title = { Text(st.replaceAllWarningTitle) },
+            text = { Text(st.replaceAllWarningBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingReplaceAllJson = null
+                        viewModel.confirmRestoreBackup(rawJson, RestoreConflictPolicy.REPLACE_ALL)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(st.confirmReplaceAllBtn)
                 }
             },
             dismissButton = {
-                if (report.valid) {
-                    TextButton(onClick = viewModel::dismissRestoreValidation) { Text("Cancel") }
-                }
+                TextButton(onClick = { pendingReplaceAllJson = null }) { Text(strings.common.cancel) }
             },
         )
     }

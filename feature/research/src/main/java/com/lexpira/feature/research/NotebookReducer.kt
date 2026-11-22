@@ -93,7 +93,7 @@ object NotebookReducer {
         pageIndex = result.pageIndex,
         type = result.type,
         noteType = result.noteType,
-        title = null,
+        title = result.title,
         snippet = result.snippet,
         matchRanges = result.matchRanges,
         tags = tags,

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import com.lexpira.core.database.entity.AnnotationRelationEntity
 import com.lexpira.core.database.entity.AnnotationTagEntity
 import com.lexpira.core.database.entity.CollectionEntity
@@ -18,6 +19,12 @@ interface TagDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(tag: TagEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(tag: TagEntity): Long
+
+    @Update
+    suspend fun update(tag: TagEntity)
 
     @Query("UPDATE tags SET name = :name, normalizedName = :normalizedName WHERE tagId = :tagId")
     suspend fun rename(tagId: String, name: String, normalizedName: String)
@@ -69,6 +76,12 @@ interface CollectionDao {
     @Insert
     suspend fun insert(collection: CollectionEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(collection: CollectionEntity): Long
+
+    @Update
+    suspend fun update(collection: CollectionEntity)
+
     @Query("UPDATE collections SET name = :name WHERE collectionId = :collectionId")
     suspend fun rename(collectionId: String, name: String)
 
@@ -116,6 +129,9 @@ interface RelationDao {
 
     @Insert
     suspend fun insert(relation: AnnotationRelationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(relation: AnnotationRelationEntity): Long
 
     @Query("DELETE FROM annotation_relations WHERE relationId = :relationId")
     suspend fun delete(relationId: String)

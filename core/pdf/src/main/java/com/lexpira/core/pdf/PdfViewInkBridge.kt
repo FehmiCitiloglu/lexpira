@@ -35,13 +35,18 @@ class PdfViewInkBridge(
      */
     fun pageTransform(pageIndex: Int): InkAffineTransform? {
         // Off-screen pages can still report uninitialized pageTops=0 in SinglePageLayoutStrategy,
-        // so only emit transforms for pages currently laid out in the visible window.
-        if (!readerView.isPageVisible(pageIndex)) return null
+        // so once the viewport reports a visible window, emit transforms only for visible pages.
+        // Before the first viewport callback, allow fallback if the engine returns a valid scale.
+        if (readerView.hasVisiblePageWindow() && !readerView.isPageVisible(pageIndex)) return null
         val a = readerView.pdfToView(PdfPoint(pageIndex, 0f, 0f)) ?: return null
         val b = readerView.pdfToView(PdfPoint(pageIndex, 100f, 100f)) ?: return null
-        return InkAffineTransform.fromAnchors(
+        val transform = InkAffineTransform.fromAnchors(
             p1v = InkPagePoint(a.x, a.y), p1p = InkPagePoint(0f, 0f),
             p2v = InkPagePoint(b.x, b.y), p2p = InkPagePoint(100f, 100f),
         )
+        return transform?.takeIf {
+            it.scaleX.isFinite() && it.scaleY.isFinite() &&
+                kotlin.math.abs(it.scaleX) > 0.05f && kotlin.math.abs(it.scaleY) > 0.05f
+        }
     }
 }

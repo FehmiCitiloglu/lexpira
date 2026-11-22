@@ -3,7 +3,9 @@ package com.lexpira.feature.learning
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.LibrarySort
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.dictionary.domain.AcademicDomain
 import com.lexpira.core.dictionary.domain.VocabularyCapture
 import com.lexpira.core.dictionary.domain.VocabularyCaptureRepository
@@ -128,6 +130,7 @@ class VocabularyStudioViewModel @Inject constructor(
     private val reminderManager: StudyReminderManager,
     private val vocabularyCaptureRepository: VocabularyCaptureRepository,
     private val documentRepository: DocumentRepository,
+    private val preferencesSource: UserPreferenceSource,
     private val clock: StudyDayClock,
 ) : ViewModel() {
 
@@ -267,13 +270,14 @@ class VocabularyStudioViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(busy = true) }
             val result = learningRepository.convertCaptureToNoteAndCards(capture, deckId = deckId)
+            val strings = preferencesSource.currentStrings()
             refreshUnmigratedCaptures()
             _state.update {
                 it.copy(
                     busy = false,
                     message = when (result) {
-                        is AppResult.Ok -> "Created ${result.value.second.size} study card(s) for '${capture.surfaceForm}'."
-                        is AppResult.Err -> result.error.displayMessage()
+                        is AppResult.Ok -> strings.learning.common.msgCreatedCardsForWord(result.value.second.size, capture.surfaceForm)
+                        is AppResult.Err -> result.error.displayMessage(strings)
                     },
                 )
             }
@@ -284,13 +288,14 @@ class VocabularyStudioViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(busy = true) }
             val result = learningRepository.migrateAllPendingCaptures(deckId)
+            val strings = preferencesSource.currentStrings()
             refreshUnmigratedCaptures()
             _state.update {
                 it.copy(
                     busy = false,
                     message = when (result) {
-                        is AppResult.Ok -> "Converted ${result.value} saved word(s) into study cards."
-                        is AppResult.Err -> result.error.displayMessage()
+                        is AppResult.Ok -> strings.learning.common.msgConvertedCaptures(result.value)
+                        is AppResult.Err -> result.error.displayMessage(strings)
                     },
                 )
             }
@@ -301,6 +306,7 @@ class VocabularyStudioViewModel @Inject constructor(
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val (_, defaultPreset) = deckRepository.ensureDefaults()
             val now = clock.nowMillis()
             val deck = LearningDeck(
@@ -316,8 +322,8 @@ class VocabularyStudioViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     message = when (res) {
-                        is AppResult.Ok -> "Deck '${deck.title}' created."
-                        is AppResult.Err -> res.error.displayMessage()
+                        is AppResult.Ok -> strings.learning.common.msgDeckCreated(deck.title)
+                        is AppResult.Err -> res.error.displayMessage(strings)
                     },
                 )
             }
@@ -328,10 +334,11 @@ class VocabularyStudioViewModel @Inject constructor(
         val clean = newTitle.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val res = deckRepository.saveDeck(deck.copy(title = clean))
             _state.update {
                 it.copy(
-                    message = if (res is AppResult.Ok) "Deck renamed to '$clean'." else "Could not rename deck.",
+                    message = if (res is AppResult.Ok) strings.learning.common.msgDeckRenamed(clean) else strings.learning.common.msgDeckRenameFailed,
                 )
             }
         }
@@ -346,12 +353,13 @@ class VocabularyStudioViewModel @Inject constructor(
 
     fun deleteDeckPreservingNotes(deckId: String) {
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val res = deckRepository.deleteDeckPreservingNotes(deckId)
             _state.update {
                 it.copy(
                     message = when (res) {
-                        is AppResult.Ok -> "Deck deleted. ${res.value} card(s) safely moved to Academic Vocabulary; all learning notes preserved."
-                        is AppResult.Err -> res.error.displayMessage()
+                        is AppResult.Ok -> strings.learning.common.msgDeckDeleted(res.value)
+                        is AppResult.Err -> res.error.displayMessage(strings)
                     },
                 )
             }
@@ -360,10 +368,11 @@ class VocabularyStudioViewModel @Inject constructor(
 
     fun deleteNote(noteId: String) {
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val res = noteRepository.delete(noteId)
             _state.update {
                 it.copy(
-                    message = if (res is AppResult.Ok) "Learning note removed." else "Could not remove note.",
+                    message = if (res is AppResult.Ok) strings.learning.common.msgNoteRemoved else strings.learning.common.msgNoteRemoveFailed,
                 )
             }
         }
@@ -383,12 +392,13 @@ class VocabularyStudioViewModel @Inject constructor(
 
     fun savePreset(preset: SchedulerPreset) {
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val res = deckRepository.savePreset(preset)
             _state.update {
                 it.copy(
                     message = when (res) {
-                        is AppResult.Ok -> "Saved FSRS preset '${preset.name}'."
-                        is AppResult.Err -> res.error.displayMessage()
+                        is AppResult.Ok -> strings.learning.common.msgPresetSaved(preset.name)
+                        is AppResult.Err -> res.error.displayMessage(strings)
                     },
                 )
             }
@@ -405,15 +415,16 @@ class VocabularyStudioViewModel @Inject constructor(
     fun exportData(format: ExportFormat, deckId: String? = null) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true) }
+            val strings = preferencesSource.currentStrings()
             val res = exportService.export(format, deckId)
             _state.update {
                 when (res) {
                     is AppResult.Ok -> it.copy(
                         busy = false,
                         latestExport = res.value,
-                        message = "Prepared ${res.value.suggestedFileName} (${res.value.cardCount} cards).",
+                        message = strings.learning.common.msgExportPrepared(res.value.suggestedFileName, res.value.cardCount),
                     )
-                    is AppResult.Err -> it.copy(busy = false, message = res.error.displayMessage())
+                    is AppResult.Err -> it.copy(busy = false, message = res.error.displayMessage(strings))
                 }
             }
         }
@@ -422,13 +433,18 @@ class VocabularyStudioViewModel @Inject constructor(
     fun importDelimited(content: String, delimiter: Char, targetDeckId: String = LearningDeck.DEFAULT_DECK_ID) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true) }
+            val strings = preferencesSource.currentStrings()
             val res = importService.importDelimited(content, delimiter, targetDeckId)
             _state.update {
                 it.copy(
                     busy = false,
                     message = when (res) {
-                        is AppResult.Ok -> "Imported ${res.value.importedNotes} note(s), ${res.value.importedCards} card(s) (${res.value.skippedDuplicates} duplicates skipped)."
-                        is AppResult.Err -> res.error.displayMessage()
+                        is AppResult.Ok -> strings.learning.common.msgImportedDelimited(
+                            res.value.importedNotes,
+                            res.value.importedCards,
+                            res.value.skippedDuplicates,
+                        )
+                        is AppResult.Err -> res.error.displayMessage(strings)
                     },
                 )
             }
@@ -436,12 +452,15 @@ class VocabularyStudioViewModel @Inject constructor(
     }
 
     fun validateBackupJson(rawJson: String) {
-        val parsed = backupService.parse(rawJson)
-        when (parsed) {
-            is AppResult.Err -> _state.update { it.copy(message = parsed.error.displayMessage()) }
-            is AppResult.Ok -> {
-                val report = backupService.validate(parsed.value)
-                _state.update { it.copy(pendingRestoreValidation = rawJson to report) }
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            val parsed = backupService.parse(rawJson)
+            when (parsed) {
+                is AppResult.Err -> _state.update { it.copy(message = parsed.error.displayMessage(strings)) }
+                is AppResult.Ok -> {
+                    val report = backupService.validate(parsed.value)
+                    _state.update { it.copy(pendingRestoreValidation = rawJson to report) }
+                }
             }
         }
     }
@@ -449,13 +468,18 @@ class VocabularyStudioViewModel @Inject constructor(
     fun confirmRestoreBackup(rawJson: String, policy: RestoreConflictPolicy) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, pendingRestoreValidation = null) }
+            val strings = preferencesSource.currentStrings()
             val res = backupService.restoreFromJson(rawJson, policy)
             _state.update {
                 it.copy(
                     busy = false,
                     message = when (res) {
-                        is AppResult.Ok -> "Restored ${res.value.restoredNotes} notes, ${res.value.restoredCards} cards, and ${res.value.restoredReviewEvents} review events."
-                        is AppResult.Err -> res.error.displayMessage()
+                        is AppResult.Ok -> strings.learning.common.msgRestoredBackup(
+                            res.value.restoredNotes,
+                            res.value.restoredCards,
+                            res.value.restoredReviewEvents,
+                        )
+                        is AppResult.Err -> res.error.displayMessage(strings)
                     },
                 )
             }
@@ -474,8 +498,15 @@ class VocabularyStudioViewModel @Inject constructor(
         }
         val questions = practiceEngine.generateQuestions(mode, candidateNotes, maxQuestions = 10)
         if (questions.isEmpty()) {
-            _state.update {
-                it.copy(message = "Not enough eligible vocabulary notes for ${LearningFormatters.practiceModeTitle(mode)}.")
+            viewModelScope.launch {
+                val strings = preferencesSource.currentStrings()
+                _state.update {
+                    it.copy(
+                        message = strings.learning.common.msgNotEnoughPracticeNotes(
+                            LearningFormatters.practiceModeTitle(mode, strings),
+                        ),
+                    )
+                }
             }
             return
         }

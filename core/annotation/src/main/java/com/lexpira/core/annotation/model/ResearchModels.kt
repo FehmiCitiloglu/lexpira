@@ -69,7 +69,8 @@ enum class RelationType {
     ;
 
     /** Semantic relations may naturally form cycles without corrupting the graph. */
-    val allowsCycles: Boolean get() = this == RELATED_TO || this == REFERENCES
+    val allowsCycles: Boolean
+        get() = this == RELATED_TO || this == REFERENCES || this == SUPPORTS || this == CONTRADICTS
 }
 
 data class AnnotationRelation(
@@ -112,6 +113,7 @@ data class SearchResult(
     /** Character ranges of matched terms within [snippet]. */
     val matchRanges: List<IntRange>,
     val updatedAt: Long,
+    val title: String? = null,
 )
 
 /** Filters combinable in research search / notebook browsing. */

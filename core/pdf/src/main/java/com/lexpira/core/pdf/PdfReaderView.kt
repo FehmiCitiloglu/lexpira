@@ -391,6 +391,8 @@ class PdfReaderView @JvmOverloads constructor(
 
     val currentPageIndex: Int get() = navigation?.currentPageIndex?.value ?: pdfView.firstVisiblePage
 
+    fun hasVisiblePageWindow(): Boolean = pdfView.visiblePagesCount > 0 || lastVisiblePageCount > 0
+
     fun isPageVisible(pageIndex: Int): Boolean {
         if (pageIndex < 0) return false
         val count = pdfView.visiblePagesCount

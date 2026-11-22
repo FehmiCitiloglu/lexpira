@@ -19,6 +19,9 @@ interface AnnotationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAnnotation(entity: AnnotationEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAnnotationIgnore(entity: AnnotationEntity): Long
+
     @Update
     suspend fun updateAnnotation(entity: AnnotationEntity)
 
@@ -70,6 +73,9 @@ interface AnnotationDao {
 
     @Query("UPDATE annotations SET deletedAt = :deletedAt, updatedAt = :deletedAt WHERE annotationId = :id")
     suspend fun softDelete(id: String, deletedAt: Long)
+
+    @Query("SELECT COUNT(*) FROM annotations WHERE documentId = :documentId AND deletedAt IS NULL")
+    suspend fun countActiveForDocument(documentId: String): Int
 
     /** Full annotation + ordered anchors (single transaction). */
     @Transaction

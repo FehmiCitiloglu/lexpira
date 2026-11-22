@@ -27,10 +27,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,9 +83,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lexpira.core.annotation.model.AnnotationId
 import com.lexpira.core.annotation.model.AnnotationType
+import com.lexpira.core.annotation.model.CategoryId
+import com.lexpira.core.annotation.model.CollectionId
+import com.lexpira.core.annotation.model.NoteCategory
 import com.lexpira.core.annotation.model.NoteType
+import com.lexpira.core.annotation.model.RefType
+import com.lexpira.core.annotation.model.RelationType
 import com.lexpira.core.annotation.model.ResearchSortOrder
+import com.lexpira.core.annotation.model.TagId
 import com.lexpira.core.designsystem.LocalAppStrings
 import java.text.DateFormat
 import java.util.Date
@@ -117,6 +131,7 @@ fun ResearchNotebookScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showExport by rememberSaveable { mutableStateOf(false) }
+    var showTaxonomy by rememberSaveable { mutableStateOf(false) }
 
     // Refresh when coming back from an edit so result lists reflect changes.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -155,6 +170,14 @@ fun ResearchNotebookScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = { showTaxonomy = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = strings.research.manageTagsCollectionsBtn },
+                    ) {
+                        Icon(Icons.Default.Label, contentDescription = null)
+                    }
+                    IconButton(
                         onClick = { showFilters = true },
                         modifier = Modifier
                             .size(48.dp)
@@ -175,6 +198,7 @@ fun ResearchNotebookScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
+        val loadedRows = (state.results as? ResearchNotebookViewModel.ResultsState.Loaded)?.rows.orEmpty()
         BoxWithConstraints(
             modifier = Modifier
                 .padding(padding)
@@ -205,9 +229,24 @@ fun ResearchNotebookScreen(
                     if (detail != null) {
                         NoteDetailCard(
                             detail = detail,
+                            state = state,
+                            candidateTargetNotes = loadedRows.filter { it.annotationId != detail.annotation.id },
                             onNavigateToSource = onNavigateToSource,
                             onEditNote = onEditNote,
                             onDeleteNote = { viewModel.deleteNote(detail.annotation.id) },
+                            onSelectRelatedNote = viewModel::selectRow,
+                            onAddRelation = viewModel::addRelation,
+                            onRemoveRelation = viewModel::removeRelation,
+                            onCreateTag = viewModel::createTag,
+                            onToggleTag = viewModel::toggleTagOnSelection,
+                            onRenameTag = viewModel::renameTag,
+                            onRecolorTag = viewModel::recolorTag,
+                            onDeleteTag = viewModel::deleteTag,
+                            onCreateCollection = { name -> viewModel.createCollection(name, null) },
+                            onToggleCollection = viewModel::toggleCollectionOnSelection,
+                            onRenameCollection = viewModel::renameCollection,
+                            onDeleteCollection = viewModel::deleteCollection,
+                            onFilterByCollection = { id -> viewModel.filterByCollection(id) },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -242,9 +281,27 @@ fun ResearchNotebookScreen(
                     ModalBottomSheet(onDismissRequest = viewModel::clearSelection) {
                         NoteDetailCard(
                             detail = detail,
+                            state = state,
+                            candidateTargetNotes = loadedRows.filter { it.annotationId != detail.annotation.id },
                             onNavigateToSource = onNavigateToSource,
                             onEditNote = onEditNote,
                             onDeleteNote = { viewModel.deleteNote(detail.annotation.id) },
+                            onSelectRelatedNote = viewModel::selectRow,
+                            onAddRelation = viewModel::addRelation,
+                            onRemoveRelation = viewModel::removeRelation,
+                            onCreateTag = viewModel::createTag,
+                            onToggleTag = viewModel::toggleTagOnSelection,
+                            onRenameTag = viewModel::renameTag,
+                            onRecolorTag = viewModel::recolorTag,
+                            onDeleteTag = viewModel::deleteTag,
+                            onCreateCollection = { name -> viewModel.createCollection(name, null) },
+                            onToggleCollection = viewModel::toggleCollectionOnSelection,
+                            onRenameCollection = viewModel::renameCollection,
+                            onDeleteCollection = viewModel::deleteCollection,
+                            onFilterByCollection = { id ->
+                                viewModel.clearSelection()
+                                viewModel.filterByCollection(id)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp),
@@ -259,8 +316,50 @@ fun ResearchNotebookScreen(
         FilterSheet(
             state = state,
             onFilterChange = viewModel::updateFilter,
+            onDateRangePresetChange = viewModel::setDateRangePreset,
             onReset = { viewModel.setFilter(com.lexpira.core.annotation.model.ResearchFilter()) },
             onDismiss = { showFilters = false },
+        )
+    }
+
+    if (showTaxonomy) {
+        val selectedDetail = (state.selection as? ResearchNotebookViewModel.SelectionState.Detail)?.detail
+        TaxonomyManagementSheet(
+            state = state,
+            attachedTagIds = selectedDetail?.tags?.map { it.id }?.toSet().orEmpty(),
+            memberCollectionIds = selectedDetail?.collections?.map { it.id }?.toSet().orEmpty(),
+            onCreateTag = viewModel::createTag,
+            onToggleTag = { tagId ->
+                if (selectedDetail != null) {
+                    viewModel.toggleTagOnSelection(tagId)
+                } else {
+                    viewModel.updateFilter { filter ->
+                        val current = filter.tagIds.orEmpty()
+                        val next = if (tagId in current) current - tagId else current + tagId
+                        filter.copy(tagIds = next.ifEmpty { null })
+                    }
+                }
+            },
+            onRenameTag = viewModel::renameTag,
+            onRecolorTag = viewModel::recolorTag,
+            onDeleteTag = viewModel::deleteTag,
+            onCreateCollection = { name -> viewModel.createCollection(name, null) },
+            onToggleCollection = { colId ->
+                if (selectedDetail != null) {
+                    viewModel.toggleCollectionOnSelection(colId)
+                } else {
+                    viewModel.filterByCollection(if (state.filter.collectionId == colId) null else colId)
+                }
+            },
+            onRenameCollection = viewModel::renameCollection,
+            onDeleteCollection = viewModel::deleteCollection,
+            onFilterByCollection = { colId ->
+                viewModel.filterByCollection(colId)
+                showTaxonomy = false
+            },
+            onCreateCategory = { name -> viewModel.createCategory(name, null) },
+            onDeleteCategory = viewModel::deleteCategory,
+            onDismiss = { showTaxonomy = false },
         )
     }
 
@@ -555,21 +654,41 @@ private fun buildHighlightedSnippet(
 
 // ---- detail card -------------------------------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteDetailCard(
     detail: ResearchNotebookViewModel.NoteDetail,
+    state: ResearchNotebookViewModel.UiState,
+    candidateTargetNotes: List<NotebookRow>,
     onNavigateToSource: (documentId: String, pageIndex: Int) -> Unit,
     onEditNote: (annotationId: String) -> Unit,
     onDeleteNote: () -> Unit,
+    onSelectRelatedNote: (AnnotationId) -> Unit,
+    onAddRelation: (AnnotationId, RelationType) -> Unit,
+    onRemoveRelation: (String) -> Unit,
+    onCreateTag: (String, Long?) -> Unit,
+    onToggleTag: (TagId) -> Unit,
+    onRenameTag: (TagId, String) -> Unit,
+    onRecolorTag: (TagId, Long?) -> Unit,
+    onDeleteTag: (TagId) -> Unit,
+    onCreateCollection: (String) -> Unit,
+    onToggleCollection: (CollectionId) -> Unit,
+    onRenameCollection: (CollectionId, String) -> Unit,
+    onDeleteCollection: (CollectionId) -> Unit,
+    onFilterByCollection: (CollectionId) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
+    var showManageTags by remember(detail.annotation.id) { mutableStateOf(false) }
+    var showAddRelationDialog by remember(detail.annotation.id) { mutableStateOf(false) }
+
     Card(modifier = modifier) {
         Column(
             modifier = Modifier
                 .padding(16.dp)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -582,6 +701,41 @@ private fun NoteDetailCard(
                 "${displayPage(detail.pageIndex)} · ${formatTimestamp(detail.annotation.createdAt, strings.locale)}",
                 style = MaterialTheme.typography.labelMedium,
             )
+
+            if (detail.hasAnchorWarning) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.research.anchorWarningBadge,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                onNavigateToSource(detail.annotation.documentId.value, detail.pageIndex)
+                            },
+                        ) {
+                            Text(strings.research.openInReaderToReanchor)
+                        }
+                    }
+                }
+            }
 
             // Immutable source quote, blockquote style.
             Row(
@@ -609,7 +763,7 @@ private fun NoteDetailCard(
             }
 
             if (detail.tags.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (tag in detail.tags) {
                         Text(
                             "#${tag.name}",
@@ -620,9 +774,119 @@ private fun NoteDetailCard(
                 }
             }
 
+            if (detail.collections.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (collection in detail.collections) {
+                        AssistChip(
+                            onClick = { onFilterByCollection(collection.id) },
+                            label = { Text(collection.name) },
+                        )
+                    }
+                }
+            }
+
+            TextButton(onClick = { showManageTags = !showManageTags }) {
+                Icon(Icons.Default.Label, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(strings.research.manageTagsCollectionsBtn)
+            }
+
+            if (showManageTags) {
+                TagsCollectionsPanel(
+                    allTags = state.allTags,
+                    attachedTagIds = detail.tags.map { it.id }.toSet(),
+                    allCollections = state.allCollections,
+                    memberCollectionIds = detail.collections.map { it.id }.toSet(),
+                    onCreateTag = onCreateTag,
+                    onToggleTag = onToggleTag,
+                    onRenameTag = onRenameTag,
+                    onRecolorTag = onRecolorTag,
+                    onDeleteTag = onDeleteTag,
+                    onCreateCollection = onCreateCollection,
+                    onToggleCollection = onToggleCollection,
+                    onRenameCollection = onRenameCollection,
+                    onDeleteCollection = onDeleteCollection,
+                    onFilterByCollection = onFilterByCollection,
+                )
+            }
+
+            HorizontalDivider()
+
+            // Relations section
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(strings.research.relationsTitle, style = MaterialTheme.typography.titleSmall)
+                TextButton(
+                    onClick = { showAddRelationDialog = true },
+                    enabled = candidateTargetNotes.isNotEmpty(),
+                ) {
+                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(strings.research.addRelationBtn)
+                }
+            }
+
+            if (detail.relations.isEmpty()) {
+                Text(
+                    strings.research.noRelationsYet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (rel in detail.relations) {
+                        val isOutgoing = rel.fromId == detail.annotation.id.value
+                        val otherType = if (isOutgoing) rel.toType else rel.fromType
+                        val otherId = if (isOutgoing) rel.toId else rel.fromId
+                        val otherTitle = detail.relationTargetTitles[otherId] ?: otherId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = otherType == RefType.ANNOTATION) {
+                                    onSelectRelatedNote(AnnotationId(otherId))
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = strings.relationTypeLabel(rel.relation.name),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = otherTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { onRemoveRelation(rel.id) },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .semantics { contentDescription = strings.research.removeRelationDesc },
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
             Text(detail.citation, style = MaterialTheme.typography.bodySmall)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AssistChip(
                     onClick = {
                         onNavigateToSource(detail.annotation.documentId.value, detail.pageIndex)
@@ -646,6 +910,230 @@ private fun NoteDetailCard(
             }
         }
     }
+
+    if (showAddRelationDialog) {
+        AddRelationDialog(
+            candidates = candidateTargetNotes,
+            onConfirm = { targetId, relationType ->
+                onAddRelation(targetId, relationType)
+                showAddRelationDialog = false
+            },
+            onDismiss = { showAddRelationDialog = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddRelationDialog(
+    candidates: List<NotebookRow>,
+    onConfirm: (AnnotationId, RelationType) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val relationChoices = listOf(
+        RelationType.RELATED_TO,
+        RelationType.SUPPORTS,
+        RelationType.CONTRADICTS,
+        RelationType.EXPLAINS,
+        RelationType.DERIVED_FROM,
+        RelationType.REFERENCES,
+    )
+    var selectedType by remember { mutableStateOf(RelationType.RELATED_TO) }
+    var selectedTarget by remember { mutableStateOf(candidates.firstOrNull()?.annotationId) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.research.addRelationBtn) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(strings.research.relationTypeLabel, style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (relType in relationChoices) {
+                        FilterChip(
+                            selected = selectedType == relType,
+                            onClick = { selectedType = relType },
+                            label = { Text(strings.relationTypeLabel(relType.name)) },
+                        )
+                    }
+                }
+                Text(strings.research.selectTargetNoteLabel, style = MaterialTheme.typography.labelLarge)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (row in candidates) {
+                        val isSelected = selectedTarget == row.annotationId
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedTarget = row.annotationId },
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = row.title?.takeIf { it.isNotBlank() } ?: row.snippet.ifBlank { row.documentTitle },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${row.documentTitle} · ${displayPage(row.pageIndex)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val target = selectedTarget ?: return@TextButton
+                    onConfirm(target, selectedType)
+                },
+                enabled = selectedTarget != null,
+            ) { Text(strings.research.addRelationBtn) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.common.cancel) }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun TaxonomyManagementSheet(
+    state: ResearchNotebookViewModel.UiState,
+    attachedTagIds: Set<TagId>,
+    memberCollectionIds: Set<CollectionId>,
+    onCreateTag: (String, Long?) -> Unit,
+    onToggleTag: (TagId) -> Unit,
+    onRenameTag: (TagId, String) -> Unit,
+    onRecolorTag: (TagId, Long?) -> Unit,
+    onDeleteTag: (TagId) -> Unit,
+    onCreateCollection: (String) -> Unit,
+    onToggleCollection: (CollectionId) -> Unit,
+    onRenameCollection: (CollectionId, String) -> Unit,
+    onDeleteCollection: (CollectionId) -> Unit,
+    onFilterByCollection: (CollectionId) -> Unit,
+    onCreateCategory: (String) -> Unit,
+    onDeleteCategory: (CategoryId) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var newCategoryName by remember { mutableStateOf("") }
+    var deleteCategoryTarget by remember { mutableStateOf<NoteCategory?>(null) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TagsCollectionsPanel(
+                allTags = state.allTags,
+                attachedTagIds = attachedTagIds,
+                allCollections = state.allCollections,
+                memberCollectionIds = memberCollectionIds,
+                onCreateTag = onCreateTag,
+                onToggleTag = onToggleTag,
+                onRenameTag = onRenameTag,
+                onRecolorTag = onRecolorTag,
+                onDeleteTag = onDeleteTag,
+                onCreateCollection = onCreateCollection,
+                onToggleCollection = onToggleCollection,
+                onRenameCollection = onRenameCollection,
+                onDeleteCollection = onDeleteCollection,
+                onFilterByCollection = onFilterByCollection,
+            )
+
+            HorizontalDivider()
+
+            Text(strings.research.categoriesTitle, style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (category in state.allCategories) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AssistChip(
+                            onClick = {},
+                            label = { Text(category.name) },
+                        )
+                        IconButton(
+                            onClick = { deleteCategoryTarget = category },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .semantics {
+                                    contentDescription = strings.research.deleteCategoryTitle(category.name)
+                                },
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newCategoryName,
+                    onValueChange = { newCategoryName = it },
+                    singleLine = true,
+                    label = { Text(strings.research.newCategoryLabel) },
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                IconButton(
+                    onClick = {
+                        val trimmed = newCategoryName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onCreateCategory(trimmed)
+                            newCategoryName = ""
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics { contentDescription = strings.research.createCategoryDesc },
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                }
+            }
+        }
+    }
+
+    deleteCategoryTarget?.let { cat ->
+        AlertDialog(
+            onDismissRequest = { deleteCategoryTarget = null },
+            title = { Text(strings.research.deleteCategoryTitle(cat.name)) },
+            text = { Text(strings.research.deleteCategoryText) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteCategory(cat.id)
+                        deleteCategoryTarget = null
+                    },
+                ) { Text(strings.common.delete) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCategoryTarget = null }) { Text(strings.common.cancel) }
+            },
+        )
+    }
 }
 
 // ---- filter sheet ------------------------------------------------------------
@@ -655,6 +1143,7 @@ private fun NoteDetailCard(
 private fun FilterSheet(
     state: ResearchNotebookViewModel.UiState,
     onFilterChange: ((com.lexpira.core.annotation.model.ResearchFilter) -> com.lexpira.core.annotation.model.ResearchFilter) -> Unit,
+    onDateRangePresetChange: (DateRangePreset) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -671,8 +1160,8 @@ private fun FilterSheet(
 
             Text(strings.research.documentFilterLabel, style = MaterialTheme.typography.labelLarge)
             val rows = (state.results as? ResearchNotebookViewModel.ResultsState.Loaded)?.rows.orEmpty()
-            val documents = rows
-                .map { it.documentId to it.documentTitle }
+            val documents = (state.allDocuments.map { it.documentId to it.title } +
+                rows.map { it.documentId to it.documentTitle })
                 .distinctBy { it.first.value }
                 .sortedBy { it.second.lowercase(strings.locale) }
             FlowRow(
@@ -781,26 +1270,24 @@ private fun FilterSheet(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val now = remember { System.currentTimeMillis() }
-                val day = 24L * 60 * 60 * 1000
                 FilterChip(
-                    selected = state.filter.createdAfter == null && state.filter.createdBefore == null,
-                    onClick = { onFilterChange { it.copy(createdAfter = null, createdBefore = null) } },
+                    selected = state.dateRangePreset == DateRangePreset.ANYTIME,
+                    onClick = { onDateRangePresetChange(DateRangePreset.ANYTIME) },
                     label = { Text(strings.research.dateAnytime) },
                 )
                 FilterChip(
-                    selected = state.filter.createdAfter == now - 7 * day,
-                    onClick = { onFilterChange { it.copy(createdAfter = now - 7 * day, createdBefore = null) } },
+                    selected = state.dateRangePreset == DateRangePreset.LAST_7_DAYS,
+                    onClick = { onDateRangePresetChange(DateRangePreset.LAST_7_DAYS) },
                     label = { Text(strings.research.dateLast7Days) },
                 )
                 FilterChip(
-                    selected = state.filter.createdAfter == now - 30 * day,
-                    onClick = { onFilterChange { it.copy(createdAfter = now - 30 * day, createdBefore = null) } },
+                    selected = state.dateRangePreset == DateRangePreset.LAST_30_DAYS,
+                    onClick = { onDateRangePresetChange(DateRangePreset.LAST_30_DAYS) },
                     label = { Text(strings.research.dateLast30Days) },
                 )
                 FilterChip(
-                    selected = state.filter.createdAfter == now - 365 * day,
-                    onClick = { onFilterChange { it.copy(createdAfter = now - 365 * day, createdBefore = null) } },
+                    selected = state.dateRangePreset == DateRangePreset.LAST_YEAR,
+                    onClick = { onDateRangePresetChange(DateRangePreset.LAST_YEAR) },
                     label = { Text(strings.research.dateLastYear) },
                 )
             }

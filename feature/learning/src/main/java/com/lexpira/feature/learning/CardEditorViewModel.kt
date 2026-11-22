@@ -3,6 +3,8 @@ package com.lexpira.feature.learning
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lexpira.core.common.AppResult
+import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.dictionary.domain.AcademicDomain
 import com.lexpira.core.dictionary.domain.PartOfSpeech
 import com.lexpira.core.learning.ai.AiCardAssistRequest
@@ -18,10 +20,12 @@ import com.lexpira.core.learning.domain.DuplicateCandidate
 import com.lexpira.core.learning.domain.LearningDeck
 import com.lexpira.core.learning.domain.LearningNote
 import com.lexpira.core.learning.domain.LearningNoteRepository
+import com.lexpira.core.learning.domain.NoteExtractionSource
 import com.lexpira.core.learning.domain.StudyCard
 import com.lexpira.core.learning.domain.StudyCardRepository
 import com.lexpira.core.learning.scheduler.SchedulerMemoryState
 import com.lexpira.core.learning.scheduler.StudyDayClock
+import com.lexpira.core.learning.templates.BuiltInCardTemplates
 import com.lexpira.core.learning.templates.CardGenerationService
 import com.lexpira.core.learning.templates.ClozeEngine
 import com.lexpira.core.learning.templates.ClozeResolution
@@ -33,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.UUID
 import javax.inject.Inject
 
 data class CardEditorUiState(
@@ -71,6 +76,7 @@ class CardEditorViewModel @Inject constructor(
     private val templateRepository: CardTemplateRepository,
     private val cardGenerator: CardGenerationService,
     private val aiSuggestionService: AiCardSuggestionService,
+    private val preferencesSource: UserPreferenceSource,
     private val clock: StudyDayClock,
 ) : ViewModel() {
 
@@ -82,7 +88,8 @@ class CardEditorViewModel @Inject constructor(
             _state.update { it.copy(loading = true, message = null) }
             val note = noteRepository.byId(noteId)
             if (note == null) {
-                _state.update { it.copy(loading = false, message = "Learning note not found.") }
+                val strings = preferencesSource.currentStrings()
+                _state.update { it.copy(loading = false, message = strings.learning.common.msgNoteNotFound) }
                 return@launch
             }
             val cards = cardRepository.forNote(noteId)
@@ -139,7 +146,10 @@ class CardEditorViewModel @Inject constructor(
         val existing = s.note ?: return
         val cleanMeaning = s.contextualMeaning.trim()
         if (cleanMeaning.isEmpty()) {
-            _state.update { it.copy(message = "Contextual meaning cannot be empty.") }
+            viewModelScope.launch {
+                val strings = preferencesSource.currentStrings()
+                _state.update { it.copy(message = strings.learning.common.msgMeaningEmpty) }
+            }
             return
         }
         val edited = existing.userEditedFields.toMutableSet()
@@ -172,11 +182,12 @@ class CardEditorViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(saving = true) }
             val res = noteRepository.upsert(updated)
+            val strings = preferencesSource.currentStrings()
             _state.update {
                 it.copy(
                     saving = false,
                     note = (res as? AppResult.Ok)?.value ?: existing,
-                    message = if (res is AppResult.Ok) "Note saved. All study card review histories preserved." else "Could not save note.",
+                    message = if (res is AppResult.Ok) strings.learning.common.msgNoteSaved else strings.learning.common.msgNoteSaveFailed,
                 )
             }
             load(existing.id)
@@ -186,6 +197,7 @@ class CardEditorViewModel @Inject constructor(
     fun addCardType(type: CardType, deckId: String, explicitClozeSpan: ClozeSpan? = null) {
         val note = _state.value.note ?: return
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val templates = templateRepository.ensureDefaultTemplates()
             val deck = deckRepository.deckById(deckId) ?: deckRepository.ensureDefaults().first
             val now = clock.nowMillis()
@@ -199,10 +211,10 @@ class CardEditorViewModel @Inject constructor(
             )
             val cardToCreate = if (type == CardType.CONTEXTUAL_CLOZE && explicitClozeSpan != null) {
                 val base = report.cards.firstOrNull() ?: StudyCard(
-                    id = java.util.UUID.randomUUID().toString(),
+                    id = UUID.randomUUID().toString(),
                     learningNoteId = note.id,
                     cardType = CardType.CONTEXTUAL_CLOZE,
-                    templateId = com.lexpira.core.learning.templates.BuiltInCardTemplates.ID_CONTEXTUAL_CLOZE,
+                    templateId = BuiltInCardTemplates.ID_CONTEXTUAL_CLOZE,
                     deckId = deck.id,
                     siblingGroupId = note.id,
                     createdAt = now,
@@ -221,13 +233,16 @@ class CardEditorViewModel @Inject constructor(
             }
 
             if (cardToCreate == null) {
-                val reason = report.skippedReasons[type] ?: "Could not generate ${LearningFormatters.cardTypeLabel(type)} card."
+                val reason = report.skippedReasons[type]
+                    ?: strings.learning.common.msgCardTypeAddFailed(LearningFormatters.cardTypeLabel(type, strings))
                 _state.update { it.copy(message = reason) }
                 return@launch
             }
             cardRepository.createCardWithInitialState(cardToCreate, deck.schedulerPresetId)
             load(note.id)
-            _state.update { it.copy(message = "Added ${LearningFormatters.cardTypeLabel(type)} card.") }
+            _state.update {
+                it.copy(message = strings.learning.common.msgCardTypeAdded(LearningFormatters.cardTypeLabel(type, strings)))
+            }
         }
     }
 
@@ -242,18 +257,20 @@ class CardEditorViewModel @Inject constructor(
     fun moveCardToDeck(cardId: String, deckId: String) {
         val noteId = _state.value.note?.id ?: return
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             cardRepository.moveCardToDeck(cardId, deckId)
             load(noteId)
-            _state.update { it.copy(message = "Moved card to selected deck. Review history preserved.") }
+            _state.update { it.copy(message = strings.learning.common.msgCardMoved) }
         }
     }
 
     fun resetCardSchedule(cardId: String) {
         val noteId = _state.value.note?.id ?: return
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             cardRepository.resetScheduling(cardId, confirmed = true)
             load(noteId)
-            _state.update { it.copy(message = "Card schedule reset to New.") }
+            _state.update { it.copy(message = strings.learning.common.msgScheduleReset) }
         }
     }
 
@@ -268,17 +285,21 @@ class CardEditorViewModel @Inject constructor(
     fun mergeDuplicateIntoCurrent(duplicateNoteId: String) {
         val currentId = _state.value.note?.id ?: return
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val res = noteRepository.mergeNotes(sourceNoteId = duplicateNoteId, targetNoteId = currentId)
             when (res) {
                 is AppResult.Ok -> {
                     load(currentId)
                     _state.update {
                         it.copy(
-                            message = "Merged duplicate note: moved ${res.value.movedCardIds.size} card(s), preserved ${res.value.preservedReviewEventCount} review event(s).",
+                            message = strings.learning.common.msgMergedDuplicate(
+                                res.value.movedCardIds.size,
+                                res.value.preservedReviewEventCount,
+                            ),
                         )
                     }
                 }
-                is AppResult.Err -> _state.update { it.copy(message = res.error.displayMessage()) }
+                is AppResult.Err -> _state.update { it.copy(message = res.error.displayMessage(strings)) }
             }
         }
     }
@@ -314,6 +335,7 @@ class CardEditorViewModel @Inject constructor(
         val note = _state.value.note ?: return
         viewModelScope.launch {
             _state.update { it.copy(aiBusy = true, message = null) }
+            val strings = preferencesSource.currentStrings()
             val res = aiSuggestionService.requestSuggestion(
                 request = preview.boundedRequest,
                 documentId = note.documentId,
@@ -322,7 +344,7 @@ class CardEditorViewModel @Inject constructor(
             _state.update {
                 when (res) {
                     is AppResult.Ok -> it.copy(aiBusy = false, aiPreview = null, aiResult = res.value)
-                    is AppResult.Err -> it.copy(aiBusy = false, aiPreview = null, message = res.error.displayMessage())
+                    is AppResult.Err -> it.copy(aiBusy = false, aiPreview = null, message = res.error.displayMessage(strings))
                 }
             }
         }
@@ -332,10 +354,16 @@ class CardEditorViewModel @Inject constructor(
         applyDefinition: Boolean,
         applyExample: Boolean,
         applyGrammar: Boolean,
+        applySimplified: Boolean = false,
+        applySenseDifference: Boolean = false,
+        applyCloze: Boolean = false,
+        applyDistractors: Boolean = false,
+        applyProposedCards: Boolean = false,
     ) {
         val note = _state.value.note ?: return
         val aiRes = _state.value.aiResult ?: return
         viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
             val updated = aiSuggestionService.applyApprovedSuggestion(
                 note = note,
                 approved = aiRes.suggestion,
@@ -343,9 +371,108 @@ class CardEditorViewModel @Inject constructor(
                 applyClearerDefinition = applyDefinition,
                 applyExample = applyExample,
                 applyGrammarNote = applyGrammar,
+                applySimplifiedExplanation = applySimplified,
+                applySenseDifference = applySenseDifference,
+                applyClozeExample = applyCloze,
             )
             noteRepository.upsert(updated)
-            _state.update { it.copy(aiResult = null, message = "Applied approved AI suggestion (labeled AI-generated; PDF quote untouched).") }
+
+            val now = clock.nowMillis()
+            val currentCards = cardRepository.forNote(note.id)
+            val targetDeckId = currentCards.firstOrNull()?.deckId ?: deckRepository.ensureDefaults().first.id
+            val targetDeck = deckRepository.deckById(targetDeckId) ?: deckRepository.ensureDefaults().first
+
+            if (applyCloze && !aiRes.suggestion.clozeAnswer.isNullOrBlank()) {
+                val clozeAnswer = aiRes.suggestion.clozeAnswer!!.trim()
+                val existingCloze = currentCards.firstOrNull { it.cardType == CardType.CONTEXTUAL_CLOZE }
+                if (existingCloze != null) {
+                    cardRepository.updateCard(
+                        existingCloze.copy(
+                            frontConfig = existingCloze.frontConfig.copy(
+                                clozeTargetText = clozeAnswer,
+                                acceptedAnswers = (existingCloze.frontConfig.acceptedAnswers + clozeAnswer).distinct(),
+                            ),
+                        ),
+                    )
+                } else {
+                    val clozeCard = StudyCard(
+                        id = UUID.randomUUID().toString(),
+                        learningNoteId = note.id,
+                        cardType = CardType.CONTEXTUAL_CLOZE,
+                        templateId = BuiltInCardTemplates.ID_CONTEXTUAL_CLOZE,
+                        deckId = targetDeck.id,
+                        siblingGroupId = note.id,
+                        frontConfig = CardFrontConfig(
+                            clozeTargetText = clozeAnswer,
+                            acceptedAnswers = listOf(clozeAnswer, note.surfaceForm, note.lemma).distinct(),
+                        ),
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                    cardRepository.createCardWithInitialState(clozeCard, targetDeck.schedulerPresetId)
+                }
+            }
+
+            if (applyDistractors && aiRes.suggestion.distractors.isNotEmpty()) {
+                val distractors = aiRes.suggestion.distractors.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                val targetCards = currentCards.filter {
+                    it.cardType == CardType.MEANING_DISAMBIGUATION || it.cardType == CardType.WORD_RECOGNITION
+                }
+                for (card in targetCards) {
+                    cardRepository.updateCard(
+                        card.copy(frontConfig = card.frontConfig.copy(customDistractors = distractors)),
+                    )
+                }
+            }
+
+            var createdProposedCount = 0
+            if (applyProposedCards && aiRes.suggestion.proposedCardNotes.isNotEmpty()) {
+                val templates = templateRepository.ensureDefaultTemplates()
+                for (item in aiRes.suggestion.proposedCardNotes) {
+                    val word = item.word.trim()
+                    val meaning = item.meaning.trim()
+                    if (word.isEmpty() || meaning.isEmpty()) continue
+                    val proposedNote = LearningNote(
+                        id = "note-ai-${UUID.randomUUID()}",
+                        lemma = word,
+                        normalizedLemma = word.lowercase(Locale.ROOT),
+                        surfaceForm = word,
+                        sourceLanguage = note.sourceLanguage,
+                        targetLanguage = note.targetLanguage,
+                        contextualMeaning = meaning,
+                        sourceSentence = item.exampleSentence?.trim().orEmpty(),
+                        documentId = note.documentId,
+                        documentTitleSnapshot = note.documentTitleSnapshot,
+                        documentRevision = note.documentRevision,
+                        pageIndex = note.pageIndex,
+                        academicDomain = note.academicDomain,
+                        tags = note.tags,
+                        providerProvenance = listOf(aiRes.provenance),
+                        extractionMethod = NoteExtractionSource.MANUAL,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                    if (noteRepository.upsert(proposedNote) is AppResult.Ok) {
+                        val gen = cardGenerator.generateCards(
+                            note = proposedNote,
+                            deckId = targetDeck.id,
+                            enabledTemplates = templates,
+                            requestedTypes = setOf(CardType.WORD_RECOGNITION),
+                            existingCardTypes = emptySet(),
+                            nowMillis = now,
+                        )
+                        gen.cards.forEach { cardRepository.createCardWithInitialState(it, targetDeck.schedulerPresetId) }
+                        createdProposedCount++
+                    }
+                }
+            }
+
+            val feedback = if (createdProposedCount > 0) {
+                strings.learning.common.msgProposedCardsCreated(createdProposedCount)
+            } else {
+                strings.learning.common.msgAppliedAiSuggestion
+            }
+            _state.update { it.copy(aiResult = null, message = feedback) }
             load(note.id)
         }
     }

@@ -129,8 +129,20 @@ class DefaultLearningSessionManager @Inject constructor(
         val statesById = db.cardSchedulingStateDao().all()
             .associate { it.cardId to LearningEntityMappers.toDomain(it) }
 
-        val completedToday = db.reviewEventDao().countForStudyDay(studyDay)
-        val newLimit = (maxNewOverride ?: config.newCardsPerDay).coerceAtLeast(0)
+        val eventsToday = if (deckId != null) {
+            db.reviewEventDao().forStudyDayAndDeckActive(studyDay, deckId)
+        } else {
+            db.reviewEventDao().forStudyDayActive(studyDay)
+        }
+        val completedToday = eventsToday.size
+        val newIntroducedToday = eventsToday
+            .asSequence()
+            .filter { LearningEntityMappers.toDomain(it).previousStateSnapshot.learningState == LearningState.NEW }
+            .map { it.cardId }
+            .distinct()
+            .count()
+        val newLimit = (maxNewOverride ?: (config.newCardsPerDay - newIntroducedToday).coerceAtLeast(0))
+            .coerceAtLeast(0)
         val reviewLimit = (maxReviewsOverride ?: (config.maxReviewsPerDay - completedToday).coerceAtLeast(0))
             .coerceAtLeast(0)
 
@@ -166,7 +178,10 @@ class DefaultLearningSessionManager @Inject constructor(
         val orderedLearning = learningAndRelearning.sortedBy { it.second.dueAtMillis }
         val orderedDue = when (config.reviewOrder) {
             ReviewOrder.DUE_DATE_ASC -> dueReviews.sortedBy { it.second.dueAtMillis }
-            ReviewOrder.OVERDUE_FIRST -> dueReviews.sortedBy { it.second.dueAtMillis }
+            ReviewOrder.OVERDUE_FIRST -> dueReviews.sortedWith(
+                compareByDescending<Pair<StudyCard, SchedulerMemoryState>> { overdueRatio(it.second, nowMillis) }
+                    .thenBy { it.second.dueAtMillis }
+            )
             ReviewOrder.NEW_FIRST, ReviewOrder.MIXED -> dueReviews.sortedBy { it.second.dueAtMillis }
         }.take(reviewLimit)
         val orderedNew = newCards.sortedBy { it.first.createdAt }.take(newLimit)
@@ -507,8 +522,16 @@ class DefaultLearningSessionManager @Inject constructor(
         return result
     }
 
+    private fun overdueRatio(state: SchedulerMemoryState, nowMillis: Long): Double {
+        val scheduledMs = state.scheduledIntervalMs.coerceAtLeast(ONE_DAY_MS)
+        val lastReview = state.lastReviewAtMillis ?: (state.dueAtMillis - scheduledMs)
+        val elapsedMs = (nowMillis - lastReview).coerceAtLeast(0L)
+        return elapsedMs.toDouble() / scheduledMs.toDouble()
+    }
+
     companion object {
         /** Learning/relearning cards due within 20 minutes are re-queued inside the current session. */
         const val SHORT_TERM_REQUEUE_WINDOW_MS: Long = 20 * 60 * 1000L
+        private const val ONE_DAY_MS: Long = 24L * 60 * 60 * 1000L
     }
 }

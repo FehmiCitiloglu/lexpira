@@ -8,12 +8,16 @@ import com.lexpira.core.annotation.model.CommentDraft
 import com.lexpira.core.annotation.model.CommentId
 import com.lexpira.core.annotation.model.CommentStatus
 import com.lexpira.core.annotation.model.CommentThread
+import com.lexpira.core.annotation.model.Tag
+import com.lexpira.core.annotation.model.TagId
 import com.lexpira.core.annotation.model.ThreadId
 import com.lexpira.core.annotation.repository.CommentThreadRepository
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.database.LexpiraDatabase
+import com.lexpira.core.database.dao.AnnotationDao
 import com.lexpira.core.database.dao.CommentDao
+import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.entity.CommentEntity
 import com.lexpira.core.database.entity.CommentThreadEntity
 import com.lexpira.core.document.DocumentId
@@ -26,10 +30,15 @@ import java.util.UUID
  * write: parent must exist in the same thread, must not be deleted, and the chain to
  * the root must be acyclic with bounded depth. Comment deletion is soft; editing a
  * deleted comment REACTIVATES it (the documented undo path for comment deletion).
+ * Active comment bodies are kept indexed in `research_fts` via [ResearchIndexer].
  */
 class DefaultCommentThreadRepository(
     private val db: LexpiraDatabase,
     private val commentDao: CommentDao,
+    private val annotationDao: AnnotationDao? = null,
+    private val tagDao: TagDao? = null,
+    private val indexer: ResearchIndexer? = null,
+    private val mappers: AnnotationMappers = AnnotationMappers(),
 ) : CommentThreadRepository {
 
     override suspend fun createThread(annotationId: AnnotationId, draft: CommentDraft): AppResult<CommentThread> {
@@ -49,6 +58,7 @@ class DefaultCommentThreadRepository(
                     CommentEntity(rootId, threadId, null, body, CommentStatus.ACTIVE.name, draft.createdAt, draft.createdAt)
                 )
             }
+            reindexAnnotation(annotationId.value)
             AppResult.Ok(
                 CommentThread(
                     id = ThreadId(threadId),
@@ -115,6 +125,7 @@ class DefaultCommentThreadRepository(
                 commentDao.insertComment(comment)
                 commentDao.updateThread(thread.copy(updatedAt = createdAt))
             }
+            reindexAnnotation(thread.annotationId)
             AppResult.Ok(
                 Comment(
                     id = CommentId(comment.commentId),
@@ -143,6 +154,7 @@ class DefaultCommentThreadRepository(
         val updated = existing.copy(body = trimmed, status = CommentStatus.ACTIVE.name, updatedAt = updatedAt)
         return try {
             commentDao.updateComment(updated)
+            commentDao.threadById(updated.threadId)?.let { reindexAnnotation(it.annotationId) }
             AppResult.Ok(
                 Comment(
                     id = CommentId(updated.commentId),
@@ -164,10 +176,29 @@ class DefaultCommentThreadRepository(
             ?: return AppResult.Err(AppError.NotFound("Comment not found"))
         return try {
             commentDao.setCommentStatus(commentId.value, CommentStatus.DELETED.name, deletedAt)
+            commentDao.threadById(existing.threadId)?.let { reindexAnnotation(it.annotationId) }
             AppResult.Ok(Unit)
         } catch (e: Exception) {
             AppResult.Err(AppError.Storage("Could not delete comment", e))
         }
+    }
+
+    private suspend fun reindexAnnotation(annotationId: String) {
+        val annDao = annotationDao ?: return
+        val idx = indexer ?: return
+        val row = annDao.withAnchors(annotationId) ?: return
+        val annotation = mappers.toDomain(row)
+        if (annotation.isDeleted) return
+        val tags = tagDao?.tagsFor(annotationId).orEmpty().map {
+            Tag(
+                id = TagId(it.tagId),
+                name = it.name,
+                normalizedName = it.normalizedName,
+                colorArgb = it.colorArgb,
+                createdAt = it.createdAt,
+            )
+        }
+        idx.indexAnnotation(annotation, tags)
     }
 
     override suspend fun threadFor(annotationId: AnnotationId): CommentThread? =

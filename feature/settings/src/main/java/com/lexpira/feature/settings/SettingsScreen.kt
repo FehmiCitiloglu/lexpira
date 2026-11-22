@@ -74,7 +74,6 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .selectableGroup()
                 .padding(horizontal = 20.dp),
         ) {
             SectionTitle(strings.settings.languageSection)
@@ -96,29 +95,33 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
             SectionTitle(strings.settings.readingAppearanceSection)
-            androidx.compose.material3.TextButton(onClick = onOpenAbout) { Text(strings.settings.privacyAiDisclosureBtn) }
             Text(
                 strings.settings.readingAppearanceHint,
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(Modifier.height(8.dp))
-            SettingsViewModel.APPEARANCES.forEach { appearance ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(selected = prefs.globalAppearanceId == appearance.id, role = Role.RadioButton,
-                            onClick = { viewModel.setGlobalAppearance(appearance.id) })
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(
-                        selected = prefs.globalAppearanceId == appearance.id,
-                        onClick = null,
-                    )
-                    Text(
-                        strings.appearanceName(appearance.id, appearance.displayName),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+            Column(modifier = Modifier.selectableGroup()) {
+                SettingsViewModel.APPEARANCES.forEach { appearance ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = prefs.globalAppearanceId == appearance.id,
+                                role = Role.RadioButton,
+                                onClick = { viewModel.setGlobalAppearance(appearance.id) },
+                            )
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = prefs.globalAppearanceId == appearance.id,
+                            onClick = null,
+                        )
+                        Text(
+                            strings.appearanceName(appearance.id, appearance.displayName),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
                 }
             }
 
@@ -194,6 +197,23 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                Text(strings.common.open, style = MaterialTheme.typography.labelLarge)
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            SectionTitle(strings.settings.aboutSection)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenAbout)
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    strings.settings.privacyAiDisclosureBtn,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
                 Text(strings.common.open, style = MaterialTheme.typography.labelLarge)
             }
 

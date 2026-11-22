@@ -68,11 +68,12 @@ class ExplainWordService @Inject constructor(
             request
         }
 
+        val preferredModelId = request.modelId ?: prefs.effectiveModelIdFor(provider.providerId)
         val systemPrompt = ExplanationPromptBuilder.buildSystemPrompt(effectiveRequest)
         val userPrompt = ExplanationPromptBuilder.buildUserPrompt(effectiveRequest)
         val requestHash = RequestHasher.hash(
             provider.providerId,
-            request.modelId ?: prefs.modelId,
+            preferredModelId,
             systemPrompt,
             userPrompt,
             request.targetLanguage,
@@ -95,7 +96,7 @@ class ExplainWordService @Inject constructor(
             )
         }
 
-        val model = when (val resolved = router.resolve(AICapability.CONTEXT_EXPLANATION, request.modelId ?: prefs.modelId)) {
+        val model = when (val resolved = router.resolve(AICapability.CONTEXT_EXPLANATION, preferredModelId)) {
             is AppResult.Ok -> resolved.value
             is AppResult.Err -> return resolved
         }
@@ -197,13 +198,14 @@ class ExplainWordService @Inject constructor(
             return AppResult.Err(AppError.FeatureUnavailable("AI is disabled"))
         }
 
+        val preferredModelId = request.modelId ?: prefs.effectiveModelIdFor(provider.providerId)
         val effectiveRequest = request.copy(selectedText = boundedText)
         val systemPrompt = SummaryPromptBuilder.SYSTEM_PROMPT
         val userPrompt = SummaryPromptBuilder.buildUserPrompt(effectiveRequest)
         val requestHash = RequestHasher.hash(
             "summary-v1",
             provider.providerId,
-            request.modelId ?: prefs.modelId,
+            preferredModelId,
             systemPrompt,
             userPrompt,
             request.targetLanguage,
@@ -225,7 +227,7 @@ class ExplainWordService @Inject constructor(
             )
         }
 
-        val model = when (val resolved = router.resolve(AICapability.TEXT_GENERATION, request.modelId ?: prefs.modelId)) {
+        val model = when (val resolved = router.resolve(AICapability.TEXT_GENERATION, preferredModelId)) {
             is AppResult.Ok -> resolved.value
             is AppResult.Err -> return resolved
         }

@@ -216,4 +216,31 @@ class AnnotationViewModelTest {
         vm.undo()
         assertEquals(20f, vm.uiState.value.strokes.single().samples.first().x, 0.001f)
     }
+
+    @Test
+    fun `onStrokesCommitted commits cohort atomically in one publish and save while keeping per-stroke undo`() = runTest {
+        val repo = FakeInkRepository()
+        val vm = createViewModel(repo)
+        repo.flow.emit(emptyList())
+        advanceUntilIdle()
+
+        val s1 = makeStroke("s1", pageIndex = 0)
+        val s2 = makeStroke("s2", pageIndex = 0)
+        val revBefore = vm.uiState.value.revision
+
+        vm.onStrokesCommitted(listOf(s1, s2))
+        advanceUntilIdle()
+
+        assertEquals(revBefore + 1L, vm.uiState.value.revision)
+        assertEquals(listOf("s1", "s2"), vm.uiState.value.strokes.map { it.id })
+        assertEquals(listOf("save:s1,s2"), repo.operations)
+
+        // Each stroke in the cohort remains individually undoable.
+        vm.undo()
+        advanceUntilIdle()
+        assertEquals(listOf("s1"), vm.uiState.value.strokes.map { it.id })
+        vm.undo()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.strokes.isEmpty())
+    }
 }

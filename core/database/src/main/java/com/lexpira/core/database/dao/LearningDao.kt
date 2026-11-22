@@ -220,6 +220,18 @@ interface ReviewEventDao {
     @Query("SELECT COUNT(*) FROM review_events WHERE undone = 0 AND studyDay = :studyDay")
     suspend fun countForStudyDay(studyDay: String): Int
 
+    @Query("SELECT * FROM review_events WHERE undone = 0 AND studyDay = :studyDay")
+    suspend fun forStudyDayActive(studyDay: String): List<ReviewEventEntity>
+
+    @Query(
+        """
+        SELECT e.* FROM review_events e
+        INNER JOIN study_cards c ON c.cardId = e.cardId
+        WHERE e.undone = 0 AND e.studyDay = :studyDay AND c.deckId = :deckId
+        """
+    )
+    suspend fun forStudyDayAndDeckActive(studyDay: String, deckId: String): List<ReviewEventEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(event: ReviewEventEntity)
 

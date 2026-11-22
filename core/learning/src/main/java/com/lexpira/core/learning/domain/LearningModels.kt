@@ -112,6 +112,7 @@ data class CardFrontConfig(
     val clozeEndOffset: Int? = null,
     val clozeTargetText: String? = null,
     val acceptedAnswers: List<String> = emptyList(),
+    val customDistractors: List<String> = emptyList(),
     val showContextHint: Boolean = true,
     val showIpa: Boolean = true,
     val ocrUncertain: Boolean = false,

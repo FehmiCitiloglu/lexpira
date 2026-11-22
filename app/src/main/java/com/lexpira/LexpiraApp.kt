@@ -1,5 +1,8 @@
 package com.lexpira
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.navigation.NavType
@@ -9,6 +12,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.lexpira.core.common.preferences.AppLanguage
 import com.lexpira.core.designsystem.LexpiraTheme
+import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.feature.aisettings.AiSettingsScreen
 import com.lexpira.feature.library.LibraryScreen
 import com.lexpira.feature.reader.ReaderWorkspaceScreen
@@ -43,17 +47,36 @@ object Routes {
 @Composable
 fun LexpiraApp(
     navigateToRoute: String? = null,
+    onRouteHandled: () -> Unit = {},
+    intentErrorMessage: String? = null,
+    onDismissIntentError: () -> Unit = {},
     appLanguage: AppLanguage = AppLanguage.SYSTEM,
 ) {
     LexpiraTheme(appLanguage = appLanguage) {
         val navController = rememberNavController()
+        val strings = LocalAppStrings.current
 
         LaunchedEffect(navigateToRoute) {
             navigateToRoute?.let { route ->
                 navController.navigate(route) {
                     popUpTo(Routes.LIBRARY)
+                    launchSingleTop = true
                 }
+                onRouteHandled()
             }
+        }
+
+        if (intentErrorMessage != null) {
+            AlertDialog(
+                onDismissRequest = onDismissIntentError,
+                title = { Text(strings.common.appName) },
+                text = { Text(intentErrorMessage) },
+                confirmButton = {
+                    TextButton(onClick = onDismissIntentError) {
+                        Text(strings.common.ok)
+                    }
+                },
+            )
         }
 
         NavHost(navController = navController, startDestination = Routes.LIBRARY) {
@@ -126,6 +149,11 @@ fun LexpiraApp(
                     onBack = { navController.popBackStack() },
                     onOpenSource = { documentId, pageIndex, captureId ->
                         navController.navigate(Routes.reader(documentId, pageIndex, captureId))
+                    },
+                    onOpenLearningStudio = {
+                        navController.navigate(Routes.VOCABULARY) {
+                            launchSingleTop = true
+                        }
                     },
                 )
             }

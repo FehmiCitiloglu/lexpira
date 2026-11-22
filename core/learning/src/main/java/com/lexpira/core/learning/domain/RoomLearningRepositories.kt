@@ -5,9 +5,11 @@ import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.database.LexpiraDatabase
 import com.lexpira.core.dictionary.domain.LexicalProvenance
+import com.lexpira.core.dictionary.domain.PartOfSpeech
 import com.lexpira.core.dictionary.domain.VocabularyCapture
 import com.lexpira.core.dictionary.domain.VocabularyCaptureRepository
 import com.lexpira.core.dictionary.domain.WordNormalizer
+import com.lexpira.core.dictionary.provider.BuiltInAcademicLexicon
 import com.lexpira.core.learning.scheduler.HistoricalReviewRecord
 import com.lexpira.core.learning.scheduler.LearningState
 import com.lexpira.core.learning.scheduler.SchedulerConfiguration
@@ -646,6 +648,25 @@ class DefaultLearningRepository @Inject constructor(
             return@safeDb updatedNote to (existingCards + report.cards)
         }
 
+        val anchorEntity = capture.documentAnchorId?.let { db.annotationDao().anchorById(it) }
+        val extractionMethod = when (anchorEntity?.extractionMethod) {
+            "OCR_TEXT" -> NoteExtractionSource.OCR_TEXT
+            "USER_SELECTED_REGION" -> NoteExtractionSource.USER_SELECTION
+            else -> NoteExtractionSource.EMBEDDED_PDF_TEXT
+        }
+        val resolvedPos: PartOfSpeech? = capture.partOfSpeech ?: run {
+            val entries = BuiltInAcademicLexicon.lookup(capture.lemma)
+                .ifEmpty { BuiltInAcademicLexicon.lookup(capture.surfaceForm) }
+            val allSenses = entries.flatMap { it.senses }
+            val matchedSense = capture.selectedSenseId?.let { id ->
+                allSenses.firstOrNull { it.id == id }
+            } ?: allSenses.firstOrNull { sense ->
+                sense.gloss.equals(capture.contextualMeaning.trim(), ignoreCase = true) ||
+                    sense.translatedGlosses.any { it.text.equals(capture.contextualMeaning.trim(), ignoreCase = true) }
+            } ?: allSenses.singleOrNull()
+            matchedSense?.partOfSpeech
+        }
+
         val note = LearningNote(
             id = "note-${capture.id}",
             sourceVocabularyCaptureId = capture.id,
@@ -654,7 +675,7 @@ class DefaultLearningRepository @Inject constructor(
             surfaceForm = capture.surfaceForm,
             sourceLanguage = capture.sourceLanguage,
             targetLanguage = capture.targetLanguage,
-            partOfSpeech = null,
+            partOfSpeech = resolvedPos,
             lexicalSenseId = capture.selectedSenseId?.value,
             contextualMeaning = capture.contextualMeaning,
             alternativeMeanings = capture.alternativeMeanings,
@@ -677,7 +698,7 @@ class DefaultLearningRepository @Inject constructor(
             tags = emptyList(),
             providerProvenance = capture.providerProvenance,
             userEditedFields = emptySet(),
-            extractionMethod = NoteExtractionSource.EMBEDDED_PDF_TEXT,
+            extractionMethod = extractionMethod,
             createdAt = capture.savedAt,
             updatedAt = now,
         )

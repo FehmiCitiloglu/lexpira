@@ -20,6 +20,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -28,25 +30,29 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
-import com.lexpira.core.designsystem.LocalAppStrings
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.lexpira.core.annotation.geometry.MarginNoteLayoutEngine
+import com.lexpira.core.annotation.model.AnchorStatus
 import com.lexpira.core.annotation.model.Annotation
-import com.lexpira.core.annotation.model.AnnotationType
+import com.lexpira.core.designsystem.LocalAppStrings
+import kotlin.math.roundToInt
 
 /**
- * Academic margin notes panel (Phase 3 §11). Cards are laid out by the real
- * [MarginNoteLayoutEngine] algorithm against their anchor's vertical position —
- * never absolute positioning — so long notes never overlap and overflow cards stay
- * reachable (virtualized + overflow jump list). Note positions derive from stored
- * page/anchor coordinates, so they follow the document under scroll/zoom.
+ * Academic margin notes panel (Phase 3 §11). Cards on visible pages are laid out by
+ * [MarginNoteLayoutEngine] against their anchor's vertical position (`placement.top`
+ * and `placement.isVirtual`), guarding against non-finite (`Float.NaN`) off-screen
+ * coordinates. Off-screen page notes remain listed below so every note stays reachable.
  */
 @Composable
 fun MarginNotesPanel(
@@ -59,22 +65,39 @@ fun MarginNotesPanel(
     onJumpToSource: (Annotation) -> Unit,
     modifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
+    viewportTick: Int = 0,
+    anchorStatuses: Map<String, AnchorStatus> = emptyMap(),
+    hasActiveSelection: Boolean = false,
+    onReanchorNote: ((Annotation) -> Unit)? = null,
 ) {
-    val requests = remember(notes, viewportTop, viewportHeight) {
-        notes.map { note ->
-            MarginNoteLayoutEngine.MarginCardRequest(
-                id = note.id.value,
-                anchorY = anchorYFor(note),
-                measuredHeight = estimateCardHeight(note),
-                expanded = true,
-            )
+    val safeViewportTop = if (viewportTop.isFinite()) viewportTop else 0f
+    val safeViewportHeight = if (viewportHeight.isFinite() && viewportHeight > 0f) viewportHeight else 600f
+    val notesById = remember(notes) { notes.associateBy { it.id.value } }
+
+    val (visibleRequests, offscreenNotes) = remember(notes, safeViewportTop, safeViewportHeight, viewportTick) {
+        val visible = ArrayList<MarginNoteLayoutEngine.MarginCardRequest>()
+        val offscreen = ArrayList<Annotation>()
+        notes.forEach { note ->
+            val rawY = anchorYFor(note)
+            if (rawY.isFinite()) {
+                visible += MarginNoteLayoutEngine.MarginCardRequest(
+                    id = note.id.value,
+                    anchorY = rawY,
+                    measuredHeight = estimateCardHeight(note),
+                    expanded = true,
+                )
+            } else {
+                offscreen += note
+            }
         }
+        visible to offscreen
     }
-    val layout = remember(requests, viewportTop, viewportHeight) {
+
+    val layout = remember(visibleRequests, safeViewportTop, safeViewportHeight) {
         MarginNoteLayoutEngine.layout(
-            cards = requests,
-            viewportTop = viewportTop,
-            viewportBottom = viewportTop + viewportHeight,
+            cards = visibleRequests,
+            viewportTop = safeViewportTop,
+            viewportBottom = safeViewportTop + safeViewportHeight,
         )
     }
 
@@ -144,29 +167,89 @@ fun MarginNotesPanel(
                     )
                 }
             } else {
+                val physicalPlacements = layout.placements.filterNot { it.isVirtual }
+                val virtualCount = layout.placements.size - physicalPlacements.size
+                val density = LocalDensity.current
+                val gapPx = with(density) { 8.dp.roundToPx() }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(12.dp),
-                    verticalArrangement = Arrangement.Top,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    layout.placements.forEach { placement ->
-                        val note = notes.firstOrNull { it.id.value == placement.id } ?: return@forEach
-                        MarginNoteCard(
-                            note = note,
-                            isOverflowing = placement.isOverflowing,
-                            onOpen = { onOpenNote(note) },
-                            onJump = { onJumpToSource(note) },
-                            modifier = Modifier.padding(bottom = 10.dp),
-                        )
+                    if (physicalPlacements.isNotEmpty()) {
+                        Layout(
+                            modifier = Modifier.fillMaxWidth(),
+                            content = {
+                                physicalPlacements.forEach { placement ->
+                                    val note = notesById[placement.id] ?: return@forEach
+                                    MarginNoteCard(
+                                        note = note,
+                                        isOverflowing = placement.isOverflowing,
+                                        anchorStatus = anchorStatuses[note.id.value],
+                                        hasActiveSelection = hasActiveSelection,
+                                        onOpen = { onOpenNote(note) },
+                                        onJump = { onJumpToSource(note) },
+                                        onReanchor = onReanchorNote?.let { cb -> { cb(note) } },
+                                    )
+                                }
+                            },
+                        ) { measurables, constraints ->
+                            val childConstraints = Constraints(
+                                minWidth = constraints.maxWidth,
+                                maxWidth = constraints.maxWidth,
+                                minHeight = 0,
+                                maxHeight = Constraints.Infinity,
+                            )
+                            val placeables = measurables.map { it.measure(childConstraints) }
+                            val yCoords = IntArray(placeables.size)
+                            var prevBottom = 0
+                            placeables.forEachIndexed { index, placeable ->
+                                val desiredTop = (physicalPlacements[index].top - safeViewportTop)
+                                    .coerceAtLeast(0f)
+                                    .roundToInt()
+                                val y = maxOf(desiredTop, prevBottom)
+                                yCoords[index] = y
+                                prevBottom = y + placeable.height + gapPx
+                            }
+                            val contentHeight = maxOf(
+                                prevBottom,
+                                (layout.totalContentHeight - safeViewportTop).coerceAtLeast(0f).roundToInt(),
+                            )
+                            layout(constraints.maxWidth, contentHeight) {
+                                placeables.forEachIndexed { index, placeable ->
+                                    placeable.placeRelative(0, yCoords[index])
+                                }
+                            }
+                        }
                     }
-                    if (layout.overflowIds.isNotEmpty()) {
+
+                    val hiddenCount = virtualCount + layout.overflowIds.size
+                    if (hiddenCount > 0) {
                         Text(
-                            strings.annotate.moreNotesOverflow(layout.overflowIds.size),
+                            strings.annotate.moreNotesOverflow(hiddenCount),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.outline,
                         )
+                    }
+
+                    if (offscreenNotes.isNotEmpty()) {
+                        if (physicalPlacements.isNotEmpty()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        }
+                        offscreenNotes.forEach { note ->
+                            MarginNoteCard(
+                                note = note,
+                                isOverflowing = false,
+                                anchorStatus = anchorStatuses[note.id.value],
+                                hasActiveSelection = hasActiveSelection,
+                                onOpen = { onOpenNote(note) },
+                                onJump = { onJumpToSource(note) },
+                                onReanchor = onReanchorNote?.let { cb -> { cb(note) } },
+                            )
+                        }
                     }
                 }
             }
@@ -178,11 +261,15 @@ fun MarginNotesPanel(
 private fun MarginNoteCard(
     note: Annotation,
     isOverflowing: Boolean,
+    anchorStatus: AnchorStatus?,
+    hasActiveSelection: Boolean,
     onOpen: () -> Unit,
     onJump: () -> Unit,
+    onReanchor: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val needsRepair = anchorStatus == AnchorStatus.ORPHANED || anchorStatus == AnchorStatus.AMBIGUOUS
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -191,7 +278,14 @@ private fun MarginNoteCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        border = BorderStroke(
+            width = if (needsRepair) 1.25.dp else 1.dp,
+            color = if (needsRepair) {
+                MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            },
+        ),
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -204,6 +298,15 @@ private fun MarginNoteCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                val pageNum = note.anchors.firstOrNull()?.startPageIndex?.plus(1)
+                if (pageNum != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        strings.common.pageNumber(pageNum),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -224,6 +327,55 @@ private fun MarginNoteCard(
                         contentDescription = strings.annotate.jumpToSourceDesc,
                         modifier = Modifier.size(16.dp),
                     )
+                }
+            }
+            if (needsRepair) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (anchorStatus == AnchorStatus.ORPHANED) {
+                                    strings.reader.anchorStatusOrphaned
+                                } else {
+                                    strings.reader.anchorStatusAmbiguous
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        if (onReanchor != null) {
+                            if (hasActiveSelection) {
+                                TextButton(
+                                    onClick = onReanchor,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                ) {
+                                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.reader.reanchorAction, style = MaterialTheme.typography.labelSmall)
+                                }
+                            } else {
+                                Text(
+                                    strings.reader.anchorReanchorPrompt,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             val quote = note.anchors.firstOrNull()?.selectedText.orEmpty()

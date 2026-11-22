@@ -122,6 +122,7 @@ data class SearchHit(
     val charStart: Int,
     val charEnd: Int,
     val context: String,
+    val bounds: List<PageRect> = emptyList(),
 )
 
 interface PageNavigationController {

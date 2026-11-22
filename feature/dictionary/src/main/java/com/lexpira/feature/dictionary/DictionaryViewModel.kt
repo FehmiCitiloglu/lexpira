@@ -339,6 +339,7 @@ class DictionaryViewModel @Inject constructor(
                 pronunciation = entry.pronunciation,
                 providerProvenance = listOfNotNull(entry.provenance, sense.provenance, translation?.provenance).distinct(),
                 savedAt = time.nowMillis(),
+                partOfSpeech = sense.partOfSpeech,
             )
             val result = vocabulary.saveWithAnchor(capture, request.anchor)
             if (token != generation) return@launch

@@ -68,6 +68,7 @@ class TextMarkPdfExportService @Inject constructor(
         marks: List<TextMark>,
         outputUri: Uri,
         includeApproximations: Boolean = false,
+        password: String? = null,
     ): AppResult<ExportReport> = withContext(Dispatchers.IO) {
         if (sourceUri == outputUri) {
             return@withContext AppResult.Err(
@@ -83,7 +84,7 @@ class TextMarkPdfExportService @Inject constructor(
         val loader = SandboxedPdfLoader(context.applicationContext, Dispatchers.IO)
         var document: EditablePdfDocument? = null
         try {
-            val opened = loader.openDocument(sourceUri, null)
+            val opened = loader.openDocument(sourceUri, password)
             document = opened as? EditablePdfDocument
                 ?: return@withContext AppResult.Err(
                     AppError.FeatureUnavailable("This build of the PDF engine does not support editing")
@@ -101,10 +102,13 @@ class TextMarkPdfExportService @Inject constructor(
             }
 
             val handle = document.createWriteHandle()
-            val pfd: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(outputUri, "w")
-                ?: return@withContext AppResult.Err(AppError.Storage("Cannot open export destination"))
-            pfd.use { descriptor -> handle.writeTo(descriptor) }
-            handle.close()
+            try {
+                val pfd: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(outputUri, "w")
+                    ?: return@withContext AppResult.Err(AppError.Storage("Cannot open export destination"))
+                pfd.use { descriptor -> handle.writeTo(descriptor) }
+            } finally {
+                runCatching { handle.close() }
+            }
 
             AppResult.Ok(
                 ExportReport(

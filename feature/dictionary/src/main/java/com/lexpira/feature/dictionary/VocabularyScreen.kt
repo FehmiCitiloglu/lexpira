@@ -21,7 +21,6 @@ import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.dictionary.domain.VocabularyCapture
 import com.lexpira.core.dictionary.domain.PackId
 import com.lexpira.core.dictionary.domain.DictionaryPack
-import com.lexpira.core.dictionary.study.RecallGrade
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 
@@ -30,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 fun VocabularyScreen(
     onBack: () -> Unit,
     onOpenSource: (String, Int, String) -> Unit,
+    onOpenLearningStudio: () -> Unit = onBack,
     viewModel: VocabularyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -38,7 +38,6 @@ fun VocabularyScreen(
     var deleting by remember { mutableStateOf<VocabularyCapture?>(null) }
     var removingPack by remember { mutableStateOf<DictionaryPack?>(null) }
     var updating by rememberSaveable { mutableStateOf<String?>(null) }
-    var reviewing by rememberSaveable { mutableStateOf(false) }
     var showMlKitConsent by remember { mutableStateOf(false) }
     var showAddModelPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -60,19 +59,20 @@ fun VocabularyScreen(
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                val due = state.words.count { (state.reviews[it.id]?.dueAt ?: 0) <= state.now }
-                Text(strings.vocabulary.dailyReviewDue(due), style = MaterialTheme.typography.titleLarge)
-                Button(onClick = { reviewing = !reviewing }, enabled = due > 0 || reviewing) {
-                    Text(if (reviewing) strings.vocabulary.closeReview else strings.vocabulary.reviewFlashcards)
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.vocabulary.legacyRedirectTitle, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            strings.vocabulary.legacyRedirectBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(onClick = onOpenLearningStudio) {
+                            Text(strings.vocabulary.openLearningStudioBtn)
+                        }
+                    }
                 }
                 speechMessage?.let { Text(it) }
-            }
-            if (reviewing) item {
-                val card = state.words.firstOrNull { (state.reviews[it.id]?.dueAt ?: 0) <= state.now }
-                if (card == null) Text(strings.vocabulary.allDueComplete)
-                else ReviewCard(card, state.grading, onSpeak = {
-                    speechMessage = speech.speak(card.surfaceForm, card.sourceLanguage, strings.dictionary)
-                }, onGrade = { viewModel.grade(card.id, it) })
             }
             item {
                 Text(strings.vocabulary.languageToolsTitle, style = MaterialTheme.typography.titleLarge)
@@ -240,34 +240,4 @@ fun VocabularyScreen(
             appLanguage = strings.language,
         )
     }
-}
-
-@Composable
-private fun ReviewCard(word: VocabularyCapture, busy: Boolean, onSpeak: () -> Unit, onGrade: (RecallGrade) -> Unit) {
-    val strings = LocalAppStrings.current
-    var revealed by remember(word.id) { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(word.surfaceForm, style = MaterialTheme.typography.headlineMedium)
-        word.pronunciation?.ipa?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Text(word.sourceSentence)
-        TextButton(onClick = onSpeak) { Text(strings.dictionary.pronounce) }
-        if (!revealed) Button(onClick = { revealed = true }) { Text(strings.vocabulary.revealMeaning) }
-        else {
-            Text(word.contextualMeaning, style = MaterialTheme.typography.titleLarge)
-            if (word.alternativeMeanings.isNotEmpty()) {
-                Text(strings.vocabulary.otherMeaningsPrefix(word.alternativeMeanings.joinToString(" · ")), style = MaterialTheme.typography.bodySmall)
-            }
-            if (word.selectedSynonyms.isNotEmpty()) {
-                Text(strings.vocabulary.synonymsPrefix(word.selectedSynonyms.joinToString(", ")), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
-            word.translatedSentence?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-            word.providerProvenance.forEach { ProvenanceLabel(it) }
-            Text(strings.vocabulary.howWellRecalled)
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RecallGrade.entries.forEach { grade ->
-                    Button(onClick = { onGrade(grade) }, enabled = !busy) { Text(strings.recallGradeLabel(grade.name)) }
-                }
-            }
-        }
-    } }
 }

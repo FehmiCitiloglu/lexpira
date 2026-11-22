@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,8 +61,8 @@ import com.lexpira.core.designsystem.LocalAppStrings
 fun ResearchExportDialog(
     exportState: ResearchNotebookViewModel.ExportState,
     restoreReport: RestoreReport?,
-    onPrepareExport: (ExportFormat) -> Unit,
-    onWriteToUri: (Uri, ExportFormat) -> Unit,
+    onPrepareExport: (ExportFormat, Boolean) -> Unit,
+    onWriteToUri: (Uri, ExportFormat, Boolean) -> Unit,
     onImportFromUri: (Uri) -> Unit,
     onClearRestoreReport: () -> Unit,
     onDismiss: () -> Unit,
@@ -71,11 +72,12 @@ fun ResearchExportDialog(
     val strings = LocalAppStrings.current
     var formatName by remember { mutableStateOf(ExportFormat.MARKDOWN.name) }
     val format = ExportFormat.valueOf(formatName)
+    var includeHighlights by remember { mutableStateOf(false) }
     var pendingDestination by remember { mutableStateOf(Destination.NONE) }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
-    ) { uri -> uri?.let { onWriteToUri(it, format) } }
+    ) { uri -> uri?.let { onWriteToUri(it, format, includeHighlights) } }
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -116,10 +118,26 @@ fun ResearchExportDialog(
                     )
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = strings.research.includeHighlightsToggle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = includeHighlights,
+                        onCheckedChange = { includeHighlights = it },
+                    )
+                }
+
                 Button(
                     onClick = {
                         pendingDestination = Destination.SHARE
-                        onPrepareExport(format)
+                        onPrepareExport(format, includeHighlights)
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -130,7 +148,7 @@ fun ResearchExportDialog(
                 OutlinedButton(
                     onClick = {
                         pendingDestination = Destination.SAVE
-                        onPrepareExport(format)
+                        onPrepareExport(format, includeHighlights)
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {

@@ -31,9 +31,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.lexpira.core.annotation.geometry.HighlightRegionBuilder
 import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationPayload
 import com.lexpira.core.annotation.model.AnnotationType
+import com.lexpira.core.annotation.model.HighlightSemantic
 import com.lexpira.core.annotation.model.TextQuad
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.pdf.PdfReaderView
@@ -95,19 +97,39 @@ fun HighlightCanvas(
     viewportTick: Int = 0,
 ) {
     if (mapper == null || marks.isEmpty()) return
+    val byId = remember(marks) { marks.associateBy { it.id.value } }
+    val resolvedBands = remember(marks) {
+        val rawBands = marks.flatMap { annotation ->
+            val semantic = (annotation.payload as? AnnotationPayload.TextMark)?.semantic
+                ?: HighlightSemantic.CUSTOM
+            val pageGeoms = annotation.anchors.flatMap { it.pageGeometry }
+            if (pageGeoms.isEmpty()) {
+                emptyList()
+            } else {
+                HighlightRegionBuilder.bandsFor(
+                    annotationId = annotation.id.value,
+                    geometry = pageGeoms,
+                    colorArgb = annotation.colorArgb,
+                    opacity = annotation.opacity,
+                    semantic = semantic,
+                    createdAt = annotation.createdAt,
+                )
+            }
+        }
+        HighlightRegionBuilder.resolveOverlaps(rawBands)
+    }
+
     Canvas(modifier = modifier.fillMaxSize()) {
         // Read viewportTick in DrawScope so pan/zoom recompositions invalidate the canvas.
         val tick = viewportTick
-        marks.forEach { annotation ->
+        resolvedBands.forEach { band ->
+            val annotation = byId[band.annotationId] ?: return@forEach
             val color = annotation.displayColor(darkMode)
-            annotation.anchors.forEach { anchor ->
-                anchor.pageGeometry.forEach { page ->
-                    page.quads.forEach { quad ->
-                        val (offset, size) = mapper.rectOf(page.pageIndex, quad)
-                        if (offset == Offset.Unspecified || size == Size.Zero) return@forEach
-                        drawMark(annotation.type, color, annotation.opacity, offset, size)
-                    }
-                }
+            val paintOpacity = band.effectiveOpacity
+            band.rects.forEach { quad ->
+                val (offset, size) = mapper.rectOf(band.pageIndex, quad)
+                if (offset == Offset.Unspecified || size == Size.Zero) return@forEach
+                drawMark(annotation.type, color, paintOpacity, offset, size)
             }
         }
     }

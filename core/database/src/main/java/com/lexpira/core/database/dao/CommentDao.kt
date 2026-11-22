@@ -18,8 +18,14 @@ interface CommentDao {
     @Insert
     suspend fun insertThread(thread: CommentThreadEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertThreadIgnore(thread: CommentThreadEntity): Long
+
     @Insert
     suspend fun insertComment(comment: CommentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCommentIgnore(comment: CommentEntity): Long
 
     @Update
     suspend fun updateComment(comment: CommentEntity)

@@ -6,6 +6,7 @@ import com.lexpira.core.annotation.model.AnnotationPayload
 import com.lexpira.core.annotation.model.AnnotationRelation
 import com.lexpira.core.annotation.model.AnnotationType
 import com.lexpira.core.annotation.model.AnchorId
+import com.lexpira.core.annotation.model.CategoryId
 import com.lexpira.core.annotation.model.Collection
 import com.lexpira.core.annotation.model.CollectionId
 import com.lexpira.core.annotation.model.Comment
@@ -15,6 +16,7 @@ import com.lexpira.core.annotation.model.CommentThread
 import com.lexpira.core.annotation.model.DocumentTextAnchor
 import com.lexpira.core.annotation.model.ExtractionMethod
 import com.lexpira.core.annotation.model.HighlightSemantic
+import com.lexpira.core.annotation.model.NoteCategory
 import com.lexpira.core.annotation.model.NoteType
 import com.lexpira.core.annotation.model.PageGeometry
 import com.lexpira.core.annotation.model.RefType
@@ -93,12 +95,13 @@ enum class ExportFormat(val fileExtension: String, val mimeType: String) {
 data class BundleDocument(
     val documentId: DocumentId,
     val title: String,
+    val documentRevision: Int = 0,
 )
 
 /**
  * Everything the research workspace exports: all note-bearing annotations (with
- * their anchors), comment threads, tags, collections and relations. Lists are
- * expected to be deterministically ordered (see [ResearchExportAssembler]).
+ * their anchors), comment threads, tags, collections, categories and relations.
+ * Lists are expected to be deterministically ordered (see [ResearchExportAssembler]).
  */
 data class ResearchExportBundle(
     val formatVersion: Int,
@@ -113,6 +116,8 @@ data class ResearchExportBundle(
     val tagAssignments: List<TagAssignment> = emptyList(),
     /** collection -> annotation memberships (backup fidelity; empty is allowed). */
     val collectionMemberships: List<CollectionMembership> = emptyList(),
+    /** User-defined note categories (backup fidelity; empty is allowed). */
+    val categories: List<NoteCategory> = emptyList(),
 ) {
     companion object {
         const val FORMAT_VERSION: Int = 1
@@ -141,6 +146,7 @@ data class ResearchBackup(
     val relations: List<AnnotationRelation>,
     val tagAssignments: List<TagAssignment> = emptyList(),
     val collectionMemberships: List<CollectionMembership> = emptyList(),
+    val categories: List<NoteCategory> = emptyList(),
 )
 
 /** Outcome of a restore/import run, surfaced in the export dialog. */
@@ -279,6 +285,9 @@ object FallbackResearchExportApi : ResearchExportApi {
                 tags = backup.tags,
                 collections = backup.collections,
                 relations = backup.relations,
+                tagAssignments = backup.tagAssignments,
+                collectionMemberships = backup.collectionMemberships,
+                categories = backup.categories,
             )
         )
     }
@@ -321,11 +330,22 @@ object FallbackResearchExportApi : ResearchExportApi {
         "tags" to bundle.tags.map { tagToJson(it) },
         "collections" to bundle.collections.map { collectionToJson(it) },
         "relations" to bundle.relations.map { relationToJson(it) },
+        "tagAssignments" to bundle.tagAssignments.map { linkedMapOf("annotationId" to it.annotationId, "tagId" to it.tagId) },
+        "collectionMemberships" to bundle.collectionMemberships.map { linkedMapOf("collectionId" to it.collectionId, "annotationId" to it.annotationId) },
+        "categories" to bundle.categories.map { categoryToJson(it) },
+    )
+
+    private fun categoryToJson(category: NoteCategory): Map<String, Any?> = linkedMapOf(
+        "id" to category.id.value,
+        "name" to category.name,
+        "colorArgb" to category.colorArgb,
+        "sortOrder" to category.sortOrder.toLong(),
     )
 
     private fun documentToJson(document: BundleDocument): Map<String, Any?> = linkedMapOf(
         "documentId" to document.documentId.value,
         "title" to document.title,
+        "documentRevision" to document.documentRevision.toLong(),
     )
 
     private fun annotationToJson(annotation: Annotation): Map<String, Any?> = linkedMapOf(
@@ -464,6 +484,27 @@ object FallbackResearchExportApi : ResearchExportApi {
             tags = list("tags").mapNotNull { tagFromJson(it, errors) },
             collections = list("collections").mapNotNull { collectionFromJson(it, errors) },
             relations = list("relations").mapNotNull { relationFromJson(it, errors) },
+            tagAssignments = list("tagAssignments").mapNotNull { map ->
+                val aId = map.string("annotationId", errors) ?: return@mapNotNull null
+                val tId = map.string("tagId", errors) ?: return@mapNotNull null
+                TagAssignment(aId, tId)
+            },
+            collectionMemberships = list("collectionMemberships").mapNotNull { map ->
+                val cId = map.string("collectionId", errors) ?: return@mapNotNull null
+                val aId = map.string("annotationId", errors) ?: return@mapNotNull null
+                CollectionMembership(cId, aId)
+            },
+            categories = list("categories").mapNotNull { categoryFromJson(it, errors) },
+        )
+    }
+
+    private fun categoryFromJson(map: Map<*, *>, errors: MutableList<String>): NoteCategory? {
+        val id = map.string("id", errors) ?: return null
+        return NoteCategory(
+            id = CategoryId(id),
+            name = map.string("name", errors) ?: id,
+            colorArgb = map.longOrNull("colorArgb"),
+            sortOrder = (map.long("sortOrder", errors) ?: 0L).toInt(),
         )
     }
 
@@ -472,6 +513,7 @@ object FallbackResearchExportApi : ResearchExportApi {
         return BundleDocument(
             documentId = DocumentId(id),
             title = map.string("title", errors) ?: id,
+            documentRevision = (map.long("documentRevision", errors) ?: 0L).toInt(),
         )
     }
 

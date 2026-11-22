@@ -126,24 +126,36 @@ internal class AndroidInProgressWetSurface(
         strokeId: InProgressStrokeId,
         prediction: MotionEvent?,
     ) {
-        wetView.addToStroke(event, pointerId, strokeId, prediction)
+        try {
+            if (strokeId !in activeStrokeIds) return
+            val safePrediction = sanitizePrediction(event, pointerId, prediction)
+            try {
+                wetView.addToStroke(event, pointerId, strokeId, safePrediction)
+            } catch (_: RuntimeException) {
+                if (safePrediction != null) {
+                    runCatching { wetView.addToStroke(event, pointerId, strokeId, null) }
+                }
+            }
+        } finally {
+            runCatching { prediction?.recycle() }
+        }
     }
 
     override fun finishStroke(event: MotionEvent, pointerId: Int, strokeId: InProgressStrokeId) {
-        activeStrokeIds.remove(strokeId)
-        wetView.finishStroke(event, pointerId, strokeId)
+        if (!activeStrokeIds.remove(strokeId)) return
+        runCatching { wetView.finishStroke(event, pointerId, strokeId) }
     }
 
     override fun cancelStroke(strokeId: InProgressStrokeId, event: MotionEvent?) {
         activeStrokeIds.remove(strokeId)
         pendingCohortStrokeIds.remove(strokeId)
-        wetView.cancelStroke(strokeId, event)
+        runCatching { wetView.cancelStroke(strokeId, event) }
     }
 
     override fun cancelUnfinishedStrokes() {
         pendingCohortStrokeIds.removeAll(activeStrokeIds)
         activeStrokeIds.clear()
-        wetView.cancelUnfinishedStrokes()
+        runCatching { wetView.cancelUnfinishedStrokes() }
     }
 
     override fun hasUnfinishedStrokes(): Boolean = wetView.hasUnfinishedStrokes()
@@ -158,5 +170,39 @@ internal class AndroidInProgressWetSurface(
                 transform.translateY.isFinite() &&
                 abs(transform.scaleX) > 1e-4f &&
                 abs(transform.scaleY) > 1e-4f
+
+        /**
+         * Guards native `InProgressStroke.enqueueInputs` against invalid predicted events
+         * (e.g. mismatched tool type, non-monotonic timestamps, missing pointer, or NaN coords),
+         * which would otherwise throw and drop the entire real input batch for that MOVE event.
+         */
+        internal fun sanitizePrediction(
+            event: MotionEvent,
+            pointerId: Int,
+            prediction: MotionEvent?,
+        ): MotionEvent? {
+            if (prediction == null) return null
+            if (prediction.actionMasked != MotionEvent.ACTION_MOVE) return null
+            val realIdx = event.findPointerIndex(pointerId)
+            val predIdx = prediction.findPointerIndex(pointerId)
+            if (realIdx < 0 || predIdx < 0) return null
+            if (prediction.getToolType(predIdx) != event.getToolType(realIdx)) return null
+            val realTime = event.eventTime
+            val predTime = prediction.eventTime
+            if (predTime <= realTime) return null
+            var prevTime = realTime
+            for (h in 0 until prediction.historySize) {
+                val ht = prediction.getHistoricalEventTime(h)
+                if (ht < prevTime || ht > predTime) return null
+                val hx = prediction.getHistoricalX(predIdx, h)
+                val hy = prediction.getHistoricalY(predIdx, h)
+                if (!hx.isFinite() || !hy.isFinite()) return null
+                prevTime = ht
+            }
+            val px = prediction.getX(predIdx)
+            val py = prediction.getY(predIdx)
+            if (!px.isFinite() || !py.isFinite()) return null
+            return prediction
+        }
     }
 }

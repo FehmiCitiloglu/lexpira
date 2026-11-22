@@ -57,6 +57,7 @@ class HoverWordPipeline(
 
     private var lookupJob: Job? = null
     private var target: Pair<Float, Float>? = null
+    private var lastResolvedWasMiss = false
     private var generation = 0L
     @Volatile
     private var popupPinned = false
@@ -65,11 +66,17 @@ class HoverWordPipeline(
 
     /** Pins or unpins the active hover popup while the stylus/pointer is over the popup card. */
     fun setPopupPinned(pinned: Boolean) {
+        val wasPinned = popupPinned
         popupPinned = pinned
         if (pinned) {
             ++generation
             lookupJob?.cancel()
             lookupJob = null
+            lastResolvedWasMiss = false
+        } else if (wasPinned) {
+            // Reset stale pre-pin target so the next hover event outside the card resolves immediately.
+            target = null
+            lastResolvedWasMiss = false
         }
     }
 
@@ -85,7 +92,12 @@ class HoverWordPipeline(
                 is StylusGestureController.Effect.HoverMoved -> {
                     if (!popupPinned) {
                         val previous = target
-                        if (previous == null || kotlin.math.hypot(effect.x - previous.first, effect.y - previous.second) > movementTolerancePx) {
+                        val effectiveTolerance = if (lastResolvedWasMiss) {
+                            (movementTolerancePx * 0.35f).coerceAtMost(5f)
+                        } else {
+                            movementTolerancePx
+                        }
+                        if (previous == null || kotlin.math.hypot(effect.x - previous.first, effect.y - previous.second) > effectiveTolerance) {
                             scheduleLookup(effect.x, effect.y)
                         }
                     }
@@ -117,6 +129,7 @@ class HoverWordPipeline(
         lookupJob?.cancel()
         lookupJob = null
         target = null
+        lastResolvedWasMiss = false
     }
 
     /** Cancels in-flight work; call on lifecycle teardown or document close. */
@@ -125,6 +138,7 @@ class HoverWordPipeline(
         lookupJob?.cancel()
         lookupJob = null
         target = null
+        lastResolvedWasMiss = false
         gestureController.reset()
     }
 
@@ -133,18 +147,27 @@ class HoverWordPipeline(
         lookupJob?.cancel()
         lookupJob = null
         target = null
+        lastResolvedWasMiss = false
         _outputs.tryEmit(Output.PopupDismissed)
     }
 
     private fun scheduleLookup(x: Float, y: Float) {
         lookupJob?.cancel()
         target = x to y
-        val token = generation
+        lastResolvedWasMiss = false
+        val token = ++generation
         lookupJob = scope.launch {
             delay(dwellMillis)
+            if (token != generation || popupPinned) return@launch
             when (val result = resolver.resolve(x, y)) {
-                is HoverWordResult.Candidate -> if (token == generation) _outputs.emit(Output.PopupRequested(result))
-                HoverWordResult.None -> if (token == generation) _outputs.emit(Output.PopupDismissed)
+                is HoverWordResult.Candidate -> if (token == generation && !popupPinned) {
+                    lastResolvedWasMiss = false
+                    _outputs.emit(Output.PopupRequested(result))
+                }
+                HoverWordResult.None -> if (token == generation && !popupPinned) {
+                    lastResolvedWasMiss = true
+                    _outputs.emit(Output.PopupDismissed)
+                }
             }
         }
     }

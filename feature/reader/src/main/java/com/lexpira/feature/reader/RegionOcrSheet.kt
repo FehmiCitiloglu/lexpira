@@ -112,6 +112,7 @@ internal fun RegionOcrSheet(
                 is ReaderViewModel.RegionOcrUi.Hidden -> Unit
 
                 is ReaderViewModel.RegionOcrUi.ConsentRequired -> {
+                    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = MaterialTheme.shapes.medium,
@@ -123,14 +124,21 @@ internal fun RegionOcrSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = strings.reader.regionOcrConsentTitle,
+                                text = strings.vocabulary.googleToolsDialogTitle,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             )
                             Text(
-                                text = strings.reader.regionOcrConsentBody,
+                                text = strings.vocabulary.googleToolsDialogBody,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            TextButton(
+                                onClick = {
+                                    runCatching { uriHandler.openUri("https://developers.google.com/ml-kit/terms#privacy") }
+                                },
+                            ) {
+                                Text(strings.vocabulary.googlePrivacyLink)
+                            }
                         }
                     }
                     Row(
@@ -140,10 +148,10 @@ internal fun RegionOcrSheet(
                         Button(onClick = onEnableMlKit) {
                             Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(strings.reader.regionOcrEnableAndRun)
+                            Text(strings.vocabulary.agreeEnable)
                         }
                         OutlinedButton(onClick = onDismiss) {
-                            Text(strings.common.cancel)
+                            Text(strings.vocabulary.keepDisabled)
                         }
                     }
                 }

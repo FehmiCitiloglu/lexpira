@@ -147,4 +147,28 @@ class PdfHoverDispatchTest {
         assertNotNull(paintAfterUnbind)
         org.junit.Assert.assertNotSame(firstPaint, paintAfterUnbind)
     }
+
+    @Test
+    fun `resolveWordWithLocalTolerance snaps small hover parallax offset and stays null in whitespace`() =
+        kotlinx.coroutines.test.runTest {
+            val wordRect = com.lexpira.core.document.PageRect(left = 100f, top = 200f, right = 150f, bottom = 212f)
+            val hit = com.lexpira.core.document.WordHit(
+                pageIndex = 0,
+                word = "quantum",
+                bounds = wordRect,
+                charStart = 0,
+                charEnd = 7,
+                sentence = null,
+            )
+
+            // 1. Hover 3pt above lowercase word bounding box (exact point misses, local micro-probe finds word).
+            val snapped = resolveWordWithLocalTolerance(pageX = 120f, pageY = 197f) { x, y ->
+                if (x in wordRect.left..wordRect.right && y in wordRect.top..wordRect.bottom) hit else null
+            }
+            assertEquals("quantum", snapped?.word)
+
+            // 2. Hover far in empty margin (>8pt away) must strictly return null even if probe somehow returned a distant word.
+            val distantMiss = resolveWordWithLocalTolerance(pageX = 120f, pageY = 175f) { _, _ -> hit }
+            assertNull(distantMiss)
+        }
 }

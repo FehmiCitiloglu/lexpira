@@ -1084,7 +1084,7 @@ private fun AdvancedSettingsCard(
     onContextLengthChanged: (Int) -> Unit,
 ) {
     val strings = LocalAppStrings.current
-    val appLanguage = if (strings.common.cancel == "İptal") AppLanguage.TURKISH else AppLanguage.ENGLISH
+    val appLanguage = strings.language
     var showTranslationLangSheet by remember { mutableStateOf(false) }
     var showExplanationLangSheet by remember { mutableStateOf(false) }
 

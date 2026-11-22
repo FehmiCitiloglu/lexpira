@@ -7,10 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationId
 import com.lexpira.core.annotation.model.AnnotationRelation
+import com.lexpira.core.annotation.model.CategoryId
 import com.lexpira.core.annotation.model.Collection
 import com.lexpira.core.annotation.model.CollectionId
 import com.lexpira.core.annotation.model.NoteCategory
 import com.lexpira.core.annotation.model.RefType
+import com.lexpira.core.annotation.model.RelationType
 import com.lexpira.core.annotation.model.ResearchFilter
 import com.lexpira.core.annotation.model.ResearchSortOrder
 import com.lexpira.core.annotation.model.SourceReference
@@ -19,6 +21,7 @@ import com.lexpira.core.annotation.model.TagId
 import com.lexpira.core.annotation.repository.AnnotationRepository
 import com.lexpira.core.annotation.repository.CollectionRepository
 import com.lexpira.core.annotation.repository.CommentThreadRepository
+import com.lexpira.core.annotation.repository.ResearchBackupRestoreRepository
 import com.lexpira.core.annotation.repository.ResearchLinkRepository
 import com.lexpira.core.annotation.repository.ResearchNotebookRepository
 import com.lexpira.core.annotation.repository.ResearchSearchEngine
@@ -28,6 +31,7 @@ import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
 import com.lexpira.core.common.i18n.AppStrings
 import com.lexpira.core.common.i18n.currentStrings
+import com.lexpira.core.common.preferences.LibrarySort
 import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
@@ -41,10 +45,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import javax.inject.Inject
+
+/** Date range presets used by the notebook filter sheet. */
+enum class DateRangePreset {
+    ANYTIME,
+    LAST_7_DAYS,
+    LAST_30_DAYS,
+    LAST_YEAR,
+}
 
 /**
  * Cross-document research notebook: debounced full-text search, filter/sort/group
@@ -64,6 +78,7 @@ class ResearchNotebookViewModel @Inject constructor(
     private val tagRepository: TagRepository,
     private val collectionRepository: CollectionRepository,
     private val linkRepository: ResearchLinkRepository,
+    private val backupRestoreRepository: ResearchBackupRestoreRepository,
     private val documentRepository: DocumentRepository,
     private val exportApi: ResearchExportApi,
     private val timeProvider: TimeProvider,
@@ -112,16 +127,21 @@ class ResearchNotebookViewModel @Inject constructor(
         val citation: String,
         val shortCitation: String,
         val pageIndex: Int,
+        val relations: List<AnnotationRelation> = emptyList(),
+        val relationTargetTitles: Map<String, String> = emptyMap(),
+        val hasAnchorWarning: Boolean = false,
     )
 
     data class UiState(
         val query: String = "",
         val filter: ResearchFilter = ResearchFilter(),
+        val dateRangePreset: DateRangePreset = DateRangePreset.ANYTIME,
         val sort: ResearchSortOrder = ResearchSortOrder.BY_DATE_DESC,
         val grouping: NotebookGrouping = NotebookGrouping.BY_DOCUMENT,
         val results: ResultsState = ResultsState.Loading,
         val questions: List<NotebookRow> = emptyList(),
         val selection: SelectionState = SelectionState.None,
+        val allDocuments: List<BundleDocument> = emptyList(),
         val allTags: List<Tag> = emptyList(),
         val allCollections: List<Collection> = emptyList(),
         val allCategories: List<NoteCategory> = emptyList(),
@@ -143,6 +163,16 @@ class ResearchNotebookViewModel @Inject constructor(
     init {
         viewModelScope.launch { loadTaxonomy() }
         viewModelScope.launch {
+            documentRepository.observeLibrary(LibrarySort.TITLE_ASC).collect { docs ->
+                docs.forEach { documentTitles[it.id.value] = it.title }
+                _uiState.update { state ->
+                    state.copy(
+                        allDocuments = docs.map { BundleDocument(it.id, it.title) },
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             combine(queryFlow, filterFlow, sortFlow) { query, filter, sort ->
                 Triple(query, filter.copy(query = query), sort)
             }
@@ -161,8 +191,32 @@ class ResearchNotebookViewModel @Inject constructor(
 
     /** Replaces the non-query filters and re-runs the search. */
     fun setFilter(filter: ResearchFilter) {
-        _uiState.update { it.copy(filter = filter) }
+        _uiState.update { state ->
+            state.copy(
+                filter = filter,
+                dateRangePreset = if (filter.createdAfter == null && filter.createdBefore == null) {
+                    DateRangePreset.ANYTIME
+                } else {
+                    state.dateRangePreset
+                },
+            )
+        }
         filterFlow.value = filter
+    }
+
+    /** Applies a stable date-range preset so the filter chip highlight stays accurate. */
+    fun setDateRangePreset(preset: DateRangePreset) {
+        val now = timeProvider.nowMillis()
+        val dayMs = 24L * 60 * 60 * 1000
+        val createdAfter = when (preset) {
+            DateRangePreset.ANYTIME -> null
+            DateRangePreset.LAST_7_DAYS -> now - 7L * dayMs
+            DateRangePreset.LAST_30_DAYS -> now - 30L * dayMs
+            DateRangePreset.LAST_YEAR -> now - 365L * dayMs
+        }
+        val nextFilter = _uiState.value.filter.copy(createdAfter = createdAfter, createdBefore = null)
+        _uiState.update { it.copy(dateRangePreset = preset, filter = nextFilter) }
+        filterFlow.value = nextFilter
     }
 
     /** Convenience mutator for a single filter field. */
@@ -223,7 +277,32 @@ class ResearchNotebookViewModel @Inject constructor(
                 return@launch
             }
             val anchor = annotation.anchors.firstOrNull()
-            val documentTitle = resolveDocumentTitle(annotation.documentId)
+            val document = documentRepository.get(annotation.documentId).getOrNull()
+            val documentTitle = document?.title ?: resolveDocumentTitle(annotation.documentId)
+            val hasAnchorWarning = anchor == null ||
+                document == null ||
+                document.accessRevoked ||
+                (document.pageCount > 0 && anchor.startPageIndex >= document.pageCount) ||
+                anchor.pageGeometry.isEmpty()
+            val relations = linkRepository.relationsFor(RefType.ANNOTATION, annotationId.value)
+            val targetTitles = mutableMapOf<String, String>()
+            for (rel in relations) {
+                val otherType = if (rel.fromId == annotationId.value) rel.toType else rel.fromType
+                val otherId = if (rel.fromId == annotationId.value) rel.toId else rel.fromId
+                if (otherId !in targetTitles) {
+                    targetTitles[otherId] = when (otherType) {
+                        RefType.ANNOTATION -> {
+                            val other = annotationRepository.get(AnnotationId(otherId)).getOrNull()
+                            other?.title?.takeIf { it.isNotBlank() }
+                                ?: other?.content?.take(60)?.takeIf { it.isNotBlank() }
+                                ?: other?.anchors?.firstOrNull()?.selectedText?.take(60)?.takeIf { it.isNotBlank() }
+                                ?: otherId
+                        }
+                        RefType.DOCUMENT -> resolveDocumentTitle(DocumentId(otherId))
+                        RefType.INK_STROKE -> otherId
+                    }
+                }
+            }
             val reference = SourceReference(
                 documentId = annotation.documentId,
                 documentTitle = documentTitle,
@@ -243,6 +322,9 @@ class ResearchNotebookViewModel @Inject constructor(
                 citation = exportApi.formatCitation(reference, annotation.content),
                 shortCitation = exportApi.formatShort(reference),
                 pageIndex = anchor?.startPageIndex ?: 0,
+                relations = relations,
+                relationTargetTitles = targetTitles,
+                hasAnchorWarning = hasAnchorWarning,
             )
             _uiState.update { it.copy(selection = SelectionState.Detail(detail)) }
         }
@@ -438,15 +520,92 @@ class ResearchNotebookViewModel @Inject constructor(
         updateFilter { it.copy(collectionId = collectionId) }
     }
 
+    // ---- note categories & relations ------------------------------------------
+
+    fun createCategory(name: String, colorArgb: Long? = null) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val nextOrder = (_uiState.value.allCategories.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val category = NoteCategory(
+                id = CategoryId("cat-${UUID.randomUUID()}"),
+                name = trimmed,
+                colorArgb = colorArgb,
+                sortOrder = nextOrder,
+            )
+            when (notebookRepository.upsertCategory(category)) {
+                is AppResult.Ok -> loadTaxonomy()
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotCreateCategory) }
+                }
+            }
+        }
+    }
+
+    fun deleteCategory(categoryId: CategoryId) {
+        viewModelScope.launch(Dispatchers.IO) {
+            when (notebookRepository.deleteCategory(categoryId)) {
+                is AppResult.Ok -> loadTaxonomy()
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.couldNotDeleteCategory) }
+                }
+            }
+        }
+    }
+
+    fun addRelation(targetAnnotationId: AnnotationId, relation: RelationType) {
+        val detail = (_uiState.value.selection as? SelectionState.Detail)?.detail ?: return
+        val fromId = detail.annotation.id
+        viewModelScope.launch(Dispatchers.IO) {
+            val strings = preferencesSource.currentStrings()
+            when (
+                val result = linkRepository.link(
+                    fromType = RefType.ANNOTATION,
+                    fromId = fromId.value,
+                    relation = relation,
+                    toType = RefType.ANNOTATION,
+                    toId = targetAnnotationId.value,
+                    createdAt = timeProvider.nowMillis(),
+                )
+            ) {
+                is AppResult.Ok -> {
+                    _uiState.update { it.copy(message = strings.research.relationAdded) }
+                    selectRow(fromId)
+                }
+                is AppResult.Err -> {
+                    _uiState.update {
+                        it.copy(message = result.error.toUserMessage(strings, strings.research.relationAddFailed))
+                    }
+                }
+            }
+        }
+    }
+
+    fun removeRelation(relationId: String) {
+        val detail = (_uiState.value.selection as? SelectionState.Detail)?.detail ?: return
+        val fromId = detail.annotation.id
+        viewModelScope.launch(Dispatchers.IO) {
+            when (linkRepository.unlink(relationId)) {
+                is AppResult.Ok -> selectRow(fromId)
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update { it.copy(message = strings.research.deleteFailed) }
+                }
+            }
+        }
+    }
+
     // ---- export / import ------------------------------------------------------
 
     /** Assembles the export bundle and renders it in [format]. */
-    fun prepareExport(format: ExportFormat) {
+    fun prepareExport(format: ExportFormat, includeHighlights: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             val strings = preferencesSource.currentStrings()
             _uiState.update { it.copy(exportState = ExportState.Assembling) }
             runCatching {
-                val bundle = assembleBundle()
+                val bundle = assembleBundle(includeHighlights)
                 val text = when (format) {
                     ExportFormat.MARKDOWN -> exportApi.exportMarkdown(bundle)
                     ExportFormat.JSON -> exportApi.toJson(bundle)
@@ -468,13 +627,13 @@ class ResearchNotebookViewModel @Inject constructor(
      * approved overwriting) that single destination; nothing else is ever
      * written. Offline only: no network, no credentials.
      */
-    fun writeToUri(uri: Uri, format: ExportFormat) {
+    fun writeToUri(uri: Uri, format: ExportFormat, includeHighlights: Boolean = false) {
         val ready = _uiState.value.exportState as? ExportState.Ready
         viewModelScope.launch(Dispatchers.IO) {
             val strings = preferencesSource.currentStrings()
             _uiState.update { it.copy(exportState = ExportState.Writing) }
             val text = ready?.takeIf { it.format == format }?.text ?: run {
-                assembleBundleText(format)
+                assembleBundleText(format, includeHighlights)
             }
             val outcome = runCatching {
                 val stream = appContext.contentResolver.openOutputStream(uri)
@@ -593,8 +752,8 @@ class ResearchNotebookViewModel @Inject constructor(
             }
         }
 
-    private suspend fun assembleBundleText(format: ExportFormat): String {
-        val bundle = assembleBundle()
+    private suspend fun assembleBundleText(format: ExportFormat, includeHighlights: Boolean = false): String {
+        val bundle = assembleBundle(includeHighlights)
         return when (format) {
             ExportFormat.MARKDOWN -> exportApi.exportMarkdown(bundle)
             ExportFormat.JSON -> exportApi.toJson(bundle)
@@ -602,99 +761,86 @@ class ResearchNotebookViewModel @Inject constructor(
     }
 
     /** Gathers repository data and assembles a deterministic export bundle. */
-    private suspend fun assembleBundle(): ResearchExportBundle = withContext(Dispatchers.IO) {
-        val annotations = notebookRepository.query(ResearchFilter(), ResearchSortOrder.BY_DATE_DESC)
-        val documentIds = annotations.map { it.documentId }.distinctBy { it.value }
-        val threads = documentIds.flatMap { commentThreadRepository.threadsForDocument(it) }
-        val relations = mutableListOf<AnnotationRelation>()
-        for (annotation in annotations) {
-            relations += linkRepository.relationsFor(RefType.ANNOTATION, annotation.id.value)
-        }
-        val documents = documentIds.map { id ->
-            BundleDocument(
-                documentId = id,
-                title = documentRepository.get(id).getOrNull()?.title ?: id.value,
-            )
-        }
-        ResearchExportAssembler.assemble(
-            annotations = annotations,
-            commentThreads = threads,
-            tags = tagRepository.all(),
-            collections = collectionRepository.all(),
-            relations = relations,
-            documents = documents,
-            exportedAt = timeProvider.nowMillis(),
-            tagAssignments = annotations.flatMap { annotation ->
-                tagRepository.tagsFor(annotation.id).map { TagAssignment(annotation.id.value, it.id.value) }
-            },
-            collectionMemberships = annotations.flatMap { annotation ->
-                collectionRepository.collectionsFor(annotation.id)
-                    .map { CollectionMembership(it.id.value, annotation.id.value) }
-            },
-        )
-    }
-
-    /** Parses + restores a JSON backup, collecting per-entity errors. */
-    private suspend fun restoreFromJson(text: String, strings: AppStrings): RestoreReport = withContext(Dispatchers.IO) {
-        val errors = mutableListOf<String>()
-        var imported = 0
-        var skipped = 0
-        when (val parsed = exportApi.parseBackup(text)) {
-            is AppResult.Err -> RestoreReport(
-                0,
-                0,
-                listOf(parsed.error.toUserMessage(strings, strings.research.invalidBackupFile)),
-            )
-            is AppResult.Ok -> when (val converted = exportApi.toBundle(parsed.value)) {
-                is AppResult.Err -> RestoreReport(
-                    0, 0,
-                    converted.error.toUserMessage(strings, strings.research.invalidBackupContent).let(::listOf),
+    private suspend fun assembleBundle(includeHighlights: Boolean = false): ResearchExportBundle =
+        withContext(Dispatchers.IO) {
+            val noteAnnotations = notebookRepository.query(ResearchFilter(), ResearchSortOrder.BY_DATE_DESC)
+            val annotations = if (!includeHighlights) {
+                noteAnnotations
+            } else {
+                val libraryDocs = documentRepository.observeLibrary(LibrarySort.TITLE_ASC).first()
+                val docIds = (libraryDocs.map { it.id } + noteAnnotations.map { it.documentId })
+                    .distinctBy { it.value }
+                val textMarks = docIds.flatMap { docId ->
+                    annotationRepository.forDocument(docId, includeDeleted = false)
+                        .filter { it.type.isTextMark && !it.isDeleted }
+                }
+                (noteAnnotations + textMarks).distinctBy { it.id.value }
+            }
+            val documentIds = annotations.map { it.documentId }.distinctBy { it.value }
+            val threads = documentIds.flatMap { commentThreadRepository.threadsForDocument(it) }
+                .distinctBy { it.id.value }
+            val relations = mutableListOf<AnnotationRelation>()
+            for (annotation in annotations) {
+                relations += linkRepository.relationsFor(RefType.ANNOTATION, annotation.id.value)
+            }
+            val maxRevByDoc = annotations.groupBy { it.documentId.value }
+                .mapValues { (_, list) -> list.maxOfOrNull { it.documentRevision } ?: 0 }
+            val documents = documentIds.map { id ->
+                BundleDocument(
+                    documentId = id,
+                    title = documentRepository.get(id).getOrNull()?.title ?: id.value,
+                    documentRevision = maxRevByDoc[id.value] ?: 0,
                 )
-                is AppResult.Ok -> {
-                    val bundle = converted.value
-                    for (tag in bundle.tags) {
-                        when (tagRepository.create(tag.name, tag.colorArgb, tag.createdAt)) {
-                            is AppResult.Ok -> imported++
-                            is AppResult.Err -> skipped++ // dedup: normalized name already exists
-                        }
-                    }
-                    for (collection in bundle.collections) {
-                        when (collectionRepository.create(collection.name, collection.description, collection.createdAt)) {
-                            is AppResult.Ok -> imported++
-                            is AppResult.Err -> {
-                                skipped++
-                                errors.add(strings.research.collectionNotImported(collection.name))
-                            }
-                        }
-                    }
-                    for (annotation in bundle.annotations) {
-                        when (annotationRepository.upsert(annotation)) {
-                            is AppResult.Ok -> imported++
-                            is AppResult.Err -> {
-                                skipped++
-                                errors.add(strings.research.noteNotImported(annotation.title ?: annotation.id.value))
-                            }
-                        }
-                    }
-                    for (relation in bundle.relations) {
-                        val result = linkRepository.link(
-                            fromType = relation.fromType,
-                            fromId = relation.fromId,
-                            relation = relation.relation,
-                            toType = relation.toType,
-                            toId = relation.toId,
-                            createdAt = relation.createdAt,
+            }
+            ResearchExportAssembler.assemble(
+                annotations = annotations,
+                commentThreads = threads,
+                tags = tagRepository.all(),
+                collections = collectionRepository.all(),
+                relations = relations.distinctBy { it.id },
+                documents = documents,
+                exportedAt = timeProvider.nowMillis(),
+                tagAssignments = annotations.flatMap { annotation ->
+                    tagRepository.tagsFor(annotation.id).map { TagAssignment(annotation.id.value, it.id.value) }
+                },
+                collectionMemberships = annotations.flatMap { annotation ->
+                    collectionRepository.collectionsFor(annotation.id)
+                        .map { CollectionMembership(it.id.value, annotation.id.value) }
+                },
+                categories = notebookRepository.categories(),
+            )
+        }
+
+    /**
+     * Parses, validates, and atomically restores a JSON backup preserving original
+     * IDs, tag assignments, collection memberships, comment threads/comments,
+     * categories, relations, and FTS indexing.
+     */
+    internal suspend fun restoreFromJson(text: String, strings: AppStrings): RestoreReport =
+        withContext(Dispatchers.IO) {
+            when (val parsed = exportApi.parseBackup(text)) {
+                is AppResult.Err -> RestoreReport(
+                    0,
+                    0,
+                    listOf(parsed.error.toUserMessage(strings, strings.research.invalidBackupFile)),
+                )
+                is AppResult.Ok -> when (val converted = exportApi.toBundle(parsed.value)) {
+                    is AppResult.Err -> RestoreReport(
+                        0,
+                        0,
+                        listOf(converted.error.toUserMessage(strings, strings.research.invalidBackupContent)),
+                    )
+                    is AppResult.Ok -> {
+                        val outcome = backupRestoreRepository.restore(converted.value.toCore())
+                        RestoreReport(
+                            importedCount = outcome.importedCount,
+                            skippedCount = outcome.skippedCount,
+                            errors = outcome.errors,
                         )
-                        when (result) {
-                            is AppResult.Ok -> imported++
-                            is AppResult.Err -> skipped++
-                        }
                     }
-                    RestoreReport(imported, skipped, errors)
                 }
             }
         }
-    }
 
     private fun exportFileName(format: ExportFormat): String {
         val stamp = java.time.Instant.ofEpochMilli(timeProvider.nowMillis())

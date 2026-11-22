@@ -3,6 +3,7 @@ package com.lexpira.feature.annotate.text
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lexpira.core.annotation.anchor.AnchorBuilder
+import com.lexpira.core.annotation.anchor.AnchorResolver
 import com.lexpira.core.annotation.anchor.SelectedPageSegment
 import com.lexpira.core.annotation.history.AnnotationCommand
 import com.lexpira.core.annotation.history.AnnotationHistoryManager
@@ -17,6 +18,7 @@ import com.lexpira.core.annotation.history.DetachTagCommand
 import com.lexpira.core.annotation.history.EditCommentCommand
 import com.lexpira.core.annotation.history.MoveOrReanchorNoteCommand
 import com.lexpira.core.annotation.model.AnchorId
+import com.lexpira.core.annotation.model.AnchorStatus
 import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationId
 import com.lexpira.core.annotation.model.AnnotationPayload
@@ -25,9 +27,11 @@ import com.lexpira.core.annotation.model.CommentDraft
 import com.lexpira.core.annotation.model.CommentId
 import com.lexpira.core.annotation.model.CommentStatus
 import com.lexpira.core.annotation.model.CommentThread
+import com.lexpira.core.annotation.model.DocumentFingerprint
 import com.lexpira.core.annotation.model.DocumentTextAnchor
 import com.lexpira.core.annotation.model.ExtractionMethod
 import com.lexpira.core.annotation.model.HighlightSemantic
+import com.lexpira.core.annotation.model.PageTextSnapshot
 import com.lexpira.core.annotation.model.Tag
 import com.lexpira.core.annotation.model.TagId
 import com.lexpira.core.annotation.model.TextQuad
@@ -104,6 +108,8 @@ class TextAnnotationViewModel @Inject constructor(
         val annotations: List<Annotation> = emptyList(),
         val threads: List<CommentThread> = emptyList(),
         val tags: List<Tag> = emptyList(),
+        val tagsByAnnotationId: Map<String, Set<String>> = emptyMap(),
+        val anchorStatuses: Map<String, AnchorStatus> = emptyMap(),
         val selection: SelectionSnapshot? = null,
         val isExpandingSelection: Boolean = false,
         val activeThreadId: String? = null,
@@ -147,6 +153,7 @@ class TextAnnotationViewModel @Inject constructor(
     }
 
     private val history = AnnotationHistoryManager()
+    private val anchorResolver = AnchorResolver()
     private val anchorBuilder = AnchorBuilder(
         idFactory = { "anchor-${UUID.randomUUID()}" },
         timeProvider = { timeProvider.nowMillis() },
@@ -155,6 +162,7 @@ class TextAnnotationViewModel @Inject constructor(
     private var documentId: String? = null
     private var documentRevision: Int = 0
     private var observeJob: Job? = null
+    private var verifyAnchorsJob: Job? = null
     private var captureJob: Job? = null
     private var expandJob: Job? = null
     private var rangeDragJob: Job? = null
@@ -176,7 +184,10 @@ class TextAnnotationViewModel @Inject constructor(
             val id = DocumentId(documentId)
             launch {
                 annotationRepository.observeDocument(id).collect { annotations ->
-                    _uiState.update { it.copy(annotations = annotations) }
+                    val tagMap = annotations.associate { ann ->
+                        ann.id.value to tagRepository.tagsFor(ann.id).map { it.id.value }.toSet()
+                    }
+                    _uiState.update { it.copy(annotations = annotations, tagsByAnnotationId = tagMap) }
                 }
             }
             launch {
@@ -366,11 +377,33 @@ class TextAnnotationViewModel @Inject constructor(
         )
     }
 
-    fun underlineSelection() =
-        createFromSelection(AnnotationType.TEXT_UNDERLINE, null, AnnotationPayload.TextMark(), 0xFF333333)
+    fun underlineSelection(colorArgb: Long = 0xFF333333) {
+        val custom = colorArgb != 0xFF333333L
+        createFromSelection(
+            type = AnnotationType.TEXT_UNDERLINE,
+            content = null,
+            payload = AnnotationPayload.TextMark(
+                semantic = HighlightSemantic.CUSTOM,
+                colorArgbOverride = if (custom) colorArgb else null,
+            ),
+            colorArgb = colorArgb,
+            labelSelector = { it.underline },
+        )
+    }
 
-    fun strikeThroughSelection() =
-        createFromSelection(AnnotationType.TEXT_STRIKETHROUGH, null, AnnotationPayload.TextMark(), 0xFF333333)
+    fun strikeThroughSelection(colorArgb: Long = 0xFF333333) {
+        val custom = colorArgb != 0xFF333333L
+        createFromSelection(
+            type = AnnotationType.TEXT_STRIKETHROUGH,
+            content = null,
+            payload = AnnotationPayload.TextMark(
+                semantic = HighlightSemantic.CUSTOM,
+                colorArgbOverride = if (custom) colorArgb else null,
+            ),
+            colorArgb = colorArgb,
+            labelSelector = { it.strikethrough },
+        )
+    }
 
     /** Creates a paragraph comment on the current selection (content filled later). */
     fun commentSelection(body: String, onDone: (AnnotationId) -> Unit = {}) {
@@ -665,13 +698,59 @@ class TextAnnotationViewModel @Inject constructor(
 
     fun attachTag(annotationId: String, tagId: String) {
         viewModelScope.launch {
-            perform(AttachTagCommand(tagRepository, AnnotationId(annotationId), TagId(tagId)))
+            perform(AttachTagCommand(tagRepository, AnnotationId(annotationId), TagId(tagId))) {
+                refreshTagsFor(annotationId)
+            }
         }
     }
 
     fun detachTag(annotationId: String, tagId: String) {
         viewModelScope.launch {
-            perform(DetachTagCommand(tagRepository, AnnotationId(annotationId), TagId(tagId)))
+            perform(DetachTagCommand(tagRepository, AnnotationId(annotationId), TagId(tagId))) {
+                refreshTagsFor(annotationId)
+            }
+        }
+    }
+
+    /**
+     * Attaches or detaches [tagId] for the active selection. If an annotation already
+     * overlaps the selection, modifies that annotation's tags; otherwise creates a
+     * lightweight highlight mark on the selection and attaches the tag to it.
+     */
+    fun toggleTagOnSelection(tagId: String, attach: Boolean) {
+        val state = _uiState.value
+        val selection = state.selection ?: return
+        val existing = findMarksOverlappingSelection(state.annotations, selection).firstOrNull()
+        if (existing != null) {
+            if (attach) attachTag(existing.id.value, tagId) else detachTag(existing.id.value, tagId)
+            return
+        }
+        if (!attach) return
+        val docId = documentId ?: return
+        val anchor = selection.anchor?.reboundTo(docId) ?: return
+        val now = timeProvider.nowMillis()
+        val annotation = Annotation(
+            id = AnnotationId("ann-${UUID.randomUUID()}"),
+            documentId = DocumentId(docId),
+            documentRevision = documentRevision,
+            type = AnnotationType.TEXT_HIGHLIGHT,
+            anchors = listOf(anchor),
+            authorLocalId = LOCAL_AUTHOR,
+            colorArgb = HighlightSemantic.IMPORTANT.defaultArgb,
+            opacity = 1f,
+            title = null,
+            content = null,
+            payload = AnnotationPayload.TextMark(semantic = HighlightSemantic.IMPORTANT),
+            createdAt = now,
+            updatedAt = now,
+            deletedAt = null,
+        )
+        viewModelScope.launch {
+            perform(CreateAnnotationCommand(annotationRepository, annotation)) {
+                perform(AttachTagCommand(tagRepository, annotation.id, TagId(tagId))) {
+                    refreshTagsFor(annotation.id.value)
+                }
+            }
         }
     }
 
@@ -684,6 +763,13 @@ class TextAnnotationViewModel @Inject constructor(
                     _uiState.update { it.copy(message = msg, messageActionIsNotebook = false) }
                 }
             }
+        }
+    }
+
+    private suspend fun refreshTagsFor(annotationId: String) {
+        val updated = tagRepository.tagsFor(AnnotationId(annotationId)).map { it.id.value }.toSet()
+        _uiState.update { state ->
+            state.copy(tagsByAnnotationId = state.tagsByAnnotationId + (annotationId to updated))
         }
     }
 
@@ -772,6 +858,82 @@ class TextAnnotationViewModel @Inject constructor(
         }
     }
 
+    /** Changes the color of an existing text mark (highlight, underline, or strikethrough). */
+    fun changeMarkColor(annotation: Annotation, colorArgb: Long) {
+        val now = timeProvider.nowMillis()
+        val existingPayload = annotation.payload as? AnnotationPayload.TextMark
+        val updatedPayload = if (annotation.type == AnnotationType.TEXT_HIGHLIGHT) {
+            AnnotationPayload.TextMark(semantic = HighlightSemantic.CUSTOM, colorArgbOverride = colorArgb)
+        } else {
+            (existingPayload ?: AnnotationPayload.TextMark()).copy(colorArgbOverride = colorArgb)
+        }
+        val updated = annotation.copy(
+            colorArgb = colorArgb,
+            opacity = 1f,
+            payload = updatedPayload,
+            updatedAt = now,
+        )
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            perform(ChangeHighlightColorCommand(annotationRepository, annotation, updated)) {
+                _uiState.update {
+                    it.copy(
+                        message = strings.annotate.highlightUpdated(strings.annotate.semanticCustom),
+                        messageActionIsNotebook = false,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs [AnchorResolver] over the document's annotations against loaded page text
+     * snapshots so orphaned or ambiguous anchors are surfaced with repair actions.
+     */
+    fun verifyAnchors(
+        pageCount: Int,
+        pageTextProvider: suspend (Int) -> String?,
+    ) {
+        val docId = documentId ?: return
+        verifyAnchorsJob?.cancel()
+        verifyAnchorsJob = viewModelScope.launch {
+            val annotations = _uiState.value.annotations.filter { it.anchors.isNotEmpty() }
+            if (annotations.isEmpty()) {
+                _uiState.update { it.copy(anchorStatuses = emptyMap()) }
+                return@launch
+            }
+            val candidatePages = annotations
+                .flatMap { it.anchors }
+                .flatMap { a -> listOf(a.startPageIndex - 1, a.startPageIndex, a.startPageIndex + 1, a.endPageIndex) }
+                .filter { it in 0 until pageCount.coerceAtLeast(1) }
+                .distinct()
+            val snapshots = withContext(Dispatchers.Default) {
+                candidatePages.mapNotNull { pageIdx ->
+                    val raw = pageTextProvider(pageIdx) ?: return@mapNotNull null
+                    if (raw.isBlank()) return@mapNotNull null
+                    val cleaned = PdfTextCleaner.cleanExtractedText(raw, preserveParagraphBreaks = true)
+                    PageTextSnapshot(pageIndex = pageIdx, text = cleaned, items = emptyList())
+                }
+            }
+            if (snapshots.isEmpty()) return@launch
+            val fingerprint = DocumentFingerprint(
+                pageCount = pageCount,
+                contentHash = docId,
+                revision = documentRevision,
+            )
+            val statuses = withContext(Dispatchers.Default) {
+                val out = LinkedHashMap<String, AnchorStatus>()
+                for (ann in annotations) {
+                    val primaryAnchor = ann.anchors.firstOrNull() ?: continue
+                    val res = anchorResolver.resolve(primaryAnchor, snapshots, fingerprint)
+                    out[ann.id.value] = res.status
+                }
+                out
+            }
+            _uiState.update { it.copy(anchorStatuses = statuses) }
+        }
+    }
+
     /**
      * Re-anchors an annotation to the CURRENT selection (the user-repair route for
      * orphaned anchors). Transactional via the repository; undo restores the old
@@ -790,7 +952,14 @@ class TextAnnotationViewModel @Inject constructor(
                     afterAnchors = listOf(newAnchor),
                 )
             ) {
-                _uiState.update { it.copy(message = msg, messageActionIsNotebook = false, selection = null) }
+                _uiState.update { state ->
+                    state.copy(
+                        message = msg,
+                        messageActionIsNotebook = false,
+                        selection = null,
+                        anchorStatuses = state.anchorStatuses + (annotation.id.value to AnchorStatus.RESOLVED_EXACT),
+                    )
+                }
             }
         }
     }

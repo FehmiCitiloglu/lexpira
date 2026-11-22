@@ -205,6 +205,9 @@ class AiCardSuggestionService @Inject constructor(
         applyClearerDefinition: Boolean = false,
         applyExample: Boolean = false,
         applyGrammarNote: Boolean = false,
+        applySimplifiedExplanation: Boolean = false,
+        applySenseDifference: Boolean = false,
+        applyClozeExample: Boolean = false,
     ): LearningNote {
         val editedFields = note.userEditedFields.toMutableSet()
         var updatedMeaning = note.contextualMeaning
@@ -228,12 +231,46 @@ class AiCardSuggestionService @Inject constructor(
             )
             editedFields += "additionalExamples"
         }
+        if (applyClozeExample && !approved.clozeSentence.isNullOrBlank()) {
+            val resolvedCloze = approved.clozeAnswer?.takeIf { it.isNotBlank() }?.let { ans ->
+                approved.clozeSentence.replace("[...]", ans)
+            } ?: approved.clozeSentence
+            if (examples.none { it.sentence.equals(resolvedCloze, ignoreCase = true) }) {
+                examples += AdditionalExample(
+                    id = UUID.randomUUID().toString(),
+                    sentence = resolvedCloze,
+                    translation = approved.exampleTranslation,
+                    documentId = null,
+                    documentTitle = null,
+                    pageIndex = null,
+                    provenance = provenance,
+                    createdAt = provenance.generatedAt,
+                )
+                editedFields += "additionalExamples"
+            }
+        }
 
-        val grammar = if (applyGrammarNote && !approved.grammarNote.isNullOrBlank()) {
+        val grammarParts = mutableListOf<String>()
+        if (applyGrammarNote && !approved.grammarNote.isNullOrBlank()) {
+            grammarParts += approved.grammarNote.trim()
+        } else if (!note.grammarNote.isNullOrBlank()) {
+            grammarParts += note.grammarNote.trim()
+        }
+        if (applySimplifiedExplanation && !approved.simplifiedExplanation.isNullOrBlank()) {
+            val s = approved.simplifiedExplanation.trim()
+            if (grammarParts.none { it.contains(s, ignoreCase = true) }) {
+                grammarParts += s
+            }
+        }
+        if (applySenseDifference && !approved.senseDifferenceExplanation.isNullOrBlank()) {
+            val d = approved.senseDifferenceExplanation.trim()
+            if (grammarParts.none { it.contains(d, ignoreCase = true) }) {
+                grammarParts += d
+            }
+        }
+        val grammar = grammarParts.joinToString("\n\n").takeIf { it.isNotBlank() }
+        if (grammar != note.grammarNote) {
             editedFields += "grammarNote"
-            approved.grammarNote
-        } else {
-            note.grammarNote
         }
 
         return note.copy(

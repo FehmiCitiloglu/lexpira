@@ -227,6 +227,25 @@ class AnnotationViewModel @Inject constructor(
         execute(InkCommand.AddStroke(stroke))
     }
 
+    /**
+     * Commits a finished wet-ink cohort atomically: each stroke remains individually undoable
+     * on the history stack, while persistence and UI state publication run once for the cohort.
+     */
+    fun onStrokesCommitted(strokes: List<InkStroke>) {
+        if (strokes.isEmpty()) return
+        if (strokes.size == 1) {
+            onStrokeCommitted(strokes[0])
+            return
+        }
+        val allAffected = LinkedHashSet<String>(strokes.size * 2)
+        for (stroke in strokes) {
+            allAffected.addAll(history.execute(InkCommand.AddStroke(stroke), store))
+        }
+        touchedIds.addAll(allAffected)
+        sync(allAffected)
+        publish()
+    }
+
     fun onStrokesEraseRequested(ids: List<String>) {
         val strokes = ids.mapNotNull { store.stroke(it) }
         if (strokes.isEmpty()) return
@@ -320,7 +339,7 @@ class AnnotationViewModel @Inject constructor(
 
     // ---- export ----------------------------------------------------------------
 
-    fun export(outputUri: Uri, mode: AnnotationExportService.Mode) {
+    fun export(outputUri: Uri, mode: AnnotationExportService.Mode, password: String? = null) {
         viewModelScope.launch {
             val strings = preferencesSource.currentStrings()
             _uiState.update { it.copy(exportState = ExportState.Running) }
@@ -336,7 +355,7 @@ class AnnotationViewModel @Inject constructor(
                 is DocumentSource.LocalCopy -> Uri.parse("file://${source.absolutePath}")
             }
             val byPage = store.allStrokes().groupBy { it.pageIndex }
-            when (val result = exportService.export(sourceUri, byPage, outputUri, mode)) {
+            when (val result = exportService.export(sourceUri, byPage, outputUri, mode, password = password)) {
                 is AppResult.Ok -> _uiState.update {
                     it.copy(
                         exportState = ExportState.Done(

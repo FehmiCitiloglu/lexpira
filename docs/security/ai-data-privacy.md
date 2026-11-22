@@ -93,6 +93,22 @@ sentence`).
 No automatic cloud inference fallback exists. Disabled cloud processing blocks
 remote inference; optional ML Kit diagnostics are controlled separately as above.
 
+## Optional web-grounded lexical lookup (`HttpWebLexicalLookupClient`)
+
+Web-grounded lexical lookup is **OFF by default** (`webSearchForTranslation = false`).
+Only when the user explicitly triggers the web lookup action or opts into web-grounded
+translation in AI Settings does `HttpWebLexicalLookupClient` send HTTPS GET requests to
+public lexical/reference endpoints:
+
+- Wiktionary REST API (`en.wiktionary.org` / language-scoped Wiktionary)
+- Free Dictionary API (`api.dictionaryapi.dev`)
+- Wikipedia REST summary API (`en.wikipedia.org` / language-scoped Wikipedia)
+
+Only the trimmed selected word/headword (and language code) is included in the lookup URL;
+no whole PDFs, file names, surrounding sentences, or AI API credentials are transmitted.
+Returned snippets are treated as untrusted text, capped in length, and displayed with
+clickable source attribution chips.
+
 ## Local AI cache
 
 Cached answers are keyed by SHA-256 `requestHash` (+ `contextHash`) and scoped per

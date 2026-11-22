@@ -5,8 +5,10 @@ import com.lexpira.core.database.dao.BrushPresetDao
 import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.entity.BrushPresetEntity
 import com.lexpira.core.database.entity.InkStrokeEntity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,13 +34,17 @@ class DefaultInkRepository @Inject constructor(
 
     override suspend fun saveStrokes(strokes: List<InkStroke>) {
         if (strokes.isEmpty()) return
-        val rows = strokes.map { it.toEntity() }
-        strokeDao.saveBatch(rows)
+        withContext(Dispatchers.IO) {
+            val rows = strokes.map { it.toEntity() }
+            strokeDao.saveBatch(rows)
+        }
     }
 
     override suspend fun deleteStrokes(documentId: String, strokeIds: List<String>) {
         if (strokeIds.isEmpty()) return
-        strokeDao.delete(documentId, strokeIds)
+        withContext(Dispatchers.IO) {
+            strokeDao.delete(documentId, strokeIds)
+        }
     }
 
     override suspend fun strokeCount(documentId: String): Int =

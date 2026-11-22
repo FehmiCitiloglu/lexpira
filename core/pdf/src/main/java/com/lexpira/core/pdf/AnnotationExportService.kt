@@ -64,6 +64,7 @@ class AnnotationExportService @Inject constructor(
         strokesByPage: Map<Int, List<InkStroke>>,
         outputUri: Uri,
         mode: Mode,
+        password: String? = null,
     ): AppResult<ExportReport> = withContext(Dispatchers.IO) {
         if (sourceUri == outputUri) {
             return@withContext AppResult.Err(
@@ -78,7 +79,7 @@ class AnnotationExportService @Inject constructor(
         val loader = SandboxedPdfLoader(context.applicationContext, Dispatchers.IO)
         var document: EditablePdfDocument? = null
         try {
-            val opened = loader.openDocument(sourceUri, null)
+            val opened = loader.openDocument(sourceUri, password)
             document = opened as? EditablePdfDocument
                 ?: return@withContext AppResult.Err(
                     AppError.FeatureUnavailable("This build of the PDF engine does not support editing")

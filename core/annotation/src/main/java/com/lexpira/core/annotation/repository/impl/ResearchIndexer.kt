@@ -2,19 +2,22 @@ package com.lexpira.core.annotation.repository.impl
 
 import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationId
+import com.lexpira.core.annotation.model.CommentStatus
 import com.lexpira.core.annotation.model.Tag
+import com.lexpira.core.database.dao.CommentDao
 import com.lexpira.core.database.dao.DocumentDao
 import com.lexpira.core.database.dao.ResearchFtsDao
 import com.lexpira.core.database.entity.ResearchFtsEntity
 
 /**
- * Keeps the standalone FTS4 index in sync with annotation/tag mutations. Single
- * writer (the repository layer), no triggers — migrations stay declarative and the
- * sync logic is unit-testable.
+ * Keeps the standalone FTS4 index in sync with annotation/tag/comment mutations.
+ * Single writer (the repository layer), no triggers — migrations stay declarative
+ * and the sync logic is unit-testable.
  */
 class ResearchIndexer(
     private val ftsDao: ResearchFtsDao,
     private val documentDao: DocumentDao,
+    private val commentDao: CommentDao? = null,
 ) {
 
     /** Re-index one annotation (delete + insert is the FTS4-safe upsert). */
@@ -37,10 +40,22 @@ class ResearchIndexer(
         val documentTitle = runCatching {
             documentDao.getById(annotation.documentId.value)?.title
         }.getOrNull() ?: ""
+        val commentBodies = runCatching {
+            commentDao?.threadsWithCommentsForAnnotation(annotation.id.value)
+                .orEmpty()
+                .flatMap { it.comments }
+                .filter { it.status != CommentStatus.DELETED.name && it.body.isNotBlank() }
+                .sortedWith(compareBy({ it.createdAt }, { it.commentId }))
+                .map { it.body.trim() }
+        }.getOrDefault(emptyList())
+        val combinedBody = buildList {
+            annotation.content?.takeIf { it.isNotBlank() }?.let { add(it) }
+            addAll(commentBodies)
+        }.joinToString("\n")
         return ResearchFtsEntity(
             annotationId = annotation.id.value,
             title = annotation.title.orEmpty(),
-            body = annotation.content.orEmpty(),
+            body = combinedBody,
             quote = annotation.anchors.joinToString(" ") { it.selectedText },
             tags = tags.joinToString(" ") { it.name },
             documentTitle = documentTitle,

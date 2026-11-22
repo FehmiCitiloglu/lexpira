@@ -335,7 +335,7 @@ class HoverTranslationOrchestratorTest {
         ).toList().last()
 
         assertTrue(prefs.state.value.ai.cloudProcessingEnabled)
-        assertFalse(prefs.state.value.ai.sendSelectedTextOnly)
+        assertTrue(prefs.state.value.ai.sendSelectedTextOnly)
         assertTrue(prefs.state.value.ai.rememberConsent)
         assertEquals(ReaderViewModel.HoverTranslationSource.AI_CONTEXTUAL, optedIn.activeSource)
         assertEquals(ReaderViewModel.HoverAiActionState.READY, optedIn.aiActionState)

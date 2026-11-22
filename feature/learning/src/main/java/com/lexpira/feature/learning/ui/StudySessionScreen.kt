@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -76,9 +77,12 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.common.i18n.AppStrings
+import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.learning.audio.AndroidPronunciationService
 import com.lexpira.core.learning.audio.SpeechOutcome
 import com.lexpira.core.learning.domain.CardType
+import com.lexpira.core.learning.domain.LearningNote
 import com.lexpira.core.learning.domain.StudySessionStatus
 import com.lexpira.core.learning.scheduler.RecallGrade
 import com.lexpira.feature.learning.LearningFormatters
@@ -187,16 +191,33 @@ fun StudySessionContent(
     onOpenSource: () -> Unit,
     onEditNote: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val s = strings.learning.session
+    val st = strings.learning.studio
     val snackbar = remember { SnackbarHostState() }
+    var isAnswerFieldFocused by remember { mutableStateOf(false) }
+
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)
             onClearMessage()
         }
     }
+    LaunchedEffect(state.revealed, state.currentCard?.card?.id) {
+        if (state.revealed) isAnswerFieldFocused = false
+    }
 
     val keyModifier = Modifier.onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        // When typing into the answer field, suppress single-key shortcuts so letters/spaces/digits type normally.
+        if (isAnswerFieldFocused) {
+            return@onPreviewKeyEvent if (event.key == Key.Enter && !state.revealed && state.currentCard != null) {
+                onReveal()
+                true
+            } else {
+                false
+            }
+        }
         when {
             event.isCtrlPressed && event.key == Key.Z -> {
                 onUndo(); true
@@ -231,38 +252,36 @@ fun StudySessionContent(
                         val session = state.session
                         Text(
                             if (session == null) {
-                                "Study Session"
+                                s.studySessionTitle
                             } else {
-                                val done = session.reviewsCompleted
-                                val remaining = session.remainingCount
-                                "Study · $done reviewed · $remaining left"
+                                s.studySessionProgressTitle(session.reviewsCompleted, session.remainingCount)
                             },
                         )
                     },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.common.back)
                         }
                     },
                     actions = {
                         IconButton(onClick = onUndo, enabled = state.canUndo && !state.grading) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo last rating")
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = s.undoLastRatingDesc)
                         }
                         IconButton(onClick = onToggleHandwriting) {
-                            Icon(Icons.Default.Draw, contentDescription = "Toggle S Pen handwriting pad")
+                            Icon(Icons.Default.Draw, contentDescription = s.toggleHandwritingDesc)
                         }
                         IconButton(onClick = onTogglePause, enabled = state.session != null && !state.isComplete) {
                             val paused = state.session?.status == StudySessionStatus.PAUSED
                             Icon(
                                 if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                                contentDescription = if (paused) "Resume session" else "Pause session",
+                                contentDescription = if (paused) s.resumeSessionDesc else s.pauseSessionDesc,
                             )
                         }
                         IconButton(onClick = onToggleFullscreen) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = "Distraction-free mode")
+                            Icon(Icons.Default.Fullscreen, contentDescription = s.distractionFreeDesc)
                         }
                         IconButton(onClick = onShowShortcuts) {
-                            Icon(Icons.Default.Keyboard, contentDescription = "Keyboard shortcuts")
+                            Icon(Icons.Default.Keyboard, contentDescription = s.keyboardShortcutsDesc)
                         }
                     },
                 )
@@ -304,16 +323,19 @@ fun StudySessionContent(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "${session?.reviewsCompleted ?: 0} reviewed · ${session?.remainingCount ?: 0} left",
+                                text = s.studySessionCompactProgress(
+                                    session?.reviewsCompleted ?: 0,
+                                    session?.remainingCount ?: 0,
+                                ),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Row {
                                 IconButton(onClick = onToggleHandwriting) {
-                                    Icon(Icons.Default.Draw, contentDescription = "Toggle handwriting")
+                                    Icon(Icons.Default.Draw, contentDescription = s.toggleHandwritingDesc)
                                 }
                                 IconButton(onClick = onToggleFullscreen) {
-                                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen")
+                                    Icon(Icons.Default.FullscreenExit, contentDescription = s.exitFullscreenDesc)
                                 }
                             }
                         }
@@ -340,15 +362,15 @@ fun StudySessionContent(
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        text = "How FSRS grading works",
+                                        text = s.gradingOnboardingTitle,
                                         style = MaterialTheme.typography.titleSmall,
                                     )
                                     Text(
-                                        text = "Choose Again whenever you could not recall the answer. Use Hard only when you remembered it with high effort, Good for normal recall, and Easy for effortless recall.",
+                                        text = s.gradingOnboardingBody,
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
-                                TextButton(onClick = onDismissOnboarding) { Text("Got it") }
+                                TextButton(onClick = onDismissOnboarding) { Text(s.gotItBtn) }
                             }
                         }
                     }
@@ -360,14 +382,14 @@ fun StudySessionContent(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Text("Session Paused", style = MaterialTheme.typography.headlineSmall)
+                                Text(s.sessionPausedTitle, style = MaterialTheme.typography.headlineSmall)
                                 Text(
-                                    "Your completed reviews are saved. Resume whenever you are ready, or end the session without grading the current card.",
+                                    s.sessionPausedBody,
                                     textAlign = TextAlign.Center,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Button(onClick = onTogglePause) { Text("Resume Session") }
-                                    OutlinedButton(onClick = onTerminate) { Text("End Session") }
+                                    Button(onClick = onTogglePause) { Text(s.resumeSessionBtn) }
+                                    OutlinedButton(onClick = onTerminate) { Text(s.endSessionBtn) }
                                 }
                             }
                         }
@@ -389,28 +411,32 @@ fun StudySessionContent(
                             ) {
                                 AssistChip(
                                     onClick = {},
-                                    label = { Text(LearningFormatters.cardTypeLabel(details.card.cardType)) },
+                                    label = { Text(LearningFormatters.cardTypeLabel(details.card.cardType, strings)) },
                                 )
                                 details.deck?.let { deck ->
                                     AssistChip(onClick = {}, label = { Text(deck.title) })
                                 }
                                 AssistChip(
                                     onClick = {},
-                                    label = { Text(LearningFormatters.learningStateLabel(details.schedulingState.learningState)) },
+                                    label = { Text(LearningFormatters.learningStateLabel(details.schedulingState.learningState, strings)) },
                                 )
                                 if (rendered.front.ocrUncertaintyWarning) {
-                                    AssistChip(onClick = {}, label = { Text("OCR Source — verify text") })
+                                    AssistChip(onClick = {}, label = { Text(s.ocrSourceWarningChip) })
                                 }
                             }
 
                             Text(
-                                text = rendered.front.promptLabel,
+                                text = localizedFrontPrompt(details.card.cardType, details.note, strings),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
 
                             Text(
-                                text = rendered.front.primaryText,
+                                text = if (rendered.front.requiresAudioFront) {
+                                    "${s.playAudioPromptBtn} (${details.note.sourceLanguage.uppercase(strings.locale)})"
+                                } else {
+                                    rendered.front.primaryText
+                                },
                                 style = MaterialTheme.typography.headlineLarge,
                                 modifier = Modifier.semantics { heading() },
                             )
@@ -423,12 +449,14 @@ fun StudySessionContent(
                                 )
                             }
 
-                            rendered.front.secondaryText?.let { sec ->
-                                Text(
-                                    text = sec,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            if (!rendered.front.requiresAudioFront) {
+                                rendered.front.secondaryText?.let { sec ->
+                                    Text(
+                                        text = sec,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
 
                             rendered.front.contextSentence?.let { ctx ->
@@ -454,21 +482,21 @@ fun StudySessionContent(
                                 FilledTonalButton(onClick = onSpeakWord) {
                                     Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
                                     Text(
-                                        if (rendered.front.requiresAudioFront) "Play Audio Prompt" else "Pronounce Word",
+                                        if (rendered.front.requiresAudioFront) s.playAudioPromptBtn else s.pronounceWordBtn,
                                         modifier = Modifier.padding(start = 6.dp),
                                     )
                                 }
                                 if (details.note.sourceSentence.isNotBlank() && details.note.sourceSentence != details.note.surfaceForm && !rendered.front.requiresAudioFront) {
                                     OutlinedButton(onClick = onSpeakSentence) {
-                                        Text("Play Sentence")
+                                        Text(s.playSentenceBtn)
                                     }
                                 }
                                 OutlinedButton(onClick = onRepeatSpeech) {
                                     Icon(Icons.Default.Replay, contentDescription = null)
-                                    Text("Repeat", modifier = Modifier.padding(start = 4.dp))
+                                    Text(s.repeatAudioBtn, modifier = Modifier.padding(start = 4.dp))
                                 }
                                 OutlinedButton(onClick = onCycleSpeechRate) {
-                                    Text("Speed ${speechRate}x")
+                                    Text(s.speechSpeedBtn(speechRate.toString()))
                                 }
                             }
                             speechFeedback?.let { fb ->
@@ -487,9 +515,11 @@ fun StudySessionContent(
                                 OutlinedTextField(
                                     value = state.typedAnswer,
                                     onValueChange = onTypedAnswerChange,
-                                    label = { Text("Optional: type your answer before revealing") },
+                                    label = { Text(s.optionalTypedAnswerLabel) },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { isAnswerFieldFocused = it.isFocused },
                                 )
                             }
                         }
@@ -510,7 +540,7 @@ fun StudySessionContent(
                                 .fillMaxWidth()
                                 .height(56.dp),
                         ) {
-                            Text("Reveal Answer", style = MaterialTheme.typography.titleMedium)
+                            Text(st.revealAnswerBtn, style = MaterialTheme.typography.titleMedium)
                         }
                     } else {
                         // Answer Panel
@@ -523,7 +553,7 @@ fun StudySessionContent(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = rendered.back.promptLabel,
+                                    text = localizedBackPrompt(details.card.cardType, details.note, strings),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -546,11 +576,11 @@ fun StudySessionContent(
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp)) {
                                             Text(
-                                                text = "Typed check: ${eval.matchKind.name.replace('_', ' ')}",
+                                                text = s.typedCheckLabel(LearningFormatters.matchKindLabel(eval.matchKind, strings)),
                                                 style = MaterialTheme.typography.labelLarge,
                                             )
                                             Text(
-                                                text = "${eval.matchingRuleExplanation} Choose your honest recall rating below.",
+                                                text = s.typedCheckHint(eval.matchingRuleExplanation),
                                                 style = MaterialTheme.typography.bodySmall,
                                             )
                                         }
@@ -558,14 +588,14 @@ fun StudySessionContent(
                                 }
                                 if (rendered.back.alternativeMeanings.isNotEmpty()) {
                                     Text(
-                                        text = "Alternative meanings: ${rendered.back.alternativeMeanings.joinToString(" · ")}",
+                                        text = s.alternativeMeaningsLine(rendered.back.alternativeMeanings.joinToString(" · ")),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 if (rendered.back.synonyms.isNotEmpty()) {
                                     Text(
-                                        text = "Synonyms: ${rendered.back.synonyms.joinToString(", ")}",
+                                        text = s.synonymsLine(rendered.back.synonyms.joinToString(", ")),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
@@ -573,7 +603,7 @@ fun StudySessionContent(
                                 rendered.back.contextSentence?.takeIf { it.isNotBlank() }?.let { sent ->
                                     HorizontalDivider()
                                     Text(
-                                        text = "Source passage: \"$sent\"",
+                                        text = s.sourcePassageLine(sent),
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
                                 }
@@ -586,7 +616,7 @@ fun StudySessionContent(
                                 }
                                 rendered.back.grammarNote?.takeIf { it.isNotBlank() }?.let { gn ->
                                     Text(
-                                        text = "Grammar note: $gn",
+                                        text = s.grammarNoteLine(gn),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -602,22 +632,28 @@ fun StudySessionContent(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = if (state.sourceDocumentAvailable) {
-                                                "${state.sourceDocumentTitle ?: "Source PDF"} · Page ${details.note.pageIndex + 1}"
+                                                st.sourceDocPageLabel(
+                                                    state.sourceDocumentTitle ?: s.sourcePdfFallback,
+                                                    details.note.pageIndex + 1,
+                                                )
                                             } else {
-                                                "Source document unavailable (${state.sourceDocumentTitle ?: "original PDF removed"})"
+                                                st.sourceDocUnavailableLabel(
+                                                    state.sourceDocumentTitle ?: s.originalPdfRemovedFallback,
+                                                    details.note.pageIndex + 1,
+                                                )
                                             },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        TextButton(onClick = onEditNote) { Text("Edit Card") }
+                                        TextButton(onClick = onEditNote) { Text(s.editCardBtn) }
                                         TextButton(
                                             onClick = onOpenSource,
                                             enabled = state.sourceDocumentAvailable,
                                         ) {
                                             Icon(Icons.Default.MenuBook, contentDescription = null)
-                                            Text("Open Source", modifier = Modifier.padding(start = 4.dp))
+                                            Text(st.openSourceBtn, modifier = Modifier.padding(start = 4.dp))
                                         }
                                     }
                                 }
@@ -626,7 +662,7 @@ fun StudySessionContent(
 
                         // Four FSRS Recall Grade Buttons with live interval previews
                         Text(
-                            text = "Rate your recall (FSRS-6)",
+                            text = s.rateYourRecallHeading,
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Row(
@@ -635,7 +671,7 @@ fun StudySessionContent(
                         ) {
                             RecallGrade.entries.forEach { grade ->
                                 val preview = state.intervalPreviews[grade]
-                                val previewText = preview?.let { LearningFormatters.formatInterval(it.intervalMs) } ?: "—"
+                                val previewText = preview?.let { LearningFormatters.formatInterval(it.intervalMs, strings) } ?: "—"
                                 val colors = when (grade) {
                                     RecallGrade.AGAIN -> ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -663,7 +699,7 @@ fun StudySessionContent(
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
-                                            text = LearningFormatters.gradeLabel(grade),
+                                            text = LearningFormatters.gradeLabel(grade, strings),
                                             style = MaterialTheme.typography.titleMedium,
                                         )
                                         Text(
@@ -685,25 +721,57 @@ fun StudySessionContent(
     if (state.showKeyboardShortcuts) {
         AlertDialog(
             onDismissRequest = onDismissShortcuts,
-            title = { Text("Study Keyboard Shortcuts") },
+            title = { Text(s.shortcutsDialogTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Space / Enter — Reveal answer")
-                    Text("1 — Grade: Again (forgot)")
-                    Text("2 — Grade: Hard (recalled with effort)")
-                    Text("3 — Grade: Good (normal recall)")
-                    Text("4 — Grade: Easy (effortless)")
-                    Text("U or Ctrl+Z — Undo last rating")
-                    Text("R — Pronounce word (offline TTS)")
-                    Text("H — Toggle S Pen handwriting pad")
-                    Text("F — Toggle distraction-free mode")
-                    Text("/ — Show shortcuts")
+                    Text(s.shortcutReveal)
+                    Text(s.shortcutAgain)
+                    Text(s.shortcutHard)
+                    Text(s.shortcutGood)
+                    Text(s.shortcutEasy)
+                    Text(s.shortcutUndo)
+                    Text(s.shortcutPronounce)
+                    Text(s.shortcutHandwriting)
+                    Text(s.shortcutFullscreen)
+                    Text(s.shortcutHelp)
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismissShortcuts) { Text("Close") }
+                TextButton(onClick = onDismissShortcuts) { Text(strings.common.close) }
             },
         )
+    }
+}
+
+private fun localizedFrontPrompt(
+    cardType: CardType,
+    note: LearningNote,
+    strings: AppStrings,
+): String {
+    val s = strings.learning.session
+    return when (cardType) {
+        CardType.WORD_RECOGNITION -> s.promptWordRecognitionFront
+        CardType.REVERSE_TRANSLATION -> s.promptReverseFront(note.sourceLanguage.uppercase(strings.locale))
+        CardType.CONTEXTUAL_CLOZE -> s.promptClozeFront
+        CardType.LISTENING_RECOGNITION -> s.promptListeningFront
+        CardType.MEANING_DISAMBIGUATION -> s.promptDisambiguationFront(note.surfaceForm)
+        CardType.SYNONYM_RECOGNITION -> s.promptSynonymFront
+    }
+}
+
+private fun localizedBackPrompt(
+    cardType: CardType,
+    note: LearningNote,
+    strings: AppStrings,
+): String {
+    val s = strings.learning.session
+    return when (cardType) {
+        CardType.WORD_RECOGNITION -> s.promptWordRecognitionBack(note.targetLanguage.uppercase(strings.locale))
+        CardType.REVERSE_TRANSLATION -> s.promptReverseBack(note.sourceLanguage.uppercase(strings.locale))
+        CardType.CONTEXTUAL_CLOZE -> s.promptClozeBack
+        CardType.LISTENING_RECOGNITION -> s.promptListeningBack
+        CardType.MEANING_DISAMBIGUATION -> s.promptDisambiguationBack
+        CardType.SYNONYM_RECOGNITION -> s.promptSynonymBack
     }
 }
 
@@ -713,6 +781,8 @@ private fun SessionSummaryPanel(
     onDone: () -> Unit,
     onUndo: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val s = strings.learning.session
     val session = state.session
     Card(
         modifier = Modifier
@@ -725,22 +795,22 @@ private fun SessionSummaryPanel(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = if (session?.reviewsCompleted == 0) "No Cards Due Right Now" else "Session Complete",
+                text = if (session?.reviewsCompleted == 0) s.noCardsDueTitle else s.sessionCompleteTitle,
                 style = MaterialTheme.typography.headlineMedium,
             )
             if (session != null && session.reviewsCompleted > 0) {
                 Text(
-                    text = "Completed ${session.reviewsCompleted} review(s) (${session.newCardsSeen} new).",
+                    text = s.sessionCompleteStats(session.reviewsCompleted, session.newCardsSeen),
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    text = "Again: ${session.againCount} · Hard: ${session.hardCount} · Good: ${session.goodCount} · Easy: ${session.easyCount}",
+                    text = s.sessionGradesLine(session.againCount, session.hardCount, session.goodCount, session.easyCount),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    text = "You have finished all currently due cards for this session. Come back later or try an ungraded Practice mode.",
+                    text = s.noCardsDueBody,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -748,12 +818,12 @@ private fun SessionSummaryPanel(
                 if (state.canUndo) {
                     OutlinedButton(onClick = onUndo) {
                         Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null)
-                        Text("Undo Last", modifier = Modifier.padding(start = 6.dp))
+                        Text(s.undoLastBtn, modifier = Modifier.padding(start = 6.dp))
                     }
                 }
                 Button(onClick = onDone) {
                     Icon(Icons.Default.Close, contentDescription = null)
-                    Text("Back to Studio", modifier = Modifier.padding(start = 6.dp))
+                    Text(s.backToStudioBtn, modifier = Modifier.padding(start = 6.dp))
                 }
             }
         }

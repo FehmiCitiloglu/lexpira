@@ -637,6 +637,154 @@ class InkPipelineEnhancementsTest {
         org.junit.Assert.assertEquals(listOf("s2" to true, "s1" to true), drawnOrder)
     }
 
+    @Test
+    fun sanitizePredictionFiltersMismatchedToolTypeStaleTimestampsAndAcceptsValidFutureStylusPrediction() {
+        val realMove = stylusPointerEvent(MotionEvent.ACTION_MOVE, 100f, 100f, 100L, 200L, pointerId = 3, toolType = MotionEvent.TOOL_TYPE_STYLUS)
+
+        // Mismatched toolType (e.g. TOUCH or UNKNOWN) must be rejected so InProgressStroke.enqueueInputs never drops real inputs.
+        val wrongTool = stylusPointerEvent(MotionEvent.ACTION_MOVE, 110f, 100f, 100L, 208L, pointerId = 3, toolType = MotionEvent.TOOL_TYPE_FINGER)
+        org.junit.Assert.assertNull(AndroidInProgressWetSurface.sanitizePrediction(realMove, 3, wrongTool))
+
+        // Non-future prediction timestamp (<= eventTime) must be rejected.
+        val staleTime = stylusPointerEvent(MotionEvent.ACTION_MOVE, 110f, 100f, 100L, 200L, pointerId = 3, toolType = MotionEvent.TOOL_TYPE_STYLUS)
+        org.junit.Assert.assertNull(AndroidInProgressWetSurface.sanitizePrediction(realMove, 3, staleTime))
+
+        // Missing pointerId must be rejected.
+        val wrongPointer = stylusPointerEvent(MotionEvent.ACTION_MOVE, 110f, 100f, 100L, 208L, pointerId = 7, toolType = MotionEvent.TOOL_TYPE_STYLUS)
+        org.junit.Assert.assertNull(AndroidInProgressWetSurface.sanitizePrediction(realMove, 3, wrongPointer))
+
+        // Non-finite coordinates must be rejected.
+        val nanPred = stylusPointerEvent(MotionEvent.ACTION_MOVE, Float.NaN, 100f, 100L, 208L, pointerId = 3, toolType = MotionEvent.TOOL_TYPE_STYLUS)
+        org.junit.Assert.assertNull(AndroidInProgressWetSurface.sanitizePrediction(realMove, 3, nanPred))
+
+        // Valid future MOVE prediction on matching pointerId & toolType passes through.
+        val validPred = stylusPointerEvent(MotionEvent.ACTION_MOVE, 112f, 102f, 100L, 208L, pointerId = 3, toolType = MotionEvent.TOOL_TYPE_STYLUS)
+        assertSame(validPred, AndroidInProgressWetSurface.sanitizePrediction(realMove, 3, validPred))
+
+        listOf(realMove, wrongTool, staleTime, wrongPointer, nanPred, validPred).forEach { it.recycle() }
+    }
+
+    @Test
+    fun postStylusPalmGraceMultiContactPalmMidStrokeGutterRecoveryAndCohortBatchCommitWorkReliably() {
+        val context = RuntimeEnvironment.getApplication()
+        var finishedListener: ((Map<InProgressStrokeId, Stroke?>) -> Unit)? = null
+        val activeIds = LinkedHashSet<InProgressStrokeId>()
+        val pendingIds = LinkedHashSet<InProgressStrokeId>()
+        val wetSurface = object : WetStrokeSurface {
+            override val view: View = View(context)
+            override fun setFinishedListener(listener: ((Map<InProgressStrokeId, Stroke?>) -> Unit)?) {
+                finishedListener = listener
+            }
+            override fun removeFinishedStrokes(strokeIds: Set<InProgressStrokeId>) {
+                pendingIds.removeAll(strokeIds)
+            }
+            override fun startStroke(event: MotionEvent, pointerId: Int, scaledBrush: BrushSpec): InProgressStrokeId =
+                InProgressStrokeId().also { activeIds += it }
+            override fun addToStroke(event: MotionEvent, pointerId: Int, strokeId: InProgressStrokeId) = Unit
+            override fun finishStroke(event: MotionEvent, pointerId: Int, strokeId: InProgressStrokeId) {
+                if (activeIds.remove(strokeId)) pendingIds += strokeId
+            }
+            override fun cancelStroke(strokeId: InProgressStrokeId, event: MotionEvent?) {
+                activeIds.remove(strokeId)
+            }
+            override fun cancelUnfinishedStrokes() = activeIds.clear()
+            // Simulate InProgressStrokesView returning true while debounced cohort awaits handoff.
+            override fun hasUnfinishedStrokes(): Boolean = activeIds.isNotEmpty() || pendingIds.isNotEmpty()
+        }
+
+        val overlay = InkOverlayView(context, wetSurface)
+        overlay.layout(0, 0, 600, 800)
+        var seq = 0
+        overlay.strokeIdFactory = { "batch-${++seq}" }
+        val batchCommitCounts = mutableListOf<Int>()
+        val committedStrokes = mutableListOf<InkStroke>()
+        overlay.listener = object : InkOverlayView.Listener {
+            override fun onStrokeCommitted(stroke: InkStroke, inkRender: Stroke?) {
+                committedStrokes += stroke
+            }
+            override fun onStrokesCommitted(strokes: List<InkStroke>, inkRenders: Map<String, Stroke>) {
+                batchCommitCounts += strokes.size
+                committedStrokes += strokes
+            }
+            override fun onStrokesEraseRequested(strokeIds: List<String>) = Unit
+            override fun onLassoSelection(lassoPagePoints: List<InkPagePoint>, strokeIds: List<String>) = Unit
+        }
+        val page0 = InkAffineTransform(scaleX = 1f, scaleY = 1f, translateX = 0f, translateY = 0f)
+        overlay.pageTransformsProvider = { p -> if (p == 0) page0 else null }
+        overlay.coordinateBridge = object : InkCoordinateBridge {
+            override fun viewportToPage(viewportX: Float, viewportY: Float): InkPagePoint? =
+                if (viewportX in 60f..540f && viewportY in 60f..740f) InkPagePoint(viewportX, viewportY) else null
+            override fun pageToViewport(pageIndex: Int, pageX: Float, pageY: Float): InkPagePoint =
+                InkPagePoint(pageX, pageY)
+            override fun pageIndexAt(viewportX: Float, viewportY: Float): Int? =
+                if (viewportX in 60f..540f && viewportY in 60f..740f) 0 else null
+        }
+
+        // 1. Fast stylus stroke finishes; isActivelyDrawing() becomes false immediately even while
+        //    hasUnfinishedStrokes() stays true for the async handoff debounce window.
+        val s1Down = stylusPointerEvent(MotionEvent.ACTION_DOWN, 100f, 100f, 1000L, 1000L)
+        val s1Up = stylusPointerEvent(MotionEvent.ACTION_UP, 140f, 100f, 1000L, 1020L)
+        assertTrue(overlay.dispatchTouchEvent(s1Down))
+        assertTrue(overlay.isActivelyDrawing())
+        assertTrue(overlay.dispatchTouchEvent(s1Up))
+        org.junit.Assert.assertFalse("isActivelyDrawing must clear on pen lift so hover resumes immediately", overlay.isActivelyDrawing())
+        assertTrue("hasUnfinishedStrokes still reflects pending debounced handoff", overlay.hasUnfinishedStrokes())
+        listOf(s1Down, s1Up).forEach { it.recycle() }
+
+        // 2. Two-contact palm lands 80ms later (within 500ms post-stylus grace window, without hover):
+        //    both contacts are swallowed, and lifting the first contact does NOT release the second.
+        val palm1Down = stylusPointerEvent(MotionEvent.ACTION_DOWN, 420f, 500f, 1100L, 1100L, pointerId = 1, toolType = MotionEvent.TOOL_TYPE_FINGER)
+        assertTrue(overlay.dispatchTouchEvent(palm1Down))
+        val twoPalmProps = arrayOf(
+            MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER },
+            MotionEvent.PointerProperties().apply { id = 2; toolType = MotionEvent.TOOL_TYPE_FINGER },
+        )
+        val twoPalmCoords = arrayOf(
+            MotionEvent.PointerCoords().apply { x = 420f; y = 500f; pressure = 0.2f },
+            MotionEvent.PointerCoords().apply { x = 460f; y = 520f; pressure = 0.2f },
+        )
+        val palm2Down = MotionEvent.obtain(
+            1100L, 1110L,
+            MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            2, twoPalmProps, twoPalmCoords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+        assertTrue(overlay.dispatchTouchEvent(palm2Down))
+        val palm1PointerUp = MotionEvent.obtain(
+            1100L, 1120L,
+            MotionEvent.ACTION_POINTER_UP or (0 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            2, twoPalmProps, twoPalmCoords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+        assertTrue(overlay.dispatchTouchEvent(palm1PointerUp))
+        val palm2Move = stylusPointerEvent(MotionEvent.ACTION_MOVE, 465f, 525f, 1100L, 1130L, pointerId = 2, toolType = MotionEvent.TOOL_TYPE_FINGER)
+        assertTrue("Second palm contact must remain swallowed after first lifts", overlay.dispatchTouchEvent(palm2Move))
+        val palm2Up = stylusPointerEvent(MotionEvent.ACTION_UP, 465f, 525f, 1100L, 1140L, pointerId = 2, toolType = MotionEvent.TOOL_TYPE_FINGER)
+        assertTrue(overlay.dispatchTouchEvent(palm2Up))
+        listOf(palm1Down, palm2Down, palm1PointerUp, palm2Move, palm2Up).forEach { it.recycle() }
+
+        // 3. After >500ms with no stylus activity, finger touch passes through to PdfReaderView for scroll.
+        val laterScrollFinger = stylusPointerEvent(MotionEvent.ACTION_DOWN, 300f, 300f, 1800L, 1800L, pointerId = 0, toolType = MotionEvent.TOOL_TYPE_FINGER)
+        org.junit.Assert.assertFalse(overlay.dispatchTouchEvent(laterScrollFinger))
+        laterScrollFinger.recycle()
+
+        // 4. Stylus lands in top outer gutter (y=20, off-page even at width*0.5) and glides onto page (y=120):
+        //    ACTION_DOWN is owned (no accidental PDF scroll) and ACTION_MOVE recovers seamlessly!
+        val gutterDown = stylusPointerEvent(MotionEvent.ACTION_DOWN, 200f, 20f, 2000L, 2000L)
+        val glideOntoPage = stylusPointerEvent(MotionEvent.ACTION_MOVE, 200f, 120f, 2000L, 2012L)
+        val glideEnd = stylusPointerEvent(MotionEvent.ACTION_UP, 240f, 120f, 2000L, 2024L)
+        assertTrue(overlay.dispatchTouchEvent(gutterDown))
+        assertTrue(overlay.dispatchTouchEvent(glideOntoPage))
+        assertTrue(overlay.isActivelyDrawing())
+        assertTrue(overlay.dispatchTouchEvent(glideEnd))
+        listOf(gutterDown, glideOntoPage, glideEnd).forEach { it.recycle() }
+
+        // 5. Async cohort handoff delivers both strokes in ONE atomic onStrokesCommitted call,
+        //    and InkOverlayView already has both submitted on CompletedStrokesView before any ViewModel roundtrip.
+        finishedListener?.invoke(pendingIds.associateWith { null })
+        assertEquals(listOf(2), batchCommitCounts)
+        assertEquals(listOf("batch-1", "batch-2"), committedStrokes.map { it.id })
+        assertTrue(overlay.hasSameSubmittedStrokes(committedStrokes))
+    }
+
     private fun stylusPointerEvent(
         action: Int,
         x: Float,

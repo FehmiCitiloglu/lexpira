@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.ink.BuiltInBrushPresets
 import com.lexpira.core.ink.InkAffineTransform
 import com.lexpira.core.ink.InkCoordinateBridge
@@ -64,6 +65,8 @@ fun StudyHandwritingPad(
     initialStylusOnly: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalAppStrings.current
+    val s = strings.learning.session
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     var stylusOnly by remember { mutableStateOf(initialStylusOnly) }
     var toolMode by remember(resetKey) { mutableStateOf(InkToolStateMachine.InkMode.WRITE) }
@@ -97,7 +100,7 @@ fun StudyHandwritingPad(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "S Pen Answer Pad (Local Scratchpad)",
+                    text = s.spenPadTitle,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -105,34 +108,34 @@ fun StudyHandwritingPad(
                     selected = toolMode == InkToolStateMachine.InkMode.WRITE,
                     onClick = { toolMode = InkToolStateMachine.InkMode.WRITE },
                     leadingIcon = { Icon(Icons.Default.Create, contentDescription = null) },
-                    label = { Text("Pen") },
+                    label = { Text(s.spenToolPen) },
                 )
                 FilterChip(
                     selected = toolMode == InkToolStateMachine.InkMode.ERASE,
                     onClick = { toolMode = InkToolStateMachine.InkMode.ERASE },
                     leadingIcon = { Icon(Icons.Default.CleaningServices, contentDescription = null) },
-                    label = { Text("Eraser") },
+                    label = { Text(s.spenToolEraser) },
                 )
                 TextButton(
                     onClick = { strokes.clear() },
                     enabled = strokes.isNotEmpty(),
                 ) {
                     Icon(Icons.Default.DeleteSweep, contentDescription = null)
-                    Text("Clear", modifier = Modifier.padding(start = 4.dp))
+                    Text(strings.common.clear, modifier = Modifier.padding(start = 4.dp))
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = if (stylusOnly) "S Pen only (fingers scroll)" else "S Pen + finger",
+                        text = if (stylusOnly) s.spenStylusOnlyLabel else s.spenStylusAndFingerLabel,
                         style = MaterialTheme.typography.labelMedium,
                     )
                     Switch(
                         checked = stylusOnly,
                         onCheckedChange = { stylusOnly = it },
                         modifier = Modifier.semantics {
-                            contentDescription = "Stylus-only handwriting toggle"
+                            contentDescription = s.spenStylusOnlySwitchDesc
                         },
                     )
                 }
@@ -150,9 +153,9 @@ fun StudyHandwritingPad(
                     if (strokes.isEmpty()) {
                         Text(
                             text = if (stylusOnly) {
-                                "Write your answer here with S Pen before revealing..."
+                                s.spenHintStylusOnly
                             } else {
-                                "Write your answer here with S Pen or finger before revealing..."
+                                s.spenHintStylusOrFinger
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
@@ -162,6 +165,7 @@ fun StudyHandwritingPad(
                         )
                     }
                     val useNativeInk = remember { !Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+                    val padStrokes = strokes
                     if (useNativeInk) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
@@ -180,14 +184,27 @@ fun StudyHandwritingPad(
                                             stroke: InkStroke,
                                             inkRender: androidx.ink.strokes.Stroke?,
                                         ) {
-                                            if (strokes.none { it.id == stroke.id }) {
-                                                strokes.add(stroke)
+                                            if (padStrokes.none { it.id == stroke.id }) {
+                                                padStrokes.add(stroke)
+                                            }
+                                        }
+
+                                        override fun onStrokesCommitted(
+                                            strokes: List<InkStroke>,
+                                            inkRenders: Map<String, androidx.ink.strokes.Stroke>,
+                                        ) {
+                                            val existingIds = padStrokes.mapTo(HashSet(padStrokes.size)) { it.id }
+                                            for (stroke in strokes) {
+                                                if (stroke.id !in existingIds) {
+                                                    padStrokes.add(stroke)
+                                                    existingIds.add(stroke.id)
+                                                }
                                             }
                                         }
 
                                         override fun onStrokesEraseRequested(strokeIds: List<String>) {
                                             val removeSet = strokeIds.toSet()
-                                            strokes.removeAll { it.id in removeSet }
+                                            padStrokes.removeAll { it.id in removeSet }
                                         }
 
                                         override fun onLassoSelection(

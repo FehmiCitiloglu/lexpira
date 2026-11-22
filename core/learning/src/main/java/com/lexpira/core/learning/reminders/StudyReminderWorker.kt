@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -17,11 +18,28 @@ import com.lexpira.core.database.LexpiraDatabase
 import com.lexpira.core.database.LexpiraMigrations
 import com.lexpira.core.learning.domain.LearningEntityMappers
 import com.lexpira.core.learning.scheduler.SchedulerConfiguration
+import com.lexpira.core.learning.scheduler.StudyDayClock
 import com.lexpira.core.learning.scheduler.SystemStudyDayClock
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+
+/**
+ * Hilt entry point allowing [StudyReminderWorker] to reuse the application's singleton
+ * [LexpiraDatabase] and [StudyDayClock] without spinning up a competing Room instance.
+ */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface StudyReminderWorkerEntryPoint {
+    fun database(): LexpiraDatabase
+    fun clock(): StudyDayClock
+}
 
 /**
  * WorkManager worker that evaluates due card counts locally without network access and
  * posts a single neutral notification when due threshold, quiet hours, and permission allow.
+ * Tapping the notification deep-links directly to the Learning Studio (`vocabulary` route).
  */
 class StudyReminderWorker(
     appContext: Context,
@@ -37,18 +55,30 @@ class StudyReminderWorker(
             if (!granted) return Result.success()
         }
 
-        val db = Room.databaseBuilder(
-            applicationContext,
-            LexpiraDatabase::class.java,
-            LexpiraDatabase.NAME,
-        ).addMigrations(*LexpiraMigrations.ALL).build()
+        val entryPoint = runCatching {
+            EntryPointAccessors.fromApplication(
+                applicationContext,
+                StudyReminderWorkerEntryPoint::class.java,
+            )
+        }.getOrNull()
+
+        val ownedFallbackDb: LexpiraDatabase? = if (entryPoint == null) {
+            Room.databaseBuilder(
+                applicationContext,
+                LexpiraDatabase::class.java,
+                LexpiraDatabase.NAME,
+            ).addMigrations(*LexpiraMigrations.ALL).build()
+        } else {
+            null
+        }
+        val db = entryPoint?.database() ?: ownedFallbackDb!!
+        val clock = entryPoint?.clock() ?: SystemStudyDayClock()
 
         return try {
             val settingsEntity = db.learningSettingsDao().get() ?: return Result.success()
             val settings = LearningEntityMappers.toDomain(settingsEntity)
             if (!settings.remindersEnabled) return Result.success()
 
-            val clock = SystemStudyDayClock()
             val nowInstant = clock.nowInstant()
             val zoned = nowInstant.atZone(clock.zoneId())
             val defaultPreset = db.schedulerPresetDao().byId(settings.defaultPresetId)
@@ -66,10 +96,14 @@ class StudyReminderWorker(
             ensureChannel()
             val launchIntent = applicationContext.packageManager
                 .getLaunchIntentForPackage(applicationContext.packageName)
+                ?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra(EXTRA_NAVIGATE_ROUTE, ROUTE_VOCABULARY)
+                }
             val pendingIntent = launchIntent?.let {
                 PendingIntent.getActivity(
                     applicationContext,
-                    0,
+                    StudyReminderManager.NOTIFICATION_ID,
                     it,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
@@ -96,7 +130,7 @@ class StudyReminderWorker(
         } catch (_: Exception) {
             Result.retry()
         } finally {
-            db.close()
+            ownedFallbackDb?.close()
         }
     }
 
@@ -111,5 +145,10 @@ class StudyReminderWorker(
             description = "Optional daily reminders when vocabulary cards are ready for review."
         }
         manager.createNotificationChannel(channel)
+    }
+
+    companion object {
+        const val EXTRA_NAVIGATE_ROUTE = "com.lexpira.extra.NAVIGATE_ROUTE"
+        const val ROUTE_VOCABULARY = "vocabulary"
     }
 }

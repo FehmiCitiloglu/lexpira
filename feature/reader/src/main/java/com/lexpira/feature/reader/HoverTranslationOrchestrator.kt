@@ -75,7 +75,6 @@ class HoverTranslationOrchestrator @Inject constructor(
             preferencesStore.updateAi { current ->
                 current.copy(
                     cloudProcessingEnabled = true,
-                    sendSelectedTextOnly = false,
                     rememberConsent = true,
                 )
             }

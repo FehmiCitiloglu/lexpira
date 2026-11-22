@@ -4,6 +4,7 @@ import com.lexpira.core.annotation.model.Annotation
 import com.lexpira.core.annotation.model.AnnotationRelation
 import com.lexpira.core.annotation.model.Collection
 import com.lexpira.core.annotation.model.CommentThread
+import com.lexpira.core.annotation.model.NoteCategory
 import com.lexpira.core.annotation.model.Tag
 
 /**
@@ -19,7 +20,7 @@ object ResearchExportAssembler {
     /**
      * Builds the export bundle from already-fetched repository rows.
      *
-     * @param annotations note-bearing annotations including their anchors.
+     * @param annotations note-bearing (and optionally text-mark) annotations including their anchors.
      * @param commentThreads threads belonging to [annotations].
      * @param tags all tags (membership is carried by the repository side).
      * @param collections all collections.
@@ -37,6 +38,7 @@ object ResearchExportAssembler {
         exportedAt: Long,
         tagAssignments: List<TagAssignment> = emptyList(),
         collectionMemberships: List<CollectionMembership> = emptyList(),
+        categories: List<NoteCategory> = emptyList(),
     ): ResearchExportBundle = ResearchExportBundle(
         formatVersion = ResearchExportBundle.FORMAT_VERSION,
         exportedAt = exportedAt,
@@ -45,9 +47,10 @@ object ResearchExportAssembler {
         commentThreads = commentThreads.sortedBy { it.id.value },
         tags = tags.sortedBy { it.id.value },
         collections = collections.sortedBy { it.id.value },
-        relations = relations.sortedBy { it.id },
-        tagAssignments = tagAssignments.sortedWith(compareBy({ it.annotationId }, { it.tagId })),
-        collectionMemberships = collectionMemberships.sortedWith(compareBy({ it.collectionId }, { it.annotationId })),
+        relations = relations.distinctBy { it.id }.sortedBy { it.id },
+        tagAssignments = tagAssignments.distinct().sortedWith(compareBy({ it.annotationId }, { it.tagId })),
+        collectionMemberships = collectionMemberships.distinct().sortedWith(compareBy({ it.collectionId }, { it.annotationId })),
+        categories = categories.sortedWith(compareBy({ it.sortOrder }, { it.id.value })),
     )
 
     /** Converts a bundle to its backup envelope (identical payload, own type). */
@@ -60,5 +63,8 @@ object ResearchExportAssembler {
         tags = bundle.tags,
         collections = bundle.collections,
         relations = bundle.relations,
+        tagAssignments = bundle.tagAssignments,
+        collectionMemberships = bundle.collectionMemberships,
+        categories = bundle.categories,
     )
 }

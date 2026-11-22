@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -56,6 +57,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -66,7 +69,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
@@ -75,6 +82,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -117,6 +126,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -129,6 +141,7 @@ import com.lexpira.core.designsystem.LanguageSelectorDialog
 import com.lexpira.core.designsystem.LanguageSelectorPill
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.document.ReadingAppearance
+import com.lexpira.core.document.SearchHit
 import com.lexpira.core.ink.InkOverlayView
 import com.lexpira.core.ink.InkToolStateMachine
 import com.lexpira.core.pdf.PdfViewInkBridge
@@ -138,6 +151,9 @@ import com.lexpira.feature.annotate.text.ActiveSelectionOverlay
 import com.lexpira.feature.annotate.text.CommentComposerSheet
 import com.lexpira.feature.annotate.text.CommentThreadCard
 import com.lexpira.feature.annotate.text.CommentMarkerLayer
+import com.lexpira.feature.annotate.text.CustomTextMarkColors
+import com.lexpira.feature.annotate.text.MarginNoteComposerSheet
+import com.lexpira.feature.annotate.text.QuickTagPickerSheet
 import com.lexpira.feature.annotate.text.ContextualAnnotationToolbar
 import com.lexpira.feature.annotate.text.HighlightCanvas
 import com.lexpira.feature.annotate.text.MarginNotesPanel
@@ -226,7 +242,11 @@ fun ReaderScreen(
     var showPenDock by rememberSaveable(documentId) { mutableStateOf(true) }
     var allowFingerDrawing by rememberSaveable(documentId) { mutableStateOf(false) }
     var showCommentComposer by remember { mutableStateOf(false) }
+    var showMarginNoteComposer by remember { mutableStateOf(false) }
+    var showQuickTagPicker by remember { mutableStateOf(false) }
     var showMarginPanel by remember { mutableStateOf(false) }
+    var showHoverMlKitDisclosure by remember { mutableStateOf(false) }
+    val searchState by viewModel.searchState.collectAsState()
     var viewportTick by remember { mutableStateOf(0) }
     var isDraggingSelection by remember { mutableStateOf(false) }
     var selectionToolbarSize by remember { mutableStateOf(IntSize.Zero) }
@@ -260,6 +280,29 @@ fun ReaderScreen(
         }
     }
 
+    LaunchedEffect(state, textState.annotations.size) {
+        val ready = state as? ReaderViewModel.UiState.Ready ?: return@LaunchedEffect
+        if (textState.annotations.isNotEmpty()) {
+            textAnnotationViewModel.verifyAnchors(ready.pageCount) { page ->
+                viewModel.pageTextFor(page)
+            }
+        }
+    }
+
+    fun navigateToSearchHit(hit: SearchHit) {
+        val view = readerView ?: return
+        val firstRect = hit.bounds.firstOrNull()
+        if (firstRect != null) {
+            view.scrollToPassage(
+                hit.pageIndex,
+                firstRect.left,
+                (firstRect.top - 48f).coerceAtLeast(0f),
+            )
+        } else {
+            view.scrollToPage(hit.pageIndex)
+        }
+    }
+
     val pipeline = remember {
         HoverWordPipeline(
             scope = scope,
@@ -271,6 +314,8 @@ fun ReaderScreen(
                     viewModel.resolveHoverWord(x, y) { vx, vy -> view.viewToPdf(vx, vy) }
                 }
             },
+            dwellMillis = 220L,
+            movementTolerancePx = with(density) { 7.dp.toPx() },
         )
     }
     fun clearHoverState() {
@@ -283,6 +328,7 @@ fun ReaderScreen(
         hoverCardBounds = null
         isPointerInHoverCard = false
         sawHoverExitWhilePopupOpen = false
+        hoverHoldUntilMs = 0L
         isHoverPickerOpen = false
     }
     fun setReaderMode(mode: ReaderMode) {
@@ -290,7 +336,7 @@ fun ReaderScreen(
         if (mode == ReaderMode.READ) {
             annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
             textAnnotationViewModel.clearSelection(); dictionaryViewModel.dismiss()
-            showMarginPanel = false; showCommentComposer = false; clearHoverState()
+            showMarginPanel = false; showCommentComposer = false; showMarginNoteComposer = false; showQuickTagPicker = false; clearHoverState()
             inspectedMarkIds = emptyList()
         } else if (showPenDock) {
             annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
@@ -333,7 +379,8 @@ fun ReaderScreen(
             ReaderCommand.STUDY -> setReaderMode(if (readerMode == ReaderMode.READ) ReaderMode.STUDY else ReaderMode.READ)
             ReaderCommand.SHORTCUTS -> showShortcuts = true
             ReaderCommand.ESCAPE -> {
-                showSearch = false; showMarginPanel = false; dictionaryViewModel.dismiss(); viewModel.dismissExplanation()
+                showSearch = false; viewModel.clearSearch(); showMarginPanel = false; showMarginNoteComposer = false; showQuickTagPicker = false
+                dictionaryViewModel.dismiss(); viewModel.dismissExplanation()
                 inspectedMarkIds = emptyList()
                 textAnnotationViewModel.clearSelection(); clearHoverState()
                 annotationViewModel.setMode(InkToolStateMachine.InkMode.READ); inkOverlay?.cancelActiveWork()
@@ -390,11 +437,21 @@ fun ReaderScreen(
             when (output) {
                 is HoverWordPipeline.Output.PopupRequested -> {
                     sawHoverExitWhilePopupOpen = false
-                    hoverPopup = output.result
-                    hoverPreview = null
-                    hoverSaved = false
-                    hoverActionCommand = ReaderViewModel.HoverActionCommand.AUTO
-                    hoverRefreshNonce = 0
+                    val existing = hoverPopup
+                    val sameWord = existing != null &&
+                        existing.pageIndex == output.result.pageIndex &&
+                        existing.word == output.result.word &&
+                        existing.bounds == output.result.bounds
+                    if (!sameWord) {
+                        hoverPopup = output.result
+                        hoverPreview = null
+                        hoverSaved = false
+                        hoverActionCommand = ReaderViewModel.HoverActionCommand.AUTO
+                        hoverRefreshNonce = 0
+                        hoverCardBounds = null
+                        isPointerInHoverCard = false
+                        hoverHoldUntilMs = 0L
+                    }
                 }
                 HoverWordPipeline.Output.PopupDismissed -> {
                     sawHoverExitWhilePopupOpen = true
@@ -416,18 +473,33 @@ fun ReaderScreen(
         }
     }
 
-    val isHoverBusy = hoverPreview == null ||
+    // Pin the pipeline ONLY while the user is actively interacting with the card/picker/download;
+    // background AI loading still pauses auto-dismiss so the card doesn't vanish mid-read,
+    // without blocking the user from hovering over a different word.
+    val isHoverInteracting = isPointerInHoverCard ||
         isHoverPickerOpen ||
-        hoverPreview?.aiActionState == ReaderViewModel.HoverAiActionState.LOADING ||
         hoverPreview?.mlKitDownloading == true
+    val isHoverLoading = hoverPreview == null ||
+        hoverPreview?.aiActionState == ReaderViewModel.HoverAiActionState.LOADING
 
-    LaunchedEffect(hoverPopup, isPointerInHoverCard, sawHoverExitWhilePopupOpen, hoverHoldUntilMs, isHoverBusy) {
-        val active = hoverPopup ?: return@LaunchedEffect
-        pipeline.setPopupPinned(isPointerInHoverCard || isHoverBusy)
-        if (!isPointerInHoverCard && !isHoverBusy && sawHoverExitWhilePopupOpen) {
+    LaunchedEffect(
+        hoverPopup,
+        isPointerInHoverCard,
+        sawHoverExitWhilePopupOpen,
+        hoverHoldUntilMs,
+        isHoverInteracting,
+        isHoverLoading,
+    ) {
+        val active = hoverPopup
+        if (active == null) {
+            pipeline.setPopupPinned(false)
+            return@LaunchedEffect
+        }
+        pipeline.setPopupPinned(isHoverInteracting)
+        if (!isHoverInteracting && !isHoverLoading && sawHoverExitWhilePopupOpen) {
             val remainingHold = (hoverHoldUntilMs - SystemClock.uptimeMillis()).coerceAtLeast(0L)
             kotlinx.coroutines.delay(maxOf(1400L, remainingHold))
-            if (hoverPopup == active && !isPointerInHoverCard && !isHoverBusy && SystemClock.uptimeMillis() >= hoverHoldUntilMs) {
+            if (hoverPopup == active && !isHoverInteracting && !isHoverLoading && SystemClock.uptimeMillis() >= hoverHoldUntilMs) {
                 clearHoverState()
             }
         }
@@ -509,6 +581,26 @@ fun ReaderScreen(
                         modifier = Modifier.padding(end = 4.dp),
                     )
                     if (readerMode == ReaderMode.STUDY) {
+                        if (textState.canUndo || textState.canRedo) {
+                            IconButton(
+                                onClick = textAnnotationViewModel::undo,
+                                enabled = textState.canUndo,
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = strings.reader.textUndoDesc,
+                                )
+                            }
+                            IconButton(
+                                onClick = textAnnotationViewModel::redo,
+                                enabled = textState.canRedo,
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Redo,
+                                    contentDescription = strings.reader.textRedoDesc,
+                                )
+                            }
+                        }
                         IconButton(onClick = {
                             showPenDock = !showPenDock
                             if (showPenDock) {
@@ -700,10 +792,15 @@ fun ReaderScreen(
                                     }
                                     false
                                 }
+                                var lastViewportPage = -1
+                                var lastViewportFraction = Float.NaN
+                                var lastViewportZoom = Float.NaN
                                 onHoverEvent = { event ->
-                                    val drawingActive = inkOverlay?.hasUnfinishedStrokes() == true
+                                    val drawingActive = inkOverlay?.isActivelyDrawing() == true
                                     val activePopup = hoverPopup
-                                    val corridorPadPx = with(density) { 28.dp.toPx() }
+                                    val corridorPadPx = with(density) { 16.dp.toPx() }
+                                    val inCardBounds = activePopup != null &&
+                                        hoverCardBounds?.contains(androidx.compose.ui.geometry.Offset(event.x, event.y)) == true
                                     val inHoverCorridor = activePopup != null && isPointInHoverCorridor(
                                         x = event.x,
                                         y = event.y,
@@ -712,31 +809,52 @@ fun ReaderScreen(
                                         cardBounds = hoverCardBounds,
                                         corridorPadPx = corridorPadPx,
                                     )
-                                    val interactingWithCard = isPointerInHoverCard ||
-                                        inHoverCorridor ||
-                                        SystemClock.uptimeMillis() < hoverHoldUntilMs
                                     val hoverReady = hoverAllowed &&
                                         !drawingActive &&
                                         annotationMode != InkToolStateMachine.InkMode.ERASE &&
                                         annotationMode != InkToolStateMachine.InkMode.LASSO
                                     if (hoverReady) {
                                         val stylusEvent = hoverDecoder.decode(event)
-                                        val suppressForCard = interactingWithCard && (
-                                            stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
-                                                stylusEvent.type == StylusEvent.Type.HOVER_ENTER
+                                        val isHoverMoveOrEnter = stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
+                                            stylusEvent.type == StylusEvent.Type.HOVER_ENTER
+                                        val pointerProtectedForCard = activePopup != null && (
+                                            inCardBounds ||
+                                                inHoverCorridor ||
+                                                isHoverPickerOpen ||
+                                                hoverPreview?.mlKitDownloading == true
                                             )
-                                        if (!suppressForCard && (
-                                                stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
-                                                    stylusEvent.type == StylusEvent.Type.HOVER_ENTER ||
-                                                    stylusEvent.type == StylusEvent.Type.HOVER_EXIT
-                                                )
-                                        ) {
+                                        if (isHoverMoveOrEnter && !pointerProtectedForCard) {
+                                            // Stylus is hovering on the PDF outside the card and approach corridor:
+                                            // clear any stale card-hover/pin flag synchronously (no Compose frame lag).
+                                            if (isPointerInHoverCard) {
+                                                isPointerInHoverCard = false
+                                            }
+                                            if (pipeline.isPopupPinned) {
+                                                pipeline.setPopupPinned(false)
+                                            }
+                                        }
+                                        val suppressForCard = pointerProtectedForCard && isHoverMoveOrEnter
+                                        if (!suppressForCard && (isHoverMoveOrEnter || stylusEvent.type == StylusEvent.Type.HOVER_EXIT)) {
                                             pipeline.onEvent(stylusEvent)
                                         }
                                     }
                                 }
                                 onViewportChanged = { pageIndex, fraction, zoom ->
-                                    clearHoverState()
+                                    val viewportMoved = lastViewportPage != pageIndex ||
+                                        !lastViewportFraction.isFinite() ||
+                                        kotlin.math.abs(fraction - lastViewportFraction) > 0.002f ||
+                                        !lastViewportZoom.isFinite() ||
+                                        kotlin.math.abs(zoom - lastViewportZoom) > 0.005f
+                                    lastViewportPage = pageIndex
+                                    lastViewportFraction = fraction
+                                    lastViewportZoom = zoom
+                                    if (viewportMoved) {
+                                        if (hoverPopup != null) {
+                                            clearHoverState()
+                                        } else {
+                                            pipeline.cancelPendingLookup()
+                                        }
+                                    }
                                     viewModel.onViewportChanged(pageIndex, fraction, zoom)
                                     currentPageNumber = pageIndex + 1
                                     viewportTick = viewportTick + 1
@@ -844,7 +962,15 @@ fun ReaderScreen(
                                     val retained = viewModel.viewportState
                                     if (retained != null) view.restoreViewportState(retained)
                                     else {
-                                        view.scrollToPage(ready.initialPageIndex)
+                                        if (ready.initialPageOffsetFraction > 0.001f && ready.initialPageHeightPoints > 0f) {
+                                            view.scrollToPassage(
+                                                ready.initialPageIndex,
+                                                0f,
+                                                ready.initialPageHeightPoints * ready.initialPageOffsetFraction,
+                                            )
+                                        } else {
+                                            view.scrollToPage(ready.initialPageIndex)
+                                        }
                                         if (ready.initialZoom != 1f) view.setZoom(ready.initialZoom)
                                     }
                                 }
@@ -869,6 +995,14 @@ fun ReaderScreen(
                         darkMode = isDarkAppearance,
                         modifier = Modifier.fillMaxSize(),
                         viewportTick = viewportTick,
+                    )
+
+                    SearchMatchOverlay(
+                        hits = searchState.hits,
+                        activeHitIndex = searchState.activeHitIndex,
+                        readerView = readerView,
+                        viewportTick = viewportTick,
+                        modifier = Modifier.fillMaxSize(),
                     )
 
                     // ---- active selection quads & non-inverted handles ------------
@@ -938,6 +1072,13 @@ fun ReaderScreen(
                                         annotationViewModel.onStrokeCommitted(stroke)
                                     }
 
+                                    override fun onStrokesCommitted(
+                                        strokes: List<com.lexpira.core.ink.InkStroke>,
+                                        inkRenders: Map<String, androidx.ink.strokes.Stroke>,
+                                    ) {
+                                        annotationViewModel.onStrokesCommitted(strokes)
+                                    }
+
                                     override fun onStrokesEraseRequested(strokeIds: List<String>) {
                                         annotationViewModel.onStrokesEraseRequested(strokeIds)
                                     }
@@ -963,6 +1104,10 @@ fun ReaderScreen(
                                     override fun onSelectionDragged(pageIndex: Int, pageDx: Float, pageDy: Float) {
                                         annotationViewModel.moveSelection(pageDx, pageDy)
                                     }
+
+                                    override fun onSelectionResized(pageIndex: Int, scale: Float) {
+                                        annotationViewModel.resizeSelection(scale)
+                                    }
                                 }
                             }
                         },
@@ -987,18 +1132,22 @@ fun ReaderScreen(
                                     overlay.coordinateBridge = bridge
                                     overlay.pageTransformsProvider = bridgeTransformsProvider
                                 }
-                                val syncKey = Triple(annotationState.revision, annotationState.strokes.size, bridge)
+                                // Read the live StateFlow value rather than the composition-captured
+                                // annotationState so a lagging Compose frame can never roll back strokes
+                                // just handed off asynchronously by InkOverlayView.onStrokesFinished.
+                                val latestState = annotationViewModel.uiState.value
+                                val syncKey = Triple(latestState.revision, latestState.strokes.size, bridge)
                                 if (overlay.tag != syncKey) {
                                     overlay.tag = syncKey
-                                    val alreadySynced = overlay.hasSameSubmittedStrokes(annotationState.strokes) &&
-                                        overlay.hasTransformsForAll(annotationState.strokes)
+                                    val alreadySynced = overlay.hasSameSubmittedStrokes(latestState.strokes) &&
+                                        overlay.hasTransformsForAll(latestState.strokes)
                                     if (!alreadySynced) {
-                                        val transforms = annotationState.strokes.asSequence()
+                                        val transforms = latestState.strokes.asSequence()
                                             .map { it.pageIndex }
                                             .distinct()
                                             .mapNotNull { page -> bridge.pageTransform(page)?.let { page to it } }
                                             .toMap()
-                                        overlay.submitStrokes(annotationState.strokes, transforms)
+                                        overlay.submitStrokes(latestState.strokes, transforms)
                                     }
                                 }
                             }
@@ -1108,15 +1257,24 @@ fun ReaderScreen(
                                 }
                             },
                             onHighlight = { semantic -> textAnnotationViewModel.highlightSelection(semantic) },
+                            onHighlightCustom = { argb ->
+                                textAnnotationViewModel.highlightSelection(
+                                    com.lexpira.core.annotation.model.HighlightSemantic.CUSTOM,
+                                    colorArgb = argb,
+                                )
+                            },
                             onAddNote = { showCommentComposer = true },
+                            onMarginNote = { showMarginNoteComposer = true },
                             onCopy = {
                                 clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(selection.text))
                                 textAnnotationViewModel.clearSelection()
                                 readerView?.clearNativeSelectionVisual()
                             },
-                            onAddTag = { showCommentComposer = true },
-                            onUnderline = textAnnotationViewModel::underlineSelection,
-                            onStrikethrough = textAnnotationViewModel::strikeThroughSelection,
+                            onAddTag = { showQuickTagPicker = true },
+                            onUnderline = { textAnnotationViewModel.underlineSelection() },
+                            onUnderlineWithColor = { argb -> textAnnotationViewModel.underlineSelection(argb) },
+                            onStrikethrough = { textAnnotationViewModel.strikeThroughSelection() },
+                            onStrikethroughWithColor = { argb -> textAnnotationViewModel.strikeThroughSelection(argb) },
                             onResearchNote = {
                                 textAnnotationViewModel.researchNoteSelection(body = selection.text, title = null)
                             },
@@ -1183,7 +1341,9 @@ fun ReaderScreen(
                             onDeleteSelection = annotationViewModel::deleteSelection,
                             onDuplicateSelection = annotationViewModel::duplicateSelection,
                             onClearSelection = annotationViewModel::clearSelection,
-                            onExport = annotationViewModel::export,
+                            onExport = { uri, mode ->
+                                annotationViewModel.export(uri, mode, viewModel.activeDocumentPassword())
+                            },
                             onSwitchToRead = {
                                 annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
                                 inkOverlay?.cancelActiveWork()
@@ -1220,9 +1380,23 @@ fun ReaderScreen(
 
                     if (showSearch) {
                         SearchPanel(
-                            onClose = { showSearch = false },
-                            onSearch = { query -> viewModel.search(query) { page -> readerView?.scrollToPage(page) } },
-                            resultCount = viewModel.searchResultCount.value,
+                            state = searchState,
+                            onClose = {
+                                showSearch = false
+                                viewModel.clearSearch()
+                            },
+                            onSearch = { query ->
+                                viewModel.search(query, onHitSelected = ::navigateToSearchHit)
+                            },
+                            onNext = {
+                                viewModel.nextSearchHit(onHitSelected = ::navigateToSearchHit)
+                            },
+                            onPrevious = {
+                                viewModel.previousSearchHit(onHitSelected = ::navigateToSearchHit)
+                            },
+                            onSelectHit = { index ->
+                                viewModel.selectSearchHit(index, onHitSelected = ::navigateToSearchHit)
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(12.dp)
@@ -1300,9 +1474,15 @@ fun ReaderScreen(
                                 onOpenAiSettings()
                             },
                             onEnableMlKit = {
-                                hoverHoldUntilMs = SystemClock.uptimeMillis() + 10000L
-                                hoverActionCommand = ReaderViewModel.HoverActionCommand.ENABLE_AND_DOWNLOAD_MLKIT
-                                hoverRefreshNonce++
+                                if (viewModel.isMlKitEnabled()) {
+                                    hoverHoldUntilMs = SystemClock.uptimeMillis() + 10000L
+                                    hoverActionCommand = ReaderViewModel.HoverActionCommand.ENABLE_AND_DOWNLOAD_MLKIT
+                                    hoverRefreshNonce++
+                                } else {
+                                    isHoverPickerOpen = true
+                                    hoverHoldUntilMs = SystemClock.uptimeMillis() + 15000L
+                                    showHoverMlKitDisclosure = true
+                                }
                             },
                             onSystemTranslate = {
                                 hoverHoldUntilMs = SystemClock.uptimeMillis() + 3000L
@@ -1400,6 +1580,9 @@ fun ReaderScreen(
                             onChangeSemantic = { mark, semantic ->
                                 textAnnotationViewModel.changeHighlightSemantic(mark, semantic)
                             },
+                            onChangeColor = { mark, argb ->
+                                textAnnotationViewModel.changeMarkColor(mark, argb)
+                            },
                             onRemoveMark = { mark ->
                                 textAnnotationViewModel.removeMarks(listOf(mark))
                                 val remaining = inspectedMarkIds.filterNot { it == mark.id.value }
@@ -1420,7 +1603,7 @@ fun ReaderScreen(
                         )
                     }
 
-                    // ---- comment composer + thread (Phase 3) --------------------
+                    // ---- comment composer + margin note + tag picker + thread (Phase 3) ---
                     if (showCommentComposer && textState.selection != null) {
                         CommentComposerSheet(
                             selectedQuote = textState.selection?.text.orEmpty(),
@@ -1429,6 +1612,41 @@ fun ReaderScreen(
                                 showCommentComposer = false
                             },
                             onDismiss = { showCommentComposer = false },
+                        )
+                    }
+
+                    if (showMarginNoteComposer && textState.selection != null) {
+                        MarginNoteComposerSheet(
+                            selectedQuote = textState.selection?.text.orEmpty(),
+                            onSave = { body ->
+                                textAnnotationViewModel.marginNoteSelection(body)
+                                showMarginNoteComposer = false
+                                showMarginPanel = true
+                            },
+                            onDismiss = { showMarginNoteComposer = false },
+                        )
+                    }
+
+                    if (showQuickTagPicker && textState.selection != null) {
+                        val currentSelection = textState.selection
+                        val overlapping = remember(currentSelection, textState.annotations) {
+                            currentSelection?.let { findMarksOverlappingSelection(textState.annotations, it) }.orEmpty()
+                        }
+                        val targetAnnotationId = overlapping.firstOrNull()?.id?.value
+                        val attachedIds = targetAnnotationId?.let { textState.tagsByAnnotationId[it] }.orEmpty()
+                        QuickTagPickerSheet(
+                            selectedQuote = currentSelection?.text.orEmpty(),
+                            tags = textState.tags,
+                            attachedTagIds = attachedIds,
+                            onToggleTag = { tag, attach ->
+                                textAnnotationViewModel.toggleTagOnSelection(tag.id.value, attach)
+                            },
+                            onCreateAndAttachTag = { name ->
+                                textAnnotationViewModel.createTag(name) { created ->
+                                    textAnnotationViewModel.toggleTagOnSelection(created.id.value, attach = true)
+                                }
+                            },
+                            onDismiss = { showQuickTagPicker = false },
                         )
                     }
 
@@ -1464,8 +1682,6 @@ fun ReaderScreen(
                     // ---- margin notes panel (Phase 3) ---------------------------
                     if (readerMode == ReaderMode.STUDY && showMarginPanel && mapper != null) {
                         val panelMapper = mapper
-                        @Suppress("UNUSED_VARIABLE")
-                        val marginTick = viewportTick
                         MarginNotesPanel(
                             notes = textState.annotations.filter { it.isReaderMarginOrResearchNote() },
                             viewportTop = 0f,
@@ -1474,7 +1690,12 @@ fun ReaderScreen(
                                 val anchor = note.anchors.firstOrNull()
                                 val page = anchor?.pageGeometry?.firstOrNull()?.pageIndex ?: 0
                                 val quad = anchor?.pageGeometry?.firstOrNull()?.quads?.firstOrNull()
-                                if (quad != null) panelMapper.toViewport(page, quad.left, quad.top).y else 0f
+                                if (quad != null) {
+                                    val mapped = panelMapper.toViewport(page, quad.left, quad.top)
+                                    if (mapped == androidx.compose.ui.geometry.Offset.Unspecified) Float.NaN else mapped.y
+                                } else {
+                                    Float.NaN
+                                }
                             },
                             onOpenNote = openAnnotationNote,
                             onJumpToSource = { note ->
@@ -1483,6 +1704,12 @@ fun ReaderScreen(
                                 }
                             },
                             onClose = { showMarginPanel = false },
+                            viewportTick = viewportTick,
+                            anchorStatuses = textState.anchorStatuses,
+                            hasActiveSelection = textState.selection != null,
+                            onReanchorNote = { note ->
+                                textAnnotationViewModel.reanchorToCurrentSelection(note)
+                            },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .padding(
@@ -1496,12 +1723,64 @@ fun ReaderScreen(
         }
     }
 
+    if (showHoverMlKitDisclosure) {
+        val uriHandler = LocalUriHandler.current
+        AlertDialog(
+            onDismissRequest = {
+                showHoverMlKitDisclosure = false
+                isHoverPickerOpen = false
+            },
+            title = { Text(strings.vocabulary.googleToolsDialogTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.vocabulary.googleToolsDialogBody, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(
+                        onClick = {
+                            runCatching { uriHandler.openUri("https://developers.google.com/ml-kit/terms#privacy") }
+                        },
+                    ) {
+                        Text(strings.vocabulary.googlePrivacyLink)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showHoverMlKitDisclosure = false
+                        isHoverPickerOpen = false
+                        hoverHoldUntilMs = SystemClock.uptimeMillis() + 10000L
+                        hoverActionCommand = ReaderViewModel.HoverActionCommand.ENABLE_AND_DOWNLOAD_MLKIT
+                        hoverRefreshNonce++
+                    },
+                ) {
+                    Text(strings.vocabulary.agreeEnable)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showHoverMlKitDisclosure = false
+                        isHoverPickerOpen = false
+                    },
+                ) {
+                    Text(strings.vocabulary.keepDisabled)
+                }
+            },
+        )
+    }
+
     if (showAppearance && state is ReaderViewModel.UiState.Ready) {
+        val readyState = state as ReaderViewModel.UiState.Ready
         ModalBottomSheet(onDismissRequest = { showAppearance = false }) {
             AppearancePicker(
-                current = (state as ReaderViewModel.UiState.Ready).appearance,
+                current = readyState.appearance,
+                hasOverride = readyState.hasAppearanceOverride,
                 onSelect = {
                     viewModel.setAppearance(it)
+                    showAppearance = false
+                },
+                onResetToGlobal = {
+                    viewModel.resetAppearanceToGlobal()
                     showAppearance = false
                 },
             )
@@ -1749,13 +2028,14 @@ fun ReaderScreen(
 private val hoverDecoder = AndroidStylusInputSource()
 
 @Composable
-private fun PasswordPrompt(
+internal fun PasswordPrompt(
     message: String,
     onSubmit: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(strings.reader.passwordRequiredTitle) },
@@ -1768,6 +2048,20 @@ private fun PasswordPrompt(
                     onValueChange = { password = it },
                     label = { Text(strings.reader.documentPasswordLabel) },
                     singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (passwordVisible) {
+                                    strings.reader.hidePasswordDesc
+                                } else {
+                                    strings.reader.showPasswordDesc
+                                },
+                            )
+                        }
+                    },
                 )
             }
         },
@@ -1781,14 +2075,26 @@ private fun PasswordPrompt(
 }
 
 @Composable
-private fun SearchPanel(
+internal fun SearchPanel(
+    state: ReaderViewModel.SearchUiState,
     onClose: () -> Unit,
     onSearch: (String) -> Unit,
-    resultCount: Int,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSelectHit: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
-    var query by remember { mutableStateOf("") }
+    var query by remember(state.query) { mutableStateOf(state.query) }
+    var listExpanded by remember { mutableStateOf(false) }
+    val hasHits = state.hits.isNotEmpty()
+    val counterLabel = when {
+        state.isSearching -> strings.reader.searchingLabel
+        hasHits -> strings.reader.searchActiveCounter(state.activeHitIndex + 1, state.totalHits)
+        query.isNotBlank() -> strings.reader.searchActiveCounter(0, 0)
+        else -> ""
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -1797,30 +2103,124 @@ private fun SearchPanel(
         shadowElevation = 8.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = {
-                    query = it
-                    onSearch(it)
-                },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                placeholder = { Text(strings.reader.searchPlaceholder) },
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                strings.reader.searchMatchesCount(resultCount),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            IconButton(onClick = onClose) {
-                Icon(Icons.Default.Close, contentDescription = strings.reader.closeSearchDesc)
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = {
+                        query = it
+                        onSearch(it)
+                    },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    placeholder = { Text(strings.reader.searchPlaceholder) },
+                )
+                if (state.isSearching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp)
+                            .size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else if (counterLabel.isNotEmpty()) {
+                    Text(
+                        counterLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onPrevious,
+                    enabled = hasHits,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = strings.reader.searchPrevDesc)
+                }
+                IconButton(
+                    onClick = onNext,
+                    enabled = hasHits,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = strings.reader.searchNextDesc)
+                }
+                if (hasHits) {
+                    IconButton(
+                        onClick = { listExpanded = !listExpanded },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            if (listExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (listExpanded) {
+                                strings.reader.searchHideListDesc
+                            } else {
+                                strings.reader.searchResultsListDesc
+                            },
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = strings.reader.closeSearchDesc)
+                }
+            }
+
+            if (listExpanded && hasHits) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    state.hits.forEachIndexed { index, hit ->
+                        val isActive = index == state.activeHitIndex
+                        Surface(
+                            onClick = { onSelectHit(index) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        strings.common.pageNumber(hit.pageIndex + 1),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                                Text(
+                                    text = hit.context.ifBlank { state.query },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1982,11 +2382,16 @@ internal fun isPointInHoverCorridor(
     if (cardBounds.inflate(corridorPadPx).contains(androidx.compose.ui.geometry.Offset(x, y))) {
         return true
     }
-    val left = minOf(anchorX - corridorPadPx * 2f, cardBounds.left - corridorPadPx)
-    val right = maxOf(anchorX + corridorPadPx * 2f, cardBounds.right + corridorPadPx)
-    val top = minOf(anchorY - corridorPadPx, cardBounds.top - corridorPadPx)
-    val bottom = maxOf(anchorY + corridorPadPx, cardBounds.bottom + corridorPadPx)
-    return x in left..right && y in top..bottom
+    val bridgeLeft = minOf(anchorX - corridorPadPx, cardBounds.left)
+    val bridgeRight = maxOf(anchorX + corridorPadPx, cardBounds.right)
+    // Protect only the vertical bridge between the hovered word anchor and the popup card,
+    // so moving away to unrelated lines/words immediately resolves the new word.
+    val inVerticalGap = if (cardBounds.top >= anchorY) {
+        y in (anchorY - corridorPadPx * 0.5f)..cardBounds.top
+    } else {
+        y in cardBounds.bottom..(anchorY + corridorPadPx * 0.5f)
+    }
+    return inVerticalGap && x in bridgeLeft..bridgeRight
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2024,13 +2429,16 @@ internal fun HoverWordCard(
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         when (event.type) {
                             PointerEventType.Enter, PointerEventType.Move -> {
-                                onCardHoverChange(true)
+                                if (event.changes.any { !it.pressed }) {
+                                    onCardHoverChange(true)
+                                }
                             }
                             PointerEventType.Exit -> {
                                 onCardHoverChange(false)
                             }
                             PointerEventType.Press, PointerEventType.Release -> {
-                                onCardHoverChange(true)
+                                // Touch press/release does not emit a matching Exit event; extend the
+                                // hold timer without locking hover-over-card state true.
                                 onCardInteract()
                             }
                         }
@@ -2937,6 +3345,8 @@ internal fun ExplanationCard(
 fun AppearancePicker(
     current: ReadingAppearance,
     onSelect: (String) -> Unit,
+    hasOverride: Boolean = false,
+    onResetToGlobal: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     Column(
@@ -2946,7 +3356,24 @@ fun AppearancePicker(
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(strings.settings.readingAppearanceSection, style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(strings.settings.readingAppearanceSection, style = MaterialTheme.typography.titleMedium)
+            if (hasOverride && onResetToGlobal != null) {
+                TextButton(onClick = onResetToGlobal) {
+                    Text(strings.reader.resetAppearanceToGlobal)
+                }
+            } else {
+                Text(
+                    strings.reader.usingGlobalAppearanceHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         Text(
             strings.reader.readingAppearanceRenderHint,
             style = MaterialTheme.typography.bodySmall,
@@ -3016,6 +3443,7 @@ fun AppearancePicker(
 internal fun MarkInspectorCard(
     marks: List<com.lexpira.core.annotation.model.Annotation>,
     onChangeSemantic: (com.lexpira.core.annotation.model.Annotation, com.lexpira.core.annotation.model.HighlightSemantic) -> Unit,
+    onChangeColor: (com.lexpira.core.annotation.model.Annotation, Long) -> Unit = { _, _ -> },
     onRemoveMark: (com.lexpira.core.annotation.model.Annotation) -> Unit,
     onRemoveAll: () -> Unit,
     onOpenResearchNote: (com.lexpira.core.annotation.model.Annotation) -> Unit,
@@ -3073,7 +3501,7 @@ internal fun MarkInspectorCard(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    com.lexpira.core.annotation.model.HighlightSemantic.entries.take(5).forEach { semantic ->
+                    com.lexpira.core.annotation.model.HighlightSemantic.entries.forEach { semantic ->
                         FilterChip(
                             selected = semantic == currentSemantic,
                             onClick = {
@@ -3095,6 +3523,34 @@ internal fun MarkInspectorCard(
                                         .background(Color(semantic.defaultArgb.toInt()), CircleShape),
                                 )
                             },
+                        )
+                    }
+                }
+            }
+            if (primary.type.isTextMark) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        strings.reader.markColorLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CustomTextMarkColors.forEach { argb ->
+                        val activeArgb = textMarkPayload?.colorArgbOverride ?: primary.colorArgb
+                        val selected = activeArgb == argb
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .background(Color(argb.toInt()), CircleShape)
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    shape = CircleShape,
+                                )
+                                .clickable { onChangeColor(primary, argb) },
                         )
                     }
                 }

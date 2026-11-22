@@ -28,7 +28,7 @@ class PdfShareService @Inject constructor(@ApplicationContext private val contex
     private val documents: DocumentRepository, private val ink: InkRepository,
     private val annotations: AnnotationRepository, private val inkExport: AnnotationExportService,
     private val marksExport: TextMarkPdfExportService) {
-    suspend fun prepare(id: String, includeMarks: Boolean): AppResult<Uri> = withContext(Dispatchers.IO) {
+    suspend fun prepare(id: String, includeMarks: Boolean, password: String? = null): AppResult<Uri> = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "shared-pdfs").apply { mkdirs() }
         val created = mutableListOf<File>()
         try {
@@ -52,7 +52,7 @@ class PdfShareService @Inject constructor(@ApplicationContext private val contex
                 if (strokes.isNotEmpty()) {
                     val (_, uri) = output()
                     require(inkExport.export(resultUri, strokes.groupBy { it.pageIndex }, uri,
-                        AnnotationExportService.Mode.APPEARANCE_STAMPS) is AppResult.Ok) { "Ink export failed" }
+                        AnnotationExportService.Mode.APPEARANCE_STAMPS, password = password) is AppResult.Ok) { "Ink export failed" }
                     resultUri = uri
                 }
                 val marks = annotations.forDocument(DocumentId(id)).filter { it.type.isTextMark }.flatMap { annotation ->
@@ -66,7 +66,7 @@ class PdfShareService @Inject constructor(@ApplicationContext private val contex
                 }
                 if (marks.isNotEmpty()) {
                     val (_, uri) = output()
-                    require(marksExport.export(resultUri, marks, uri, true) is AppResult.Ok) { "Text-mark export failed" }
+                    require(marksExport.export(resultUri, marks, uri, includeApproximations = true, password = password) is AppResult.Ok) { "Text-mark export failed" }
                     resultUri = uri
                 }
             }

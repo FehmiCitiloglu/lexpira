@@ -181,3 +181,20 @@ interface ResearchNotebookRepository {
 interface ResearchSearchEngine {
     suspend fun search(filter: ResearchFilter, limit: Int = 50): List<SearchResult>
 }
+
+/** Result of an atomic, ID-preserving backup restore. */
+data class BackupRestoreOutcome(
+    val importedCount: Int,
+    val skippedCount: Int,
+    val errors: List<String>,
+)
+
+/**
+ * Transactional backup restoration preserving original entity IDs, assignments,
+ * memberships, comment threads, categories, relations, and FTS search indexing.
+ */
+interface ResearchBackupRestoreRepository {
+    suspend fun restore(
+        bundle: com.lexpira.core.annotation.export.ResearchExportBundle,
+    ): BackupRestoreOutcome
+}

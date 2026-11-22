@@ -303,8 +303,8 @@ class AiSettingsViewModelTest {
     }
 
     @Test
-    fun `preset activation auto-enables cloud and hover translation unless unchecked`() = runTest(testDispatcher) {
-        val (vm, prefs, _) = buildVm(
+    fun `preset activation keeps cloud and privacy flags intact by default and only enables cloud when explicitly checked`() = runTest(testDispatcher) {
+        val (vmDefault, prefsDefault, _) = buildVm(
             FakePreferencesSource(
                 AiPreferences(
                     providerId = "evren",
@@ -316,18 +316,20 @@ class AiSettingsViewModelTest {
         )
         advanceUntilIdle()
 
-        vm.openPresetEditor(AiProviderPresets.findTemplate("openai")!!)
-        vm.updateEditorDraft { it.copy(apiKeyInput = "sk-test-openai-key") }
-        vm.submitProviderEditor()
+        vmDefault.openPresetEditor(AiProviderPresets.findTemplate("openai")!!)
+        vmDefault.updateEditorDraft { it.copy(apiKeyInput = "sk-test-openai-key") }
+        vmDefault.submitProviderEditor()
         advanceUntilIdle()
 
-        assertEquals("openai", prefs.currentAi.providerId)
-        assertTrue(prefs.currentAi.cloudProcessingEnabled)
-        assertFalse(prefs.currentAi.sendSelectedTextOnly)
-        assertTrue(prefs.currentAi.rememberConsent)
+        // Default editor state does not silently enable cloud or weaken privacy flags.
+        assertEquals("openai", prefsDefault.currentAi.providerId)
+        assertFalse(prefsDefault.currentAi.cloudProcessingEnabled)
+        assertTrue(prefsDefault.currentAi.sendSelectedTextOnly)
+        assertFalse(prefsDefault.currentAi.rememberConsent)
 
-        // When unchecked, existing disabled cloud flags stay untouched.
-        val (vmUnchecked, prefsUnchecked, _) = buildVm(
+        // When explicitly opted into cloud activation in the editor, only cloudProcessingEnabled flips;
+        // sendSelectedTextOnly and rememberConsent remain untouched.
+        val (vmOptIn, prefsOptIn, _) = buildVm(
             FakePreferencesSource(
                 AiPreferences(
                     providerId = "evren",
@@ -338,25 +340,25 @@ class AiSettingsViewModelTest {
             ),
         )
         advanceUntilIdle()
-        vmUnchecked.openPresetEditor(AiProviderPresets.findTemplate("openai")!!)
-        vmUnchecked.updateEditorDraft {
+        vmOptIn.openPresetEditor(AiProviderPresets.findTemplate("openai")!!)
+        vmOptIn.updateEditorDraft {
             it.copy(
                 apiKeyInput = "sk-test-openai-key",
-                enableCloudAndHoverTranslation = false,
+                enableCloudAndHoverTranslation = true,
             )
         }
-        vmUnchecked.submitProviderEditor()
+        vmOptIn.submitProviderEditor()
         advanceUntilIdle()
 
-        assertEquals("openai", prefsUnchecked.currentAi.providerId)
-        assertFalse(prefsUnchecked.currentAi.cloudProcessingEnabled)
-        assertTrue(prefsUnchecked.currentAi.sendSelectedTextOnly)
-        assertFalse(prefsUnchecked.currentAi.rememberConsent)
+        assertEquals("openai", prefsOptIn.currentAi.providerId)
+        assertTrue(prefsOptIn.currentAi.cloudProcessingEnabled)
+        assertTrue(prefsOptIn.currentAi.sendSelectedTextOnly)
+        assertFalse(prefsOptIn.currentAi.rememberConsent)
     }
 
     @Test
-    fun `saving API key on active provider enables cloud processing and disableSelectedOnly`() = runTest(testDispatcher) {
-        val (vm, prefs, _) = buildVm(
+    fun `saving API key on active provider does not silently mutate cloud or privacy preferences`() = runTest(testDispatcher) {
+        val (vm, prefs, creds) = buildVm(
             FakePreferencesSource(
                 AiPreferences(
                     providerId = "evren",
@@ -372,7 +374,9 @@ class AiSettingsViewModelTest {
         vm.saveApiKey()
         advanceUntilIdle()
 
-        assertTrue(prefs.currentAi.cloudProcessingEnabled)
-        assertFalse(prefs.currentAi.sendSelectedTextOnly)
+        assertEquals("evren-secret-key", creds.keys["evren"])
+        assertFalse(prefs.currentAi.cloudProcessingEnabled)
+        assertTrue(prefs.currentAi.sendSelectedTextOnly)
+        assertFalse(prefs.currentAi.rememberConsent)
     }
 }

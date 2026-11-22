@@ -121,7 +121,8 @@ class CompletedStrokesView @JvmOverloads constructor(
                 s1.style == s2.style &&
                 s1.bounds == s2.bounds &&
                 s1.samples.size == s2.samples.size &&
-                s1.samples == s2.samples
+                s1.samples.firstOrNull() == s2.samples.firstOrNull() &&
+                s1.samples.lastOrNull() == s2.samples.lastOrNull()
             )
 
     private fun strokesDiffer(a: List<InkStroke>, b: List<InkStroke>): Boolean {

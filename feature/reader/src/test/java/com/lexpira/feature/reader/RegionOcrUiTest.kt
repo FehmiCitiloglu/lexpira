@@ -120,7 +120,9 @@ class RegionOcrUiTest {
         }
 
         compose.onNodeWithText("Seçili Alan OCR").assertIsDisplayed()
-        compose.onNodeWithText("Etkinleştir ve Tanı").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Google dil araçları etkinleştirilsin mi?").assertIsDisplayed()
+        compose.onNodeWithText("Google ML Kit gizlilik ayrıntıları").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Kabul ediyorum · aç").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(enabled)
     }
 
