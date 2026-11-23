@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Subject
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -125,6 +127,10 @@ fun ContextualAnnotationToolbar(
     onHighlightCustom: ((Long) -> Unit)? = null,
     onUnderlineWithColor: ((Long) -> Unit)? = null,
     onStrikethroughWithColor: ((Long) -> Unit)? = null,
+    onReadAloud: (() -> Unit)? = null,
+    onPeekReference: (() -> Unit)? = null,
+    onAddToSideNote: (() -> Unit)? = null,
+    onSendToMatrix: (() -> Unit)? = null,
 ) {
     var moreOpen by remember { mutableStateOf(false) }
     var customPaletteOpen by remember { mutableStateOf(false) }
@@ -280,6 +286,45 @@ fun ContextualAnnotationToolbar(
                         },
                     )
                 }
+                if (onReadAloud != null) {
+                    AssistChip(
+                        onClick = onReadAloud,
+                        label = { Text(strings.reader.nav.readAloudFromSelection, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = strings.reader.nav.readAloudFromSelection,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
+                if (onPeekReference != null) {
+                    AssistChip(
+                        onClick = onPeekReference,
+                        label = { Text(strings.reader.workspace.peekReferenceChip, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = strings.reader.workspace.peekReferenceChip,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
+                if (onAddToSideNote != null) {
+                    AssistChip(
+                        onClick = onAddToSideNote,
+                        label = { Text(strings.reader.workspace.addQuoteToSideNoteChip, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.AutoMirrored.Filled.NoteAdd,
+                                contentDescription = strings.reader.workspace.addQuoteToSideNoteChip,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
                 if (selectedText.isNotBlank()) {
                     TextButton(
                         onClick = {
@@ -411,6 +456,13 @@ fun ContextualAnnotationToolbar(
                                 leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
                                 onClick = { moreOpen = false; onResearchNote() },
                             )
+                            if (onSendToMatrix != null) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.annotate.sendToMatrix) },
+                                    leadingIcon = { Icon(Icons.Default.TableChart, contentDescription = null) },
+                                    onClick = { moreOpen = false; onSendToMatrix() },
+                                )
+                            }
                         }
                     }
                 }

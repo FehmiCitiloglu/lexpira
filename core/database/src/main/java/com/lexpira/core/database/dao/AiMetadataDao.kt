@@ -26,7 +26,10 @@ interface AiMetadataDao {
     @Query("SELECT * FROM ai_usage ORDER BY createdAt DESC LIMIT :limit")
     suspend fun recentUsage(limit: Int): List<AiUsageEntity>
 
-    @Query("SELECT * FROM ai_response_cache WHERE requestHash = :requestHash AND (documentId IS NULL OR documentId = :documentId)")
+    @Query(
+        "SELECT * FROM ai_response_cache WHERE requestHash = :requestHash AND (documentId IS NULL OR documentId = :documentId) " +
+            "ORDER BY CASE WHEN documentId = :documentId THEN 0 ELSE 1 END LIMIT 1",
+    )
     suspend fun cachedResponse(requestHash: String, documentId: String?): AiCacheEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

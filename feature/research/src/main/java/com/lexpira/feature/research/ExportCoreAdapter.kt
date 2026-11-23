@@ -58,6 +58,12 @@ object CoreResearchExportApi : ResearchExportApi {
     override fun exportMarkdown(bundle: ResearchExportBundle): String =
         MarkdownExporter.export(bundle.toCore())
 
+    override fun exportMarkdownWithStyle(
+        bundle: ResearchExportBundle,
+        bibliographyByDocId: Map<String, com.lexpira.core.document.bibliography.BibliographicMetadata>,
+        citationStyleId: com.lexpira.core.annotation.export.CitationStyleId,
+    ): String = MarkdownExporter.exportWithStyle(bundle.toCore(), bibliographyByDocId, citationStyleId)
+
     override fun toJson(bundle: ResearchExportBundle): String =
         service.toJson(bundle.toCore(), exportedAt = bundle.exportedAt)
 
@@ -138,7 +144,7 @@ private fun Annotation.toBackup(): BackupAnnotation {
     val payload = payload
     return BackupAnnotation(
         annotationId = id.value,
-        documentId = documentId.value,
+        documentId = documentId?.value,
         documentRevision = documentRevision,
         type = type.name,
         authorLocalId = authorLocalId,
@@ -217,7 +223,7 @@ private fun com.lexpira.core.annotation.export.ResearchExportBundle.toLocal(expo
         }
         Annotation(
             id = AnnotationId(flat.annotationId),
-            documentId = DocumentId(flat.documentId),
+            documentId = flat.documentId?.let(::DocumentId),
             documentRevision = flat.documentRevision,
             type = runCatching { AnnotationType.valueOf(flat.type) }.getOrDefault(AnnotationType.RESEARCH_REFERENCE),
             anchors = anchorsByAnnotation[flat.annotationId].orEmpty()

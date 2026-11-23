@@ -21,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.common.audio.AndroidOfflineSpeechEngine
+import com.lexpira.core.common.audio.SpeechOutcome
 import com.lexpira.core.common.i18n.SupportedLanguages
 import com.lexpira.core.designsystem.LanguageSelectorDialog
 import com.lexpira.core.designsystem.LanguageSelectorPill
@@ -38,14 +40,20 @@ fun DictionaryLanguageActions(
     val request = state.request ?: return
     val strings = LocalAppStrings.current
     val translation by viewModel.state.collectAsState()
+    val userPrefs by viewModel.userPreferences.collectAsState()
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val speech = remember(context) { LocalSpeech(context) }
+    val speech = remember(context) { AndroidOfflineSpeechEngine(context) }
     var speechMessage by remember { mutableStateOf<String?>(null) }
     var rememberConsentChecked by remember(request, state.language) { mutableStateOf(false) }
     var showTargetPicker by remember { mutableStateOf(false) }
     var showMlKitConsentDialog by remember { mutableStateOf(false) }
-    DisposableEffect(speech) { onDispose { speech.close() } }
+    LaunchedEffect(userPrefs.ttsSpeechRate, userPrefs.ttsPreferredVoiceEn, userPrefs.ttsPreferredVoiceTr) {
+        speech.setSpeechRate(userPrefs.ttsSpeechRate)
+        speech.setPreferredVoice("en", userPrefs.ttsPreferredVoiceEn)
+        speech.setPreferredVoice("tr", userPrefs.ttsPreferredVoiceTr)
+    }
+    DisposableEffect(speech) { onDispose { speech.shutdown() } }
     LaunchedEffect(request, state.language) { viewModel.reset() }
     LaunchedEffect(state.autoTranslateNonce) {
         if (state.autoTranslateNonce > 0) {
@@ -179,7 +187,10 @@ fun DictionaryLanguageActions(
             TextButton(
                 onClick = {
                     val speakLang = effectiveSource.takeUnless { it == "auto" } ?: "en"
-                    speechMessage = speech.speak(request.word, speakLang, strings.dictionary)
+                    speechMessage = when (val out = speech.speak(request.word, speakLang)) {
+                        SpeechOutcome.Spoken -> null
+                        is SpeechOutcome.Unavailable -> out.reason
+                    }
                 },
             ) { Text(strings.dictionary.pronounce) }
             TextButton(

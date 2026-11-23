@@ -33,7 +33,7 @@ enum class NotebookGrouping {
  */
 data class NotebookRow(
     val annotationId: AnnotationId,
-    val documentId: DocumentId,
+    val documentId: DocumentId?,
     val documentTitle: String,
     val pageIndex: Int,
     val type: AnnotationType,
@@ -44,6 +44,7 @@ data class NotebookRow(
     val tags: List<Tag>,
     val createdAt: Long,
     val updatedAt: Long,
+    val isStandalone: Boolean = documentId == null || type == AnnotationType.SYNTHESIS_NOTE,
 )
 
 /** A titled run of rows in the result list; [title] is null for flat grouping. */
@@ -86,10 +87,14 @@ object NotebookReducer {
     }
 
     /** Builds a row from a search hit; tags are resolved by the caller. */
-    fun toRow(result: SearchResult, tags: List<Tag>): NotebookRow = NotebookRow(
+    fun toRow(
+        result: SearchResult,
+        tags: List<Tag>,
+        standaloneTitleFallback: String = "Synthesis notes",
+    ): NotebookRow = NotebookRow(
         annotationId = result.annotationId,
         documentId = result.documentId,
-        documentTitle = result.documentTitle,
+        documentTitle = result.documentTitle.ifBlank { standaloneTitleFallback },
         pageIndex = result.pageIndex,
         type = result.type,
         noteType = result.noteType,
@@ -99,6 +104,7 @@ object NotebookReducer {
         tags = tags,
         createdAt = result.updatedAt,
         updatedAt = result.updatedAt,
+        isStandalone = result.documentId == null || result.type == AnnotationType.SYNTHESIS_NOTE,
     )
 
     /**

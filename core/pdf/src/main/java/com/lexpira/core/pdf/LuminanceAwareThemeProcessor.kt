@@ -7,14 +7,12 @@ import com.lexpira.core.document.ReadingThemeProcessor
  * Pixel-level reading appearance engine.
  *
  * This is genuine luminance-aware recoloring (per-pixel luminance mapping into a
- * two-color ramp), NOT a translucent overlay. Image-like regions are detected with a
+ * two-color ramp, multiplicative paper tint for [ReadingAppearance.DarkContentMode.KEEP],
+ * or luminance-inversion with 180-degree hue preservation when [ReadingAppearance.preserveHue]
+ * is enabled), NOT a translucent overlay. Image-like regions are detected with a
  * local colorfulness heuristic and preserved (or softened) per the preset's
  * [ReadingAppearance.ImagePolicy], so scientific figures and photographs keep their
  * colors wherever the heuristic identifies them.
- *
- * Known limitation (reported honestly in the returned [ReadingThemeProcessor.ProcessingReport]):
- * region detection is heuristic, so heavily colored graphical elements inside text-heavy
- * areas may be recolored and neutral-toned photos may be tinted.
  */
 class LuminanceAwareThemeProcessor : ReadingThemeProcessor {
 
@@ -37,9 +35,8 @@ class LuminanceAwareThemeProcessor : ReadingThemeProcessor {
         val dark = appearance.darkContentColor?.toArgbF() ?: floatArrayOf(0f, 0f, 0f)
         val tint = appearance.pageTint?.toArgbF() ?: floatArrayOf(1f, 1f, 1f)
 
-        var imagePixels = 0
         var imageRegions = 0
-        var inImageRegion = false
+        var inImageRegion: Boolean
 
         for (y in 0 until height) {
             inImageRegion = false
@@ -58,15 +55,18 @@ class LuminanceAwareThemeProcessor : ReadingThemeProcessor {
                         inImageRegion = true
                         imageRegions++
                     }
-                    imagePixels++
                     when (appearance.imagePolicy) {
                         // Keep figures, graphs and photographs exactly as rendered.
                         ReadingAppearance.ImagePolicy.PRESERVE -> continue
 
                         // Dark presets: mild dark-mode adaptation (blend, not full remap).
                         ReadingAppearance.ImagePolicy.SOFTEN -> {
-                            val luminance = (LUMA_R * r + LUMA_G * g + LUMA_B * b).coerceIn(0f, 1f)
-                            val (nr, ng, nb) = ramp(luminance, dark, tint)
+                            val (nr, ng, nb) = if (appearance.preserveHue) {
+                                huePreservingDarkInvert(r, g, b, tint, dark)
+                            } else {
+                                val luminance = (LUMA_R * r + LUMA_G * g + LUMA_B * b).coerceIn(0f, 1f)
+                                ramp(luminance, dark, tint)
+                            }
                             argbPixels[index] = argb(
                                 alpha,
                                 r + (nr - r) * SOFTEN_AMOUNT,
@@ -76,15 +76,26 @@ class LuminanceAwareThemeProcessor : ReadingThemeProcessor {
                             continue
                         }
                     }
+                } else {
+                    inImageRegion = false
                 }
 
                 val luminance = (LUMA_R * r + LUMA_G * g + LUMA_B * b).coerceIn(0f, 1f)
-                // One ramp for RECOLOR and INVERT alike: the preset's colors encode the
-                // direction (e.g. OLED maps white page -> black, dark text -> near-white).
-                val newPixel = when (appearance.darkContentMode) {
-                    ReadingAppearance.DarkContentMode.KEEP -> pixel
-                    ReadingAppearance.DarkContentMode.RECOLOR,
-                    ReadingAppearance.DarkContentMode.INVERT -> {
+                val newPixel = when {
+                    appearance.preserveHue && appearance.isDark -> {
+                        val (nr, ng, nb) = huePreservingDarkInvert(r, g, b, tint, dark)
+                        argb(alpha, nr, ng, nb)
+                    }
+                    appearance.darkContentMode == ReadingAppearance.DarkContentMode.KEEP -> {
+                        // Multiplicative paper tint: preserves pure black text (0 * tint = 0)
+                        // while mapping white page background (1 * tint = pageTint, e.g. ID_SAGE_GREEN).
+                        if (appearance.pageTint != null) {
+                            argb(alpha, r * tint[0], g * tint[1], b * tint[2])
+                        } else {
+                            pixel
+                        }
+                    }
+                    else -> {
                         val (nr, ng, nb) = ramp(luminance, dark, tint)
                         argb(alpha, nr, ng, nb)
                     }
@@ -102,14 +113,41 @@ class LuminanceAwareThemeProcessor : ReadingThemeProcessor {
             }
         }
 
-        return ReadingThemeProcessor.ProcessingReport(
-            mode = if (appearance.darkContentMode == ReadingAppearance.DarkContentMode.INVERT) {
+        val mode = when {
+            appearance.preserveHue -> ReadingThemeProcessor.ProcessingReport.Mode.LUMINANCE_AWARE
+            appearance.darkContentMode == ReadingAppearance.DarkContentMode.INVERT ->
                 ReadingThemeProcessor.ProcessingReport.Mode.INVERSION
-            } else {
-                ReadingThemeProcessor.ProcessingReport.Mode.LUMINANCE_AWARE
-            },
+            else -> ReadingThemeProcessor.ProcessingReport.Mode.LUMINANCE_AWARE
+        }
+
+        return ReadingThemeProcessor.ProcessingReport(
+            mode = mode,
             imageRegionsPreserved = imageRegions,
             limitations = limitations,
+        )
+    }
+
+    /**
+     * Composes RGB inversion with a 180-degree luminance-preserving hue rotation:
+     * `base_c = clamp(1 - 2L + c)` maps white (1,1,1) -> (0,0,0) and black (0,0,0) -> (1,1,1)
+     * while preserving original chroma hue (red stays red, blue stays blue, green stays green),
+     * then linearly maps [0, 1] into `[pageTint, darkContentColor]`.
+     */
+    private fun huePreservingDarkInvert(
+        r: Float,
+        g: Float,
+        b: Float,
+        tint: FloatArray,
+        darkContent: FloatArray,
+    ): FloatArray {
+        val l = (LUMA_R * r + LUMA_G * g + LUMA_B * b).coerceIn(0f, 1f)
+        val invR = (1f - 2f * l + r).coerceIn(0f, 1f)
+        val invG = (1f - 2f * l + g).coerceIn(0f, 1f)
+        val invB = (1f - 2f * l + b).coerceIn(0f, 1f)
+        return floatArrayOf(
+            (tint[0] + (darkContent[0] - tint[0]) * invR).coerceIn(0f, 1f),
+            (tint[1] + (darkContent[1] - tint[1]) * invG).coerceIn(0f, 1f),
+            (tint[2] + (darkContent[2] - tint[2]) * invB).coerceIn(0f, 1f),
         )
     }
 

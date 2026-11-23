@@ -33,9 +33,12 @@ dependencies {
     implementation(project(":core:database"))
     implementation(libs.coroutines.core)
     implementation(libs.serialization.core)
+    implementation(libs.serialization.json)
+    implementation(libs.okhttp)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.mockwebserver)
 }

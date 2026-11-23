@@ -194,6 +194,9 @@ class DefaultResearchLinkRepository(
             }
         }
 
+    override suspend fun allRelations(): List<AnnotationRelation> =
+        relationDao.all().map { toDomain(it) }
+
     private fun toDomain(entity: AnnotationRelationEntity): AnnotationRelation = AnnotationRelation(
         id = entity.relationId,
         fromType = runCatching { RefType.valueOf(entity.fromType) }.getOrDefault(RefType.ANNOTATION),
@@ -241,7 +244,7 @@ class DefaultResearchNotebookRepository(
                 compareBy({ it.anchors.firstOrNull()?.startPageIndex ?: Int.MAX_VALUE }, { it.createdAt })
             )
             ResearchSortOrder.BY_DOCUMENT -> filtered.sortedWith(
-                compareBy({ it.documentId.value }, { it.createdAt })
+                compareBy({ it.documentId?.value ?: "" }, { it.createdAt })
             )
         }
     }

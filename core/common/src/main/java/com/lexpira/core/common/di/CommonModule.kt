@@ -1,6 +1,8 @@
 package com.lexpira.core.common.di
 
 import android.content.Context
+import com.lexpira.core.common.audio.AndroidOfflineSpeechEngine
+import com.lexpira.core.common.audio.OfflineSpeechEngine
 import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.common.preferences.UserPreferencesStore
 import dagger.Module
@@ -22,4 +24,9 @@ object CommonModule {
     @Provides
     @Singleton
     fun provideUserPreferenceSource(store: UserPreferencesStore): UserPreferenceSource = store
+
+    @Provides
+    @Singleton
+    fun provideOfflineSpeechEngine(@ApplicationContext context: Context): OfflineSpeechEngine =
+        AndroidOfflineSpeechEngine(context)
 }

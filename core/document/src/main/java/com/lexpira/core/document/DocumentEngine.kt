@@ -48,6 +48,12 @@ interface DocumentSession {
     fun textSelection(): TextSelectionProvider
     fun navigation(): PageNavigationController
 
+    /** Internal GoTo links and external URI links embedded on [pageIndex]. */
+    suspend fun pageLinks(pageIndex: Int): AppResult<PageLinks> = AppResult.Ok(PageLinks())
+
+    /** Text runs with their page-space bounding boxes (points) on [pageIndex]. */
+    suspend fun pageTextBlocks(pageIndex: Int): AppResult<List<PageTextBlock>> = AppResult.Ok(emptyList())
+
     /** Idempotent. After close every other call fails gracefully. */
     fun close()
 
@@ -123,6 +129,29 @@ data class SearchHit(
     val charEnd: Int,
     val context: String,
     val bounds: List<PageRect> = emptyList(),
+)
+
+data class GotoLink(
+    val bounds: List<PageRect>,
+    val destinationPage: Int,
+    val destinationX: Float = 0f,
+    val destinationY: Float = 0f,
+    val zoom: Float = 0f,
+)
+
+data class ExternalLink(
+    val bounds: List<PageRect>,
+    val uri: String,
+)
+
+data class PageLinks(
+    val gotoLinks: List<GotoLink> = emptyList(),
+    val externalLinks: List<ExternalLink> = emptyList(),
+)
+
+data class PageTextBlock(
+    val text: String,
+    val bounds: List<PageRect>,
 )
 
 interface PageNavigationController {

@@ -232,7 +232,7 @@ class RepositoryIntegrationTest {
         val hits = search.search(ResearchFilter(query = "retention"), limit = 10)
         assertEquals(1, hits.size)
         val hit = hits.single()
-        assertEquals("doc-1", hit.documentId.value)
+        assertEquals("doc-1", hit.documentId?.value)
         assertEquals(7, hit.pageIndex)
         assertTrue(hit.snippet.contains("retention", ignoreCase = true))
         assertTrue(hit.matchRanges.isNotEmpty())

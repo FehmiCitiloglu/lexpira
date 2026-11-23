@@ -1,40 +1,21 @@
 package com.lexpira.core.learning.audio
 
 import android.content.Context
-import android.os.Bundle
-import android.speech.tts.TextToSpeech
-import android.speech.tts.Voice
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.lexpira.core.common.audio.AndroidOfflineSpeechEngine
+import com.lexpira.core.common.audio.OfflineSpeechEngine
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
-import java.util.UUID
 
 /**
  * Offline-first Pronunciation & Listening Service (Section 20).
  *
- * Uses Android's native [TextToSpeech], preferring offline voices (`!voice.isNetworkConnectionRequired`),
- * respecting system audio volume, supporting word/sentence/repeat playback, speech rate adjustment,
- * installed voice discovery, and graceful handling of unavailable engines or missing language packs.
+ * Delegates to the unified shared [OfflineSpeechEngine] in `:core:common`, ensuring
+ * consistent offline voice selection, speech rate (0.5x–2.0x), and TTS lifecycle across
+ * Reader Read-Aloud, Dictionary, and Learning Studio.
  */
 
-data class SpeechVoiceOption(
-    val id: String,
-    val displayName: String,
-    val localeTag: String,
-    val offlineCapable: Boolean,
-)
-
-enum class SpeechStatus {
-    INITIALIZING,
-    READY,
-    UNAVAILABLE,
-}
-
-sealed interface SpeechOutcome {
-    data object Spoken : SpeechOutcome
-    data class Unavailable(val reason: String) : SpeechOutcome
-}
+typealias SpeechVoiceOption = com.lexpira.core.common.audio.SpeechVoiceOption
+typealias SpeechStatus = com.lexpira.core.common.audio.SpeechStatus
+typealias SpeechOutcome = com.lexpira.core.common.audio.SpeechOutcome
 
 interface PronunciationService {
     val status: StateFlow<SpeechStatus>
@@ -50,126 +31,44 @@ interface PronunciationService {
 }
 
 class AndroidPronunciationService(
-    context: Context,
+    private val engine: OfflineSpeechEngine,
+    private val ownsEngine: Boolean = false,
 ) : PronunciationService {
 
-    private val _status = MutableStateFlow(SpeechStatus.INITIALIZING)
-    override val status: StateFlow<SpeechStatus> = _status.asStateFlow()
+    constructor(context: Context) : this(
+        engine = AndroidOfflineSpeechEngine(context),
+        ownsEngine = true,
+    )
 
-    private var speechRate: Float = 1.0f
-    private val preferredVoicesByLang = HashMap<String, String>()
-    private var lastText: String? = null
-    private var lastLanguageTag: String? = null
+    override val status: StateFlow<SpeechStatus> get() = engine.status
 
-    private val engine: TextToSpeech? = runCatching {
-        TextToSpeech(context.applicationContext) { code ->
-            _status.value = if (code == TextToSpeech.SUCCESS) SpeechStatus.READY else SpeechStatus.UNAVAILABLE
-        }
-    }.getOrElse {
-        _status.value = SpeechStatus.UNAVAILABLE
-        null
-    }
-
-    override fun availableVoices(languageTag: String, offlineOnly: Boolean): List<SpeechVoiceOption> {
-        val tts = engine ?: return emptyList()
-        if (_status.value != SpeechStatus.READY) return emptyList()
-        val targetLang = Locale.forLanguageTag(languageTag).language
-        val voices: Set<Voice> = runCatching { tts.voices }.getOrNull().orEmpty()
-        return voices
-            .filter { voice ->
-                voice.locale.language.equals(targetLang, ignoreCase = true) &&
-                    (!offlineOnly || !voice.isNetworkConnectionRequired)
-            }
-            .sortedBy { it.name }
-            .map { voice ->
-                SpeechVoiceOption(
-                    id = voice.name,
-                    displayName = "${voice.locale.displayName} (${voice.name.takeLast(18)})",
-                    localeTag = voice.locale.toLanguageTag(),
-                    offlineCapable = !voice.isNetworkConnectionRequired,
-                )
-            }
-    }
+    override fun availableVoices(languageTag: String, offlineOnly: Boolean): List<SpeechVoiceOption> =
+        engine.availableVoices(languageTag, offlineOnly)
 
     override fun isLanguageSupportedOffline(languageTag: String): Boolean =
-        availableVoices(languageTag, offlineOnly = true).isNotEmpty()
+        engine.isLanguageSupportedOffline(languageTag)
 
-    override fun setSpeechRate(rate: Float) {
-        speechRate = rate.coerceIn(MIN_SPEECH_RATE, MAX_SPEECH_RATE)
-        runCatching { engine?.setSpeechRate(speechRate) }
-    }
+    override fun setSpeechRate(rate: Float) = engine.setSpeechRate(rate)
 
-    override fun setPreferredVoice(languageTag: String, voiceId: String?) {
-        val key = Locale.forLanguageTag(languageTag).language.lowercase(Locale.ROOT)
-        if (voiceId.isNullOrBlank()) {
-            preferredVoicesByLang.remove(key)
-        } else {
-            preferredVoicesByLang[key] = voiceId
-        }
-    }
+    override fun setPreferredVoice(languageTag: String, voiceId: String?) =
+        engine.setPreferredVoice(languageTag, voiceId)
 
     override fun speakWord(word: String, languageTag: String): SpeechOutcome =
-        speakInternal(word.trim().take(200), languageTag)
+        engine.speak(word, languageTag, maxChars = 200)
 
     override fun speakSentence(sentence: String, languageTag: String): SpeechOutcome =
-        speakInternal(sentence.trim().take(1200), languageTag)
+        engine.speak(sentence, languageTag, maxChars = 1200)
 
-    override fun repeatLast(): SpeechOutcome {
-        val text = lastText ?: return SpeechOutcome.Unavailable("Nothing has been spoken yet.")
-        val lang = lastLanguageTag ?: "en"
-        return speakInternal(text, lang)
-    }
+    override fun repeatLast(): SpeechOutcome = engine.repeatLast()
 
-    override fun stop() {
-        runCatching { engine?.stop() }
-    }
+    override fun stop() = engine.stop()
 
     override fun shutdown() {
-        runCatching {
-            engine?.stop()
-            engine?.shutdown()
-        }
-    }
-
-    private fun speakInternal(text: String, languageTag: String): SpeechOutcome {
-        if (text.isBlank()) return SpeechOutcome.Unavailable("No text available to pronounce.")
-        val tts = engine ?: return SpeechOutcome.Unavailable("Android TextToSpeech engine is unavailable.")
-        if (_status.value != SpeechStatus.READY) {
-            return SpeechOutcome.Unavailable("TextToSpeech engine is still initializing or unavailable on this device.")
-        }
-
-        val locale = Locale.forLanguageTag(languageTag)
-        val langKey = locale.language.lowercase(Locale.ROOT)
-        val voices = runCatching { tts.voices }.getOrNull().orEmpty()
-        val offlineMatches = voices.filter {
-            it.locale.language.equals(locale.language, ignoreCase = true) && !it.isNetworkConnectionRequired
-        }
-        if (offlineMatches.isEmpty()) {
-            return SpeechOutcome.Unavailable(
-                "No offline TextToSpeech voice is installed for '${locale.displayLanguage.ifBlank { languageTag }}'. Install an offline voice in Android TTS settings.",
-            )
-        }
-
-        val preferredId = preferredVoicesByLang[langKey]
-        val chosen = offlineMatches.firstOrNull { it.name == preferredId } ?: offlineMatches.first()
-        tts.voice = chosen
-        tts.setSpeechRate(speechRate)
-
-        lastText = text
-        lastLanguageTag = languageTag
-
-        // Respect system media volume; never override hardware audio stream volume.
-        val params = Bundle()
-        val code = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "lexpira-study-${UUID.randomUUID()}")
-        return if (code == TextToSpeech.SUCCESS) {
-            SpeechOutcome.Spoken
-        } else {
-            SpeechOutcome.Unavailable("TextToSpeech failed to play audio.")
-        }
+        if (ownsEngine) engine.shutdown() else engine.stop()
     }
 
     companion object {
-        const val MIN_SPEECH_RATE = 0.5f
-        const val MAX_SPEECH_RATE = 1.5f
+        const val MIN_SPEECH_RATE = OfflineSpeechEngine.MIN_SPEECH_RATE
+        const val MAX_SPEECH_RATE = OfflineSpeechEngine.MAX_SPEECH_RATE
     }
 }

@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.common.audio.AndroidOfflineSpeechEngine
+import com.lexpira.core.common.audio.SpeechOutcome
 import com.lexpira.core.common.i18n.SupportedLanguages
 import com.lexpira.core.designsystem.LanguageSelectorDialog
 import com.lexpira.core.designsystem.LocalAppStrings
@@ -33,6 +35,7 @@ fun VocabularyScreen(
     viewModel: VocabularyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val userPrefs by viewModel.userPreferences.collectAsState()
     val strings = LocalAppStrings.current
     val snackbar = remember { SnackbarHostState() }
     var deleting by remember { mutableStateOf<VocabularyCapture?>(null) }
@@ -41,8 +44,13 @@ fun VocabularyScreen(
     var showMlKitConsent by remember { mutableStateOf(false) }
     var showAddModelPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val speech = remember(context) { LocalSpeech(context) }
-    DisposableEffect(speech) { onDispose { speech.close() } }
+    val speech = remember(context) { AndroidOfflineSpeechEngine(context) }
+    LaunchedEffect(userPrefs.ttsSpeechRate, userPrefs.ttsPreferredVoiceEn, userPrefs.ttsPreferredVoiceTr) {
+        speech.setSpeechRate(userPrefs.ttsSpeechRate)
+        speech.setPreferredVoice("en", userPrefs.ttsPreferredVoiceEn)
+        speech.setPreferredVoice("tr", userPrefs.ttsPreferredVoiceTr)
+    }
+    DisposableEffect(speech) { onDispose { speech.shutdown() } }
     var speechMessage by remember { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.importPack(it, updating?.let(::PackId)) }; updating = null
@@ -195,7 +203,12 @@ fun VocabularyScreen(
                         word.translatedSentence?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
-                        TextButton(onClick = { speechMessage = speech.speak(word.surfaceForm, word.sourceLanguage, strings.dictionary) }) { Text(strings.dictionary.pronounce) }
+                        TextButton(onClick = {
+                            speechMessage = when (val out = speech.speak(word.surfaceForm, word.sourceLanguage)) {
+                                SpeechOutcome.Spoken -> null
+                                is SpeechOutcome.Unavailable -> out.reason
+                            }
+                        }) { Text(strings.dictionary.pronounce) }
                         word.providerProvenance.forEach { ProvenanceLabel(it) }
                         val document = state.documents[word.documentId]
                         Text("${document?.title ?: strings.vocabulary.sourceDocRemoved} · ${strings.common.pageNumber(word.pageIndex + 1)}",

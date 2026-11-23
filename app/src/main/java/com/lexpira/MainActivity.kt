@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
                 intentErrorMessage = intentErrorMessage,
                 onDismissIntentError = { intentErrorMessage = null },
                 appLanguage = prefs.appLanguage,
+                appThemeMode = prefs.appThemeMode,
             )
         }
     }
@@ -73,6 +74,20 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
         if (uri == null) return
+
+        // Handle tomevo://doc/{documentId}#page={oneBasedPage} deep links (e.g., from Obsidian exports)
+        if (uri.scheme.equals("tomevo", ignoreCase = true) && uri.host.equals("doc", ignoreCase = true)) {
+            val docId = uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() } ?: return
+            val fragmentPage = uri.fragment
+                ?.split('&')
+                ?.firstOrNull { it.startsWith("page=", ignoreCase = true) }
+                ?.substringAfter('=')
+                ?.toIntOrNull()
+                ?: uri.getQueryParameter("page")?.toIntOrNull()
+            val zeroBasedPage = fragmentPage?.let { (it - 1).coerceAtLeast(0) }
+            pendingRoute = Routes.reader(docId, page = zeroBasedPage)
+            return
+        }
 
         lifecycleScope.launch {
             val prefs = preferencesStore.preferences.first()

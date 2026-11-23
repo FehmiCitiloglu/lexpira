@@ -27,7 +27,8 @@ import androidx.room.PrimaryKey
 )
 data class AnnotationEntity(
     @PrimaryKey val annotationId: String,
-    val documentId: String,
+    /** Nullable for standalone cross-document synthesis notes (`SYNTHESIS_NOTE`). */
+    val documentId: String?,
     val documentRevision: Int,
     /** One of AnnotationType names; INK rows are never stored here. */
     val type: String,

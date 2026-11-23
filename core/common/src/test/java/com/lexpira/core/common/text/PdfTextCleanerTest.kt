@@ -86,4 +86,49 @@ class PdfTextCleanerTest {
         )
         assertEquals("A consulting firm\nand a plant", page.substring(hit!!.first, hit.last + 1))
     }
+
+    @Test
+    fun `cleanForReadAloud strips page numbers running headers and numeric citations`() {
+        val raw = """
+            Journal of Neural Reading
+            - 14 -
+            Dr. Smith et al. measured 3.14 seconds in Fig. 2 [12, 13].
+            Next, consider e.g. rapid skimming [4-6]!
+            Page 14 of 28
+        """.trimIndent()
+
+        val cleaned = PdfTextCleaner.cleanForReadAloud(
+            raw = raw,
+            stripCitations = true,
+            headerFooterLines = setOf("Journal of Neural Reading"),
+        )
+        assertEquals(
+            "Dr. Smith et al. measured 3.14 seconds in Fig. 2. Next, consider e.g. rapid skimming!",
+            cleaned,
+        )
+
+        val keptCitations = PdfTextCleaner.cleanForReadAloud(
+            raw = raw,
+            stripCitations = false,
+            headerFooterLines = setOf("Journal of Neural Reading"),
+        )
+        assertEquals(
+            "Dr. Smith et al. measured 3.14 seconds in Fig. 2 [12, 13]. Next, consider e.g. rapid skimming [4-6]!",
+            keptCitations,
+        )
+    }
+
+    @Test
+    fun `splitSentencesForReadAloud preserves abbreviations decimals and paragraph breaks`() {
+        val text = "Dr. Smith et al. measured 3.14 seconds in Fig. 2. Next, consider e.g. rapid skimming!\n\nSecond paragraph starts here."
+        val sentences = PdfTextCleaner.splitSentencesForReadAloud(text)
+        assertEquals(
+            listOf(
+                "Dr. Smith et al. measured 3.14 seconds in Fig. 2.",
+                "Next, consider e.g. rapid skimming!",
+                "Second paragraph starts here.",
+            ),
+            sentences.map { it.text },
+        )
+    }
 }

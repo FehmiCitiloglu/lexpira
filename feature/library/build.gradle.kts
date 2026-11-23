@@ -54,4 +54,5 @@ dependencies {
     implementation(project(":core:document"))
     implementation(project(":core:database"))
     implementation(project(":core:pdf"))
+    implementation(project(":core:annotation"))
 }

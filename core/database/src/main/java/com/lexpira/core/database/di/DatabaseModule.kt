@@ -12,11 +12,18 @@ import com.lexpira.core.database.dao.CategoryDao
 import com.lexpira.core.database.dao.CollectionDao
 import com.lexpira.core.database.dao.CommentDao
 import com.lexpira.core.database.dao.DocumentAnchorDao
+import com.lexpira.core.database.dao.DocumentBookmarkDao
 import com.lexpira.core.database.dao.DocumentDao
+import com.lexpira.core.database.dao.DocumentMetadataDao
+import com.lexpira.core.database.dao.DocumentTocCacheDao
+import com.lexpira.core.database.dao.FigureExcerptDao
 import com.lexpira.core.database.dao.InkStrokeDao
+import com.lexpira.core.database.dao.LibraryShelfDao
 import com.lexpira.core.database.dao.ReadingPositionDao
+import com.lexpira.core.database.dao.ReadingSessionDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
+import com.lexpira.core.database.dao.SynthesisMatrixDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.dao.CardSchedulingStateDao
 import com.lexpira.core.database.dao.CardTemplateDao
@@ -121,4 +128,25 @@ object DatabaseModule {
 
     @Provides
     fun provideLearningSettingsDao(db: LexpiraDatabase): LearningSettingsDao = db.learningSettingsDao()
+
+    @Provides
+    fun provideDocumentBookmarkDao(db: LexpiraDatabase): DocumentBookmarkDao = db.documentBookmarkDao()
+
+    @Provides
+    fun provideDocumentTocCacheDao(db: LexpiraDatabase): DocumentTocCacheDao = db.documentTocCacheDao()
+
+    @Provides
+    fun provideReadingSessionDao(db: LexpiraDatabase): ReadingSessionDao = db.readingSessionDao()
+
+    @Provides
+    fun provideDocumentMetadataDao(db: LexpiraDatabase): DocumentMetadataDao = db.documentMetadataDao()
+
+    @Provides
+    fun provideLibraryShelfDao(db: LexpiraDatabase): LibraryShelfDao = db.libraryShelfDao()
+
+    @Provides
+    fun provideFigureExcerptDao(db: LexpiraDatabase): FigureExcerptDao = db.figureExcerptDao()
+
+    @Provides
+    fun provideSynthesisMatrixDao(db: LexpiraDatabase): SynthesisMatrixDao = db.synthesisMatrixDao()
 }

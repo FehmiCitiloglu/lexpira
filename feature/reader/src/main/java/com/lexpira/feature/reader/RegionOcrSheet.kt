@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Summarize
@@ -68,6 +69,7 @@ internal fun RegionOcrSheet(
     onSaveNote: (String) -> Unit,
     onWordClick: (OcrWord) -> Unit,
     onTranslate: ((String) -> Unit)? = null,
+    onClipFigureToNote: ((String) -> Unit)? = null,
 ) {
     if (state is ReaderViewModel.RegionOcrUi.Hidden) return
     val strings = LocalAppStrings.current
@@ -178,7 +180,17 @@ internal fun RegionOcrSheet(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onClipFigureToNote != null) {
+                            FilledTonalButton(onClick = { onClipFigureToNote("") }) {
+                                Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.research.workspace2.clipFigureToNoteBtn)
+                            }
+                        }
                         OutlinedButton(onClick = onRetry) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -257,6 +269,13 @@ internal fun RegionOcrSheet(
                             Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(strings.reader.regionOcrSaveNote)
+                        }
+                        if (onClipFigureToNote != null) {
+                            FilledTonalButton(onClick = { onClipFigureToNote(cleanText) }) {
+                                Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.research.workspace2.clipFigureToNoteBtn)
+                            }
                         }
                     }
 

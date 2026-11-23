@@ -35,6 +35,7 @@ kotlin {
 dependencies {
     implementation(project(":core:common"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.serialization.json)
     implementation(project(":core:annotation"))
     implementation(project(":core:dictionary"))
     implementation(project(":feature:dictionary"))
@@ -68,5 +69,6 @@ dependencies {
     implementation(project(":core:ai:domain"))
     implementation(project(":core:ink"))
     implementation(project(":feature:annotate"))
+    implementation(project(":feature:research"))
     implementation(libs.ink.strokes)
 }

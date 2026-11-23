@@ -10,6 +10,7 @@ import com.lexpira.core.annotation.model.AnnotationRelation
 import com.lexpira.core.annotation.model.CategoryId
 import com.lexpira.core.annotation.model.Collection
 import com.lexpira.core.annotation.model.CollectionId
+import com.lexpira.core.annotation.model.FigureExcerpt
 import com.lexpira.core.annotation.model.NoteCategory
 import com.lexpira.core.annotation.model.RefType
 import com.lexpira.core.annotation.model.RelationType
@@ -21,11 +22,13 @@ import com.lexpira.core.annotation.model.TagId
 import com.lexpira.core.annotation.repository.AnnotationRepository
 import com.lexpira.core.annotation.repository.CollectionRepository
 import com.lexpira.core.annotation.repository.CommentThreadRepository
+import com.lexpira.core.annotation.repository.FigureExcerptRepository
 import com.lexpira.core.annotation.repository.ResearchBackupRestoreRepository
 import com.lexpira.core.annotation.repository.ResearchLinkRepository
 import com.lexpira.core.annotation.repository.ResearchNotebookRepository
 import com.lexpira.core.annotation.repository.ResearchSearchEngine
 import com.lexpira.core.annotation.repository.TagRepository
+import java.io.File
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
@@ -33,8 +36,11 @@ import com.lexpira.core.common.i18n.AppStrings
 import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.LibrarySort
 import com.lexpira.core.common.preferences.UserPreferenceSource
+import com.lexpira.core.annotation.export.CitationStyleId
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
+import com.lexpira.core.document.bibliography.BibTexRisCodec
+import com.lexpira.core.document.bibliography.BibliographyRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -78,8 +84,10 @@ class ResearchNotebookViewModel @Inject constructor(
     private val tagRepository: TagRepository,
     private val collectionRepository: CollectionRepository,
     private val linkRepository: ResearchLinkRepository,
+    private val figureExcerptRepository: FigureExcerptRepository,
     private val backupRestoreRepository: ResearchBackupRestoreRepository,
     private val documentRepository: DocumentRepository,
+    private val bibliographyRepository: BibliographyRepository,
     private val exportApi: ResearchExportApi,
     private val timeProvider: TimeProvider,
     private val preferencesSource: UserPreferenceSource,
@@ -115,6 +123,16 @@ class ResearchNotebookViewModel @Inject constructor(
         data class Failed(val message: String) : ExportState
     }
 
+    /** Incoming reference from another note (backlink). */
+    data class BacklinkItem(
+        val relationId: String,
+        val sourceAnnotationId: AnnotationId,
+        val sourceTitle: String,
+        val sourceDocumentTitle: String,
+        val relation: RelationType,
+        val snippet: String,
+    )
+
     /**
      * Full note detail shown in the detail card. The quote is immutable source
      * text taken from the anchor.
@@ -129,7 +147,10 @@ class ResearchNotebookViewModel @Inject constructor(
         val pageIndex: Int,
         val relations: List<AnnotationRelation> = emptyList(),
         val relationTargetTitles: Map<String, String> = emptyMap(),
+        val backlinks: List<BacklinkItem> = emptyList(),
+        val excerptsById: Map<String, FigureExcerpt> = emptyMap(),
         val hasAnchorWarning: Boolean = false,
+        val sourceReference: SourceReference? = null,
     )
 
     data class UiState(
@@ -138,6 +159,7 @@ class ResearchNotebookViewModel @Inject constructor(
         val dateRangePreset: DateRangePreset = DateRangePreset.ANYTIME,
         val sort: ResearchSortOrder = ResearchSortOrder.BY_DATE_DESC,
         val grouping: NotebookGrouping = NotebookGrouping.BY_DOCUMENT,
+        val selectedCitationStyle: CitationStyleId = CitationStyleId.APA7,
         val results: ResultsState = ResultsState.Loading,
         val questions: List<NotebookRow> = emptyList(),
         val selection: SelectionState = SelectionState.None,
@@ -277,56 +299,148 @@ class ResearchNotebookViewModel @Inject constructor(
                 return@launch
             }
             val anchor = annotation.anchors.firstOrNull()
-            val document = documentRepository.get(annotation.documentId).getOrNull()
-            val documentTitle = document?.title ?: resolveDocumentTitle(annotation.documentId)
-            val hasAnchorWarning = anchor == null ||
-                document == null ||
-                document.accessRevoked ||
-                (document.pageCount > 0 && anchor.startPageIndex >= document.pageCount) ||
-                anchor.pageGeometry.isEmpty()
+            val annDocId = annotation.documentId
+            val document = annDocId?.let { documentRepository.get(it).getOrNull() }
+            val documentTitle = when {
+                annotation.isStandaloneSynthesis -> strings.research.workspace2.synthesisNotesGroupTitle
+                document != null -> document.title
+                annDocId != null -> resolveDocumentTitle(annDocId)
+                else -> strings.research.workspace2.synthesisNotesGroupTitle
+            }
+            val hasAnchorWarning = if (annotation.isStandaloneSynthesis) {
+                false
+            } else {
+                anchor == null ||
+                    document == null ||
+                    document.accessRevoked ||
+                    (document.pageCount > 0 && anchor.startPageIndex >= document.pageCount) ||
+                    anchor.pageGeometry.isEmpty()
+            }
             val relations = linkRepository.relationsFor(RefType.ANNOTATION, annotationId.value)
             val targetTitles = mutableMapOf<String, String>()
+            val backlinks = mutableListOf<BacklinkItem>()
             for (rel in relations) {
-                val otherType = if (rel.fromId == annotationId.value) rel.toType else rel.fromType
-                val otherId = if (rel.fromId == annotationId.value) rel.toId else rel.fromId
+                val isOutgoing = rel.fromType == RefType.ANNOTATION && rel.fromId == annotationId.value
+                val otherType = if (isOutgoing) rel.toType else rel.fromType
+                val otherId = if (isOutgoing) rel.toId else rel.fromId
+                val otherNote = if (otherType == RefType.ANNOTATION) {
+                    annotationRepository.get(AnnotationId(otherId)).getOrNull()
+                } else {
+                    null
+                }
                 if (otherId !in targetTitles) {
                     targetTitles[otherId] = when (otherType) {
                         RefType.ANNOTATION -> {
-                            val other = annotationRepository.get(AnnotationId(otherId)).getOrNull()
-                            other?.title?.takeIf { it.isNotBlank() }
-                                ?: other?.content?.take(60)?.takeIf { it.isNotBlank() }
-                                ?: other?.anchors?.firstOrNull()?.selectedText?.take(60)?.takeIf { it.isNotBlank() }
+                            otherNote?.title?.takeIf { it.isNotBlank() }
+                                ?: otherNote?.content?.take(60)?.takeIf { it.isNotBlank() }
+                                ?: otherNote?.anchors?.firstOrNull()?.selectedText?.take(60)?.takeIf { it.isNotBlank() }
                                 ?: otherId
                         }
                         RefType.DOCUMENT -> resolveDocumentTitle(DocumentId(otherId))
                         RefType.INK_STROKE -> otherId
                     }
                 }
+                if (!isOutgoing && rel.fromType == RefType.ANNOTATION && otherNote != null && !otherNote.isDeleted) {
+                    val srcDocTitle = otherNote.documentId?.let { resolveDocumentTitle(it) }
+                        ?: strings.research.workspace2.synthesisNoteBadge
+                    backlinks += BacklinkItem(
+                        relationId = rel.id,
+                        sourceAnnotationId = otherNote.id,
+                        sourceTitle = targetTitles[otherId] ?: otherId,
+                        sourceDocumentTitle = srcDocTitle,
+                        relation = rel.relation,
+                        snippet = otherNote.content.orEmpty().replace('\n', ' ').trim().take(120),
+                    )
+                }
             }
-            val reference = SourceReference(
-                documentId = annotation.documentId,
-                documentTitle = documentTitle,
-                originalFileName = null,
-                pageIndex = anchor?.startPageIndex ?: 0,
-                quote = anchor?.selectedText.orEmpty(),
-                documentRevision = annotation.documentRevision,
-                anchorId = anchor?.id,
-                sourceAuthor = null,
-                sourceMetadataUncertain = true,
-            )
+            val tags = tagRepository.tagsFor(annotationId)
+            val bibliography = annDocId?.let { bibliographyRepository.getMetadata(it) }
+            val reference = annDocId?.let { docId ->
+                SourceReference(
+                    documentId = docId,
+                    documentTitle = bibliography?.effectiveTitle(documentTitle) ?: documentTitle,
+                    originalFileName = null,
+                    pageIndex = anchor?.startPageIndex ?: 0,
+                    quote = anchor?.selectedText.orEmpty(),
+                    documentRevision = annotation.documentRevision,
+                    anchorId = anchor?.id,
+                    sourceAuthor = bibliography?.authors?.firstOrNull()?.displayFull(),
+                    sourceMetadataUncertain = bibliography == null,
+                    bibliography = bibliography,
+                    tags = tags.map { it.name },
+                )
+            }
+            val style = _uiState.value.selectedCitationStyle
+            val citation = if (reference != null) {
+                exportApi.formatCitation(reference, annotation.content, style)
+            } else {
+                listOfNotNull(
+                    annotation.title?.takeIf { it.isNotBlank() },
+                    annotation.content?.take(200)?.takeIf { it.isNotBlank() },
+                ).joinToString(" — ")
+            }
+            val shortCitation = if (reference != null) {
+                exportApi.formatShort(reference, style)
+            } else {
+                strings.research.workspace2.synthesisNoteBadge
+            }
+            val excerptsById = figureExcerptRepository.all().associateBy { it.id.value }
             val detail = NoteDetail(
                 annotation = annotation,
                 documentTitle = documentTitle,
-                tags = tagRepository.tagsFor(annotationId),
+                tags = tags,
                 collections = collectionRepository.collectionsFor(annotationId),
-                citation = exportApi.formatCitation(reference, annotation.content),
-                shortCitation = exportApi.formatShort(reference),
+                citation = citation,
+                shortCitation = shortCitation,
                 pageIndex = anchor?.startPageIndex ?: 0,
                 relations = relations,
                 relationTargetTitles = targetTitles,
+                backlinks = backlinks,
+                excerptsById = excerptsById,
                 hasAnchorWarning = hasAnchorWarning,
+                sourceReference = reference,
             )
             _uiState.update { it.copy(selection = SelectionState.Detail(detail)) }
+        }
+    }
+
+    fun resolveExcerptFile(excerpt: FigureExcerpt): File? =
+        figureExcerptRepository.resolveImageFile(excerpt)
+
+    /** Resolves a clicked `[[target]]` wiki-link to either an existing note or a library document. */
+    fun openWikiLinkTarget(target: String, onNavigateToDocument: (String, Int) -> Unit) {
+        val clean = target.trim()
+        if (clean.isEmpty()) return
+        val loadedRows = (_uiState.value.results as? ResultsState.Loaded)?.rows.orEmpty()
+        val matchingRow = loadedRows.firstOrNull {
+            it.annotationId.value == clean || it.title?.trim().equals(clean, ignoreCase = true)
+        }
+        if (matchingRow != null) {
+            selectRow(matchingRow.annotationId)
+            return
+        }
+        val matchingDoc = _uiState.value.allDocuments.firstOrNull {
+            it.documentId.value == clean || it.title.trim().equals(clean, ignoreCase = true)
+        }
+        if (matchingDoc != null) {
+            onNavigateToDocument(matchingDoc.documentId.value, 0)
+        }
+    }
+
+    fun setCitationStyle(styleId: CitationStyleId) {
+        _uiState.update { state ->
+            val currentDetail = (state.selection as? SelectionState.Detail)?.detail
+            val updatedSelection = if (currentDetail != null && currentDetail.sourceReference != null) {
+                SelectionState.Detail(
+                    currentDetail.copy(
+                        citation = exportApi.formatCitation(currentDetail.sourceReference, currentDetail.annotation.content, styleId),
+                        shortCitation = exportApi.formatShort(currentDetail.sourceReference, styleId),
+                    ),
+                )
+            } else {
+                state.selection
+            }
+            state.copy(selectedCitationStyle = styleId, selection = updatedSelection)
         }
     }
 
@@ -600,16 +714,16 @@ class ResearchNotebookViewModel @Inject constructor(
     // ---- export / import ------------------------------------------------------
 
     /** Assembles the export bundle and renders it in [format]. */
-    fun prepareExport(format: ExportFormat, includeHighlights: Boolean = false) {
+    fun prepareExport(
+        format: ExportFormat,
+        includeHighlights: Boolean = false,
+        citationStyleId: CitationStyleId = _uiState.value.selectedCitationStyle,
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val strings = preferencesSource.currentStrings()
             _uiState.update { it.copy(exportState = ExportState.Assembling) }
             runCatching {
-                val bundle = assembleBundle(includeHighlights)
-                val text = when (format) {
-                    ExportFormat.MARKDOWN -> exportApi.exportMarkdown(bundle)
-                    ExportFormat.JSON -> exportApi.toJson(bundle)
-                }
+                val text = assembleBundleText(format, includeHighlights, citationStyleId)
                 _uiState.update {
                     it.copy(exportState = ExportState.Ready(format, exportFileName(format), text))
                 }
@@ -627,13 +741,18 @@ class ResearchNotebookViewModel @Inject constructor(
      * approved overwriting) that single destination; nothing else is ever
      * written. Offline only: no network, no credentials.
      */
-    fun writeToUri(uri: Uri, format: ExportFormat, includeHighlights: Boolean = false) {
+    fun writeToUri(
+        uri: Uri,
+        format: ExportFormat,
+        includeHighlights: Boolean = false,
+        citationStyleId: CitationStyleId = _uiState.value.selectedCitationStyle,
+    ) {
         val ready = _uiState.value.exportState as? ExportState.Ready
         viewModelScope.launch(Dispatchers.IO) {
             val strings = preferencesSource.currentStrings()
             _uiState.update { it.copy(exportState = ExportState.Writing) }
             val text = ready?.takeIf { it.format == format }?.text ?: run {
-                assembleBundleText(format, includeHighlights)
+                assembleBundleText(format, includeHighlights, citationStyleId)
             }
             val outcome = runCatching {
                 val stream = appContext.contentResolver.openOutputStream(uri)
@@ -698,13 +817,15 @@ class ResearchNotebookViewModel @Inject constructor(
     }
 
     private suspend fun refresh(query: String, filter: ResearchFilter, sort: ResearchSortOrder) {
+        val synthesisGroupTitle = preferencesSource.currentStrings().research.workspace2.synthesisNotesGroupTitle
         val rows = withContext(Dispatchers.IO) {
             try {
                 if (query.isBlank()) {
                     notebookRepository.query(filter, sort).map { annotation ->
+                        val docTitle = annotation.documentId?.let { resolveDocumentTitle(it) } ?: synthesisGroupTitle
                         NotebookReducer.toRow(
                             annotation = annotation,
-                            documentTitle = resolveDocumentTitle(annotation.documentId),
+                            documentTitle = docTitle,
                             tags = tagRepository.tagsFor(annotation.id),
                         )
                     }
@@ -713,6 +834,7 @@ class ResearchNotebookViewModel @Inject constructor(
                         NotebookReducer.toRow(
                             result = result,
                             tags = tagRepository.tagsFor(result.annotationId),
+                            standaloneTitleFallback = synthesisGroupTitle,
                         )
                     }
                 }
@@ -752,10 +874,24 @@ class ResearchNotebookViewModel @Inject constructor(
             }
         }
 
-    private suspend fun assembleBundleText(format: ExportFormat, includeHighlights: Boolean = false): String {
+    private suspend fun assembleBundleText(
+        format: ExportFormat,
+        includeHighlights: Boolean = false,
+        citationStyleId: CitationStyleId = _uiState.value.selectedCitationStyle,
+    ): String {
         val bundle = assembleBundle(includeHighlights)
+        val bibByDoc = bibliographyRepository.observeAllMetadata().first()
         return when (format) {
-            ExportFormat.MARKDOWN -> exportApi.exportMarkdown(bundle)
+            ExportFormat.MARKDOWN -> exportApi.exportMarkdownWithStyle(bundle, bibByDoc, citationStyleId)
+            ExportFormat.OBSIDIAN -> exportApi.exportMarkdownWithStyle(bundle, bibByDoc, CitationStyleId.OBSIDIAN)
+            ExportFormat.BIBTEX -> {
+                val docs = bundle.documents.mapNotNull { documentRepository.get(it.documentId).getOrNull() }
+                BibTexRisCodec.exportBibTex(docs.map { it to bibByDoc[it.id.value] })
+            }
+            ExportFormat.RIS -> {
+                val docs = bundle.documents.mapNotNull { documentRepository.get(it.documentId).getOrNull() }
+                BibTexRisCodec.exportRis(docs.map { it to bibByDoc[it.id.value] })
+            }
             ExportFormat.JSON -> exportApi.toJson(bundle)
         }
     }
@@ -768,7 +904,7 @@ class ResearchNotebookViewModel @Inject constructor(
                 noteAnnotations
             } else {
                 val libraryDocs = documentRepository.observeLibrary(LibrarySort.TITLE_ASC).first()
-                val docIds = (libraryDocs.map { it.id } + noteAnnotations.map { it.documentId })
+                val docIds = (libraryDocs.map { it.id } + noteAnnotations.mapNotNull { it.documentId })
                     .distinctBy { it.value }
                 val textMarks = docIds.flatMap { docId ->
                     annotationRepository.forDocument(docId, includeDeleted = false)
@@ -776,15 +912,16 @@ class ResearchNotebookViewModel @Inject constructor(
                 }
                 (noteAnnotations + textMarks).distinctBy { it.id.value }
             }
-            val documentIds = annotations.map { it.documentId }.distinctBy { it.value }
+            val documentIds = annotations.mapNotNull { it.documentId }.distinctBy { it.value }
             val threads = documentIds.flatMap { commentThreadRepository.threadsForDocument(it) }
                 .distinctBy { it.id.value }
             val relations = mutableListOf<AnnotationRelation>()
             for (annotation in annotations) {
                 relations += linkRepository.relationsFor(RefType.ANNOTATION, annotation.id.value)
             }
-            val maxRevByDoc = annotations.groupBy { it.documentId.value }
-                .mapValues { (_, list) -> list.maxOfOrNull { it.documentRevision } ?: 0 }
+            val maxRevByDoc = annotations.mapNotNull { ann -> ann.documentId?.let { it.value to ann.documentRevision } }
+                .groupBy({ it.first }, { it.second })
+                .mapValues { (_, list) -> list.maxOrNull() ?: 0 }
             val documents = documentIds.map { id ->
                 BundleDocument(
                     documentId = id,

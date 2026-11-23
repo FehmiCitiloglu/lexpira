@@ -77,6 +77,13 @@ interface AnnotationDao {
     @Query("SELECT COUNT(*) FROM annotations WHERE documentId = :documentId AND deletedAt IS NULL")
     suspend fun countActiveForDocument(documentId: String): Int
 
+    @Query("SELECT documentId, COUNT(*) AS count FROM annotations WHERE deletedAt IS NULL AND documentId IS NOT NULL GROUP BY documentId")
+    fun observeActiveCountsByDocument(): Flow<List<DocumentAnnotationCount>>
+
+    @Transaction
+    @Query("SELECT * FROM annotations WHERE documentId IS NULL AND (:includeDeleted = 1 OR deletedAt IS NULL) ORDER BY updatedAt DESC")
+    suspend fun withAnchorsStandalone(includeDeleted: Boolean): List<AnnotationWithAnchors>
+
     /** Full annotation + ordered anchors (single transaction). */
     @Transaction
     @Query("SELECT * FROM annotations WHERE annotationId = :id")
@@ -114,6 +121,11 @@ interface AnnotationDao {
     @Query("SELECT * FROM anchor_history WHERE anchorId = :anchorId ORDER BY recordedAt, id")
     suspend fun historyFor(anchorId: String): List<AnchorHistoryEntity>
 }
+
+data class DocumentAnnotationCount(
+    val documentId: String,
+    val count: Int,
+)
 
 /** Room relation container: one annotation with its ordered anchors. */
 data class AnnotationWithAnchors(

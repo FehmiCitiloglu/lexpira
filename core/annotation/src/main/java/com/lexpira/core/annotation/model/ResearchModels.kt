@@ -1,6 +1,7 @@
 package com.lexpira.core.annotation.model
 
 import com.lexpira.core.document.DocumentId
+import com.lexpira.core.document.bibliography.BibliographicMetadata
 
 /**
  * Research workspace models: note types, tags, collections, relationships, source
@@ -98,12 +99,15 @@ data class SourceReference(
     val anchorId: AnchorId?,
     val sourceAuthor: String?,
     val sourceMetadataUncertain: Boolean,
+    val bibliography: BibliographicMetadata? = null,
+    val tags: List<String> = emptyList(),
 )
 
 /** One search result row for the research search engine. */
 data class SearchResult(
     val annotationId: AnnotationId,
-    val documentId: DocumentId,
+    /** Null for standalone cross-document synthesis notes. */
+    val documentId: DocumentId?,
     val documentTitle: String,
     val pageIndex: Int,
     val type: AnnotationType,

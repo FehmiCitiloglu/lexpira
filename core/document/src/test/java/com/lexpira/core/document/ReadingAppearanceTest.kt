@@ -8,12 +8,26 @@ import org.junit.Test
 class ReadingAppearanceTest {
 
     @Test
-    fun `eight documented presets exist`() {
+    fun `nine documented presets exist including hue-preserving dark mode`() {
         val ids = ReadingAppearance.PRESETS.map { it.id }
         assertEquals(
-            listOf("original", "ivory", "sepia", "ice_blue", "slate_dark", "oled_dark", "forest_dark", "sage_green"),
+            listOf(
+                "original",
+                "ivory",
+                "sepia",
+                "ice_blue",
+                "hue_preserve_dark",
+                "slate_dark",
+                "oled_dark",
+                "forest_dark",
+                "sage_green",
+            ),
             ids,
         )
+        val hueDark = ReadingAppearance.byId(ReadingAppearance.ID_HUE_PRESERVE_DARK)
+        assertTrue(hueDark.isDark)
+        assertTrue(hueDark.preserveHue)
+        assertEquals(ReadingAppearance.ImagePolicy.PRESERVE, hueDark.imagePolicy)
     }
 
     @Test

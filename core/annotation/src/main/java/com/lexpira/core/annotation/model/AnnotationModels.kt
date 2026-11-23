@@ -25,12 +25,14 @@ enum class AnnotationType {
     PARAGRAPH_COMMENT,
     MARGIN_NOTE,
     RESEARCH_REFERENCE,
+    SYNTHESIS_NOTE,
     ;
 
     /** Types that surface in the research notebook as research material. */
     val isNoteBearing: Boolean
         get() = this == TEXT_COMMENT || this == PARAGRAPH_COMMENT ||
-            this == MARGIN_NOTE || this == RESEARCH_REFERENCE
+            this == MARGIN_NOTE || this == RESEARCH_REFERENCE ||
+            this == SYNTHESIS_NOTE
 
     /** Types rendered as text-mark overlays derived from anchor geometry. */
     val isTextMark: Boolean
@@ -92,7 +94,8 @@ sealed interface AnnotationPayload {
  */
 data class Annotation(
     val id: AnnotationId,
-    val documentId: DocumentId,
+    /** Nullable for standalone cross-document synthesis notes ([AnnotationType.SYNTHESIS_NOTE]). */
+    val documentId: DocumentId?,
     val documentRevision: Int,
     val type: AnnotationType,
     val anchors: List<DocumentTextAnchor>,
@@ -108,6 +111,7 @@ data class Annotation(
     val annotationVersion: Int = CURRENT_ANNOTATION_VERSION,
 ) {
     val isDeleted: Boolean get() = deletedAt != null
+    val isStandaloneSynthesis: Boolean get() = documentId == null || type == AnnotationType.SYNTHESIS_NOTE
 
     companion object {
         const val CURRENT_ANNOTATION_VERSION = 1

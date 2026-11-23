@@ -11,11 +11,17 @@ import com.lexpira.core.common.preferences.LibrarySort
 import com.lexpira.core.database.dao.AiMetadataDao
 import com.lexpira.core.database.dao.AnnotationDao
 import com.lexpira.core.database.dao.DocumentDao
+import com.lexpira.core.database.dao.DocumentMetadataDao
 import com.lexpira.core.database.dao.DocumentWithPosition
 import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.dao.ReadingPositionDao
 import com.lexpira.core.database.entity.DocumentEntity
 import com.lexpira.core.database.entity.ReadingPositionEntity
+import com.lexpira.core.document.bibliography.BibliographicMetadata
+import com.lexpira.core.document.bibliography.DefaultBibliographyRepository.Companion.toEntity
+import com.lexpira.core.document.bibliography.IdentifierExtractor
+import com.lexpira.core.document.bibliography.MetadataSource
+import com.lexpira.core.document.bibliography.ReadingStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -26,9 +32,13 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private data class RepositoryOptionalDeps(
+    val documentMetadataDao: DocumentMetadataDao? = null,
+)
+
 @Singleton
-class DefaultDocumentRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
+class DefaultDocumentRepository private constructor(
+    private val context: Context,
     private val documentDao: DocumentDao,
     private val readingPositionDao: ReadingPositionDao,
     private val annotationDao: AnnotationDao,
@@ -36,7 +46,54 @@ class DefaultDocumentRepository @Inject constructor(
     private val aiMetadataDao: AiMetadataDao,
     private val metadataReader: DocumentMetadataReader,
     private val timeProvider: TimeProvider,
+    private val optionalDeps: RepositoryOptionalDeps,
 ) : DocumentRepository {
+
+    private val documentMetadataDao: DocumentMetadataDao? get() = optionalDeps.documentMetadataDao
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        documentDao: DocumentDao,
+        readingPositionDao: ReadingPositionDao,
+        annotationDao: AnnotationDao,
+        inkStrokeDao: InkStrokeDao,
+        aiMetadataDao: AiMetadataDao,
+        metadataReader: DocumentMetadataReader,
+        timeProvider: TimeProvider,
+        documentMetadataDao: DocumentMetadataDao,
+    ) : this(
+        context = context,
+        documentDao = documentDao,
+        readingPositionDao = readingPositionDao,
+        annotationDao = annotationDao,
+        inkStrokeDao = inkStrokeDao,
+        aiMetadataDao = aiMetadataDao,
+        metadataReader = metadataReader,
+        timeProvider = timeProvider,
+        optionalDeps = RepositoryOptionalDeps(documentMetadataDao = documentMetadataDao),
+    )
+
+    constructor(
+        context: Context,
+        documentDao: DocumentDao,
+        readingPositionDao: ReadingPositionDao,
+        annotationDao: AnnotationDao,
+        inkStrokeDao: InkStrokeDao,
+        aiMetadataDao: AiMetadataDao,
+        metadataReader: DocumentMetadataReader,
+        timeProvider: TimeProvider,
+    ) : this(
+        context = context,
+        documentDao = documentDao,
+        readingPositionDao = readingPositionDao,
+        annotationDao = annotationDao,
+        inkStrokeDao = inkStrokeDao,
+        aiMetadataDao = aiMetadataDao,
+        metadataReader = metadataReader,
+        timeProvider = timeProvider,
+        optionalDeps = RepositoryOptionalDeps(),
+    )
 
     override fun observeLibrary(sort: LibrarySort): Flow<List<LibraryDocument>> {
         val source = when (sort) {
@@ -115,6 +172,7 @@ class DefaultDocumentRepository @Inject constructor(
                     lastOpenedAt = now,
                 )
                 documentDao.upsert(entity)
+                seedOfflineMetadata(documentId, entity.title, meta, now)
                 AppResult.Ok(DocumentImportOutcome(entity.toDomain(null), wasDuplicate = false))
             } else {
                 // Reference in place: check URI & content hash before inserting.
@@ -155,6 +213,7 @@ class DefaultDocumentRepository @Inject constructor(
                     lastOpenedAt = now,
                 )
                 documentDao.upsert(entity)
+                seedOfflineMetadata(documentId, entity.title, meta, now)
                 AppResult.Ok(DocumentImportOutcome(entity.toDomain(null), wasDuplicate = false))
             }
         } catch (e: SecurityException) {
@@ -333,7 +392,48 @@ class DefaultDocumentRepository @Inject constructor(
             progress = progress,
             appearanceOverrideId = appearanceOverrideId,
             accessRevoked = accessRevoked,
+            contentHash = contentHash,
         )
+    }
+
+    private suspend fun seedOfflineMetadata(
+        documentId: String,
+        fallbackTitle: String,
+        techMeta: DocumentTechnicalMetadata?,
+        now: Long,
+    ) {
+        val dao = documentMetadataDao ?: return
+        val extracted = IdentifierExtractor.extract(
+            firstPagesText = techMeta?.firstPagesText.orEmpty(),
+            catalogMetadata = techMeta?.catalogMetadata,
+        )
+        val effectiveTitle = extracted.suggestedTitle ?: fallbackTitle
+        val citekey = if (extracted.suggestedAuthors.isNotEmpty() || extracted.suggestedYear != null) {
+            BibliographicMetadata.generateCitekey(
+                authors = extracted.suggestedAuthors,
+                year = extracted.suggestedYear,
+                title = effectiveTitle,
+            )
+        } else {
+            null
+        }
+        val metadata = BibliographicMetadata(
+            documentId = DocumentId(documentId),
+            displayTitle = extracted.suggestedTitle,
+            authors = extracted.suggestedAuthors,
+            publicationYear = extracted.suggestedYear,
+            venue = extracted.suggestedVenue,
+            doi = extracted.doi,
+            arxivId = extracted.arxivId,
+            isbn = extracted.isbn,
+            citekey = citekey,
+            abstractText = extracted.suggestedAbstract,
+            readingStatus = ReadingStatus.TO_READ,
+            pinned = false,
+            metadataSource = MetadataSource.PDF_INFO,
+            updatedAt = now,
+        )
+        runCatching { dao.upsert(metadata.toEntity()) }
     }
 
     private fun DocumentWithPosition.toDomain(): LibraryDocument =

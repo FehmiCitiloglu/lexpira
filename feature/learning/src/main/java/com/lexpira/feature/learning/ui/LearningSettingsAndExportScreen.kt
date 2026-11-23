@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.learning.audio.AndroidPronunciationService
-import com.lexpira.core.learning.audio.SpeechStatus
+import com.lexpira.core.common.audio.SpeechStatus
 import com.lexpira.core.learning.domain.ExportFormat
 import com.lexpira.core.learning.interoperability.anki.AnkiTextExporter
 import com.lexpira.core.learning.interoperability.backup.RestoreConflictPolicy

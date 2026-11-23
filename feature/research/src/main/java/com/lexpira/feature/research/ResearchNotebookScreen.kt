@@ -32,16 +32,19 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,6 +90,8 @@ import com.lexpira.core.annotation.model.AnnotationId
 import com.lexpira.core.annotation.model.AnnotationType
 import com.lexpira.core.annotation.model.CategoryId
 import com.lexpira.core.annotation.model.CollectionId
+import com.lexpira.core.annotation.export.AcademicCitationStyles
+import com.lexpira.core.annotation.export.CitationStyleId
 import com.lexpira.core.annotation.model.NoteCategory
 import com.lexpira.core.annotation.model.NoteType
 import com.lexpira.core.annotation.model.RefType
@@ -125,6 +130,9 @@ fun ResearchNotebookScreen(
     onBack: () -> Unit,
     viewModel: ResearchNotebookViewModel = hiltViewModel(),
     onEditNote: (annotationId: String) -> Unit = {},
+    onCreateSynthesisNote: () -> Unit = {},
+    onOpenMatrix: () -> Unit = {},
+    onOpenGraph: () -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -170,6 +178,22 @@ fun ResearchNotebookScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = onOpenMatrix,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = strings.research.workspace2.matrixTitle },
+                    ) {
+                        Icon(Icons.Default.TableChart, contentDescription = null)
+                    }
+                    IconButton(
+                        onClick = onOpenGraph,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = strings.research.workspace2.graphTitle },
+                    ) {
+                        Icon(Icons.Default.Hub, contentDescription = null)
+                    }
+                    IconButton(
                         onClick = { showTaxonomy = true },
                         modifier = Modifier
                             .size(48.dp)
@@ -194,6 +218,13 @@ fun ResearchNotebookScreen(
                         Icon(Icons.Default.Share, contentDescription = null)
                     }
                 },
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onCreateSynthesisNote,
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text(strings.research.workspace2.newSynthesisNoteBtn) },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -247,6 +278,11 @@ fun ResearchNotebookScreen(
                             onRenameCollection = viewModel::renameCollection,
                             onDeleteCollection = viewModel::deleteCollection,
                             onFilterByCollection = { id -> viewModel.filterByCollection(id) },
+                            onSelectCitationStyle = viewModel::setCitationStyle,
+                            resolveExcerptFile = viewModel::resolveExcerptFile,
+                            onWikiLinkClick = { target ->
+                                viewModel.openWikiLinkTarget(target, onNavigateToSource)
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -301,6 +337,11 @@ fun ResearchNotebookScreen(
                             onFilterByCollection = { id ->
                                 viewModel.clearSelection()
                                 viewModel.filterByCollection(id)
+                            },
+                            onSelectCitationStyle = viewModel::setCitationStyle,
+                            resolveExcerptFile = viewModel::resolveExcerptFile,
+                            onWikiLinkClick = { target ->
+                                viewModel.openWikiLinkTarget(target, onNavigateToSource)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -367,6 +408,8 @@ fun ResearchNotebookScreen(
         ResearchExportDialog(
             exportState = state.exportState,
             restoreReport = state.restoreReport,
+            selectedCitationStyle = state.selectedCitationStyle,
+            onSelectCitationStyle = viewModel::setCitationStyle,
             onPrepareExport = viewModel::prepareExport,
             onWriteToUri = viewModel::writeToUri,
             onImportFromUri = viewModel::importFromUri,
@@ -573,10 +616,24 @@ private fun NotebookResultRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    displayPage(row.pageIndex),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                val strings = LocalAppStrings.current
+                if (row.isStandalone) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                    ) {
+                        Text(
+                            strings.research.workspace2.synthesisNoteBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        displayPage(row.pageIndex),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
                 row.noteType?.let { noteType ->
                     Spacer(modifier = Modifier.width(8.dp))
                     NoteTypeBadge(noteType)
@@ -676,9 +733,13 @@ private fun NoteDetailCard(
     onRenameCollection: (CollectionId, String) -> Unit,
     onDeleteCollection: (CollectionId) -> Unit,
     onFilterByCollection: (CollectionId) -> Unit,
+    onSelectCitationStyle: (CitationStyleId) -> Unit = {},
+    resolveExcerptFile: (com.lexpira.core.annotation.model.FigureExcerpt) -> java.io.File? = { null },
+    onWikiLinkClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val w2 = strings.research.workspace2
     val clipboardManager = LocalClipboardManager.current
     var showManageTags by remember(detail.annotation.id) { mutableStateOf(false) }
     var showAddRelationDialog by remember(detail.annotation.id) { mutableStateOf(false) }
@@ -692,13 +753,18 @@ private fun NoteDetailCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                detail.documentTitle,
+                detail.annotation.title?.takeIf { it.isNotBlank() && detail.annotation.isStandaloneSynthesis }
+                    ?: detail.documentTitle,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${displayPage(detail.pageIndex)} · ${formatTimestamp(detail.annotation.createdAt, strings.locale)}",
+                if (detail.annotation.isStandaloneSynthesis) {
+                    "${w2.synthesisNoteBadge} · ${formatTimestamp(detail.annotation.createdAt, strings.locale)}"
+                } else {
+                    "${displayPage(detail.pageIndex)} · ${formatTimestamp(detail.annotation.createdAt, strings.locale)}"
+                },
                 style = MaterialTheme.typography.labelMedium,
             )
 
@@ -726,40 +792,55 @@ private fun NoteDetailCard(
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                         }
-                        TextButton(
-                            onClick = {
-                                onNavigateToSource(detail.annotation.documentId.value, detail.pageIndex)
-                            },
-                        ) {
-                            Text(strings.research.openInReaderToReanchor)
+                        detail.annotation.documentId?.let { docId ->
+                            TextButton(
+                                onClick = {
+                                    onNavigateToSource(docId.value, detail.pageIndex)
+                                },
+                            ) {
+                                Text(strings.research.openInReaderToReanchor)
+                            }
                         }
                     }
                 }
             }
 
-            // Immutable source quote, blockquote style.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-            ) {
-                Box(
+            // Immutable source quote, blockquote style (shown when present).
+            val quoteText = detail.annotation.anchors.firstOrNull()?.selectedText.orEmpty()
+            if (quoteText.isNotBlank()) {
+                Row(
                     modifier = Modifier
-                        .width(3.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.primary),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    "\u201C${detail.annotation.anchors.firstOrNull()?.selectedText.orEmpty()}\u201D",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        "\u201C$quoteText\u201D",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             detail.annotation.content?.takeIf { it.isNotBlank() }?.let { body ->
                 HorizontalDivider()
-                MarkdownPreview(text = body)
+                RichAcademicMarkdownView(
+                    text = body,
+                    excerptsById = detail.excerptsById,
+                    resolveExcerptFile = resolveExcerptFile,
+                    onWikiLinkClick = onWikiLinkClick,
+                    onExcerptClick = { excerpt ->
+                        excerpt.documentId?.let { docId ->
+                            onNavigateToSource(docId.value, excerpt.pageIndex)
+                        }
+                    },
+                )
             }
 
             if (detail.tags.isNotEmpty()) {
@@ -884,19 +965,114 @@ private fun NoteDetailCard(
 
             HorizontalDivider()
 
-            Text(detail.citation, style = MaterialTheme.typography.bodySmall)
+            // Backlinks section (incoming references from other notes)
+            Text(w2.backlinksTitle, style = MaterialTheme.typography.titleSmall)
+            if (detail.backlinks.isEmpty()) {
+                Text(
+                    w2.noBacklinksYet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (backlink in detail.backlinks) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectRelatedNote(backlink.sourceAnnotationId) },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    ) {
+                                        Text(
+                                            text = strings.relationTypeLabel(backlink.relation.name),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = backlink.sourceTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                Text(
+                                    text = backlink.sourceDocumentTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (backlink.snippet.isNotBlank()) {
+                                    Text(
+                                        text = backlink.snippet,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            if (detail.sourceReference != null) {
+                Text(strings.research.citationStylePickerLabel, style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    AcademicCitationStyles.all.forEach { style ->
+                        FilterChip(
+                            selected = state.selectedCitationStyle == style,
+                            onClick = { onSelectCitationStyle(style) },
+                            label = { Text(style.label) },
+                        )
+                    }
+                }
+            }
+
+            if (detail.citation.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        detail.citation,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(
-                    onClick = {
-                        onNavigateToSource(detail.annotation.documentId.value, detail.pageIndex)
-                    },
-                    label = { Text(strings.research.navigateToSource) },
-                )
-                AssistChip(
-                    onClick = { clipboardManager.setText(AnnotatedString(detail.citation)) },
-                    label = { Text(strings.research.copyCitation) },
-                )
+                detail.annotation.documentId?.let { docId ->
+                    AssistChip(
+                        onClick = { onNavigateToSource(docId.value, detail.pageIndex) },
+                        label = { Text(strings.research.navigateToSource) },
+                    )
+                }
+                if (detail.citation.isNotBlank()) {
+                    AssistChip(
+                        onClick = { clipboardManager.setText(AnnotatedString(detail.citation)) },
+                        label = { Text(strings.research.copyCitation) },
+                    )
+                }
                 AssistChip(
                     onClick = { onEditNote(detail.annotation.id.value) },
                     label = { Text(strings.research.editNote) },
@@ -1161,7 +1337,7 @@ private fun FilterSheet(
             Text(strings.research.documentFilterLabel, style = MaterialTheme.typography.labelLarge)
             val rows = (state.results as? ResearchNotebookViewModel.ResultsState.Loaded)?.rows.orEmpty()
             val documents = (state.allDocuments.map { it.documentId to it.title } +
-                rows.map { it.documentId to it.documentTitle })
+                rows.mapNotNull { r -> r.documentId?.let { it to r.documentTitle } })
                 .distinctBy { it.first.value }
                 .sortedBy { it.second.lowercase(strings.locale) }
             FlowRow(

@@ -88,7 +88,7 @@ private class FakeResearchNotebookRepository(
         }
         val byId = matching.associateBy { it.id.value }
         return NotebookReducer
-            .sortRows(matching.map { NotebookReducer.toRow(it, it.documentId.value, emptyList()) }, sort)
+            .sortRows(matching.map { NotebookReducer.toRow(it, it.documentId?.value ?: "Synthesis", emptyList()) }, sort)
             .mapNotNull { byId[it.annotationId.value] }
     }
 

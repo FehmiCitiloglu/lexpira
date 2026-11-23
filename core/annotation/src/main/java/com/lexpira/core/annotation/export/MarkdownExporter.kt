@@ -1,5 +1,10 @@
 package com.lexpira.core.annotation.export
 
+import com.lexpira.core.annotation.model.AnchorId
+import com.lexpira.core.annotation.model.SourceReference
+import com.lexpira.core.document.DocumentId
+import com.lexpira.core.document.bibliography.BibliographicMetadata
+
 /**
  * Deterministic Markdown research export. Guarantees:
  *
@@ -87,6 +92,28 @@ object MarkdownExporter {
             }
         }
 
+        // Standalone synthesis notes (not tied to a single PDF document)
+        val synthesisNotes = bundle.annotations
+            .filter { it.documentId == null && !isDeleted(it) }
+            .sortedWith(compareBy({ it.createdAt }, { it.annotationId }))
+        if (synthesisNotes.isNotEmpty()) {
+            out.appendLine()
+            out.appendLine("## Synthesis Notes")
+            for (note in synthesisNotes) {
+                out.appendLine()
+                out.appendLine("### ${escapeLine(note.title ?: noteTypeName(note))}")
+                out.appendLine()
+                out.appendLine("- Type: ${noteTypeName(note)}")
+                if (note.noteType != null) out.appendLine("- Category: ${note.noteType}")
+                val tags = tagNamesFor(bundle, note.annotationId)
+                if (tags.isNotEmpty()) out.appendLine("- Tags: ${tags.joinToString(" ") { "#$it" }}")
+                out.appendLine()
+                note.content?.takeIf { it.isNotBlank() }?.let { body ->
+                    out.appendLine(escapeMultiline(body))
+                }
+            }
+        }
+
         // Cross-document organization sections (kept stable and flat).
         if (bundle.collections.isNotEmpty()) {
             out.appendLine()
@@ -115,6 +142,128 @@ object MarkdownExporter {
             }
         }
 
+        return out.toString()
+    }
+
+    /**
+     * Exports [bundle] formatted with a chosen academic [citationStyleId] (including
+     * [CitationStyleId.OBSIDIAN] YAML frontmatter, `[[wiki-link]]`, and `tomevo://` deep links)
+     * enriched with per-document [bibliographyByDocumentId].
+     */
+    fun exportWithStyle(
+        bundle: ResearchExportBundle,
+        bibliographyByDocumentId: Map<String, BibliographicMetadata> = emptyMap(),
+        citationStyleId: CitationStyleId = CitationStyleId.DEFAULT,
+    ): String {
+        if (citationStyleId == CitationStyleId.DEFAULT) return export(bundle)
+        val style = AcademicCitationStyles.byId(citationStyleId)
+        val out = StringBuilder()
+        val documents = bundle.documents.sortedWith(compareBy({ it.title }, { it.documentId }))
+        val anchorsByAnnotation = bundle.anchors.groupBy { it.annotationId }
+
+        if (citationStyleId == CitationStyleId.OBSIDIAN) {
+            out.appendLine("---")
+            out.appendLine("title: \"Tomevo Research Export\"")
+            out.appendLine("documents: ${documents.size}")
+            out.appendLine("notes: ${bundle.annotations.count { !isDeleted(it) }}")
+            val allTagNames = bundle.tags.map { it.name.trim().replace(' ', '-') }.sorted()
+            if (allTagNames.isNotEmpty()) {
+                out.appendLine("tags:")
+                allTagNames.forEach { out.appendLine("  - $it") }
+            }
+            out.appendLine("---")
+            out.appendLine()
+        }
+
+        out.appendLine("# Tomevo Research Export (${citationStyleId.label})")
+
+        for (document in documents) {
+            val bib = bibliographyByDocumentId[document.documentId]
+            val effectiveTitle = bib?.effectiveTitle(document.title) ?: document.title
+            out.appendLine()
+            if (citationStyleId == CitationStyleId.OBSIDIAN) {
+                out.appendLine("## [[${escapeLine(effectiveTitle)}]]")
+            } else {
+                out.appendLine("## ${escapeLine(effectiveTitle)}")
+            }
+            out.appendLine()
+            out.appendLine(
+                AcademicCitationStyles.formatReference(
+                    documentId = document.documentId,
+                    fallbackTitle = document.title,
+                    bibliography = bib,
+                    styleId = if (citationStyleId == CitationStyleId.OBSIDIAN) CitationStyleId.APA7 else citationStyleId,
+                ),
+            )
+
+            val notes = bundle.annotations
+                .filter { it.documentId == document.documentId && !isDeleted(it) }
+                .sortedWith(
+                    compareBy(
+                        { anchorsByAnnotation[it.annotationId]?.minOfOrNull { a -> a.startPageIndex } ?: Int.MAX_VALUE },
+                        { it.createdAt },
+                        { it.annotationId },
+                    ),
+                )
+
+            for (note in notes) {
+                val anchor = anchorsByAnnotation[note.annotationId]?.minByOrNull { it.ordinal }
+                val tags = tagNamesFor(bundle, note.annotationId)
+                val ref = SourceReference(
+                    documentId = DocumentId(document.documentId),
+                    documentTitle = effectiveTitle,
+                    originalFileName = document.originalFileName,
+                    pageIndex = anchor?.startPageIndex ?: 0,
+                    quote = anchor?.selectedText.orEmpty(),
+                    documentRevision = document.revision,
+                    anchorId = anchor?.let { AnchorId(it.anchorId) },
+                    sourceAuthor = bib?.authors?.firstOrNull()?.displayFull(),
+                    sourceMetadataUncertain = bib == null,
+                    bibliography = bib,
+                    tags = tags,
+                )
+                out.appendLine()
+                out.appendLine("### ${escapeLine(note.title ?: noteTypeName(note))}")
+                out.appendLine()
+                if (citationStyleId == CitationStyleId.OBSIDIAN) {
+                    val pageOne = (anchor?.startPageIndex ?: 0) + 1
+                    val deepLink = AcademicCitationStyles.tomevoDeepLink(document.documentId, pageOne)
+                    val citekey = bib?.effectiveCitekey(document.title)
+                    val keyPart = citekey?.let { "[[$it]] · " }.orEmpty()
+                    out.appendLine("- Source: $keyPart[Open in Tomevo (p. $pageOne)]($deepLink)")
+                } else {
+                    out.appendLine("- Citation: ${style.formatShort(ref)}")
+                }
+                if (tags.isNotEmpty()) out.appendLine("- Tags: ${tags.joinToString(" ") { "#$it" }}")
+                out.appendLine()
+                if (anchor != null && anchor.selectedText.isNotBlank()) {
+                    out.appendLine("> ${escapeLine(anchor.selectedText.replace("\n", " "))}")
+                    out.appendLine()
+                }
+                note.content?.takeIf { it.isNotBlank() }?.let { body ->
+                    out.appendLine(escapeMultiline(body))
+                }
+            }
+        }
+
+        val synthesisNotes = bundle.annotations
+            .filter { it.documentId == null && !isDeleted(it) }
+            .sortedWith(compareBy({ it.createdAt }, { it.annotationId }))
+        if (synthesisNotes.isNotEmpty()) {
+            out.appendLine()
+            out.appendLine("## Synthesis Notes")
+            for (note in synthesisNotes) {
+                val tags = tagNamesFor(bundle, note.annotationId)
+                out.appendLine()
+                out.appendLine("### ${escapeLine(note.title ?: noteTypeName(note))}")
+                out.appendLine()
+                if (tags.isNotEmpty()) out.appendLine("- Tags: ${tags.joinToString(" ") { "#$it" }}")
+                out.appendLine()
+                note.content?.takeIf { it.isNotBlank() }?.let { body ->
+                    out.appendLine(escapeMultiline(body))
+                }
+            }
+        }
         return out.toString()
     }
 

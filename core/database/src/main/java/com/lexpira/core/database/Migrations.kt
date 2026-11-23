@@ -615,5 +615,338 @@ object LexpiraMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Rebuild ai_response_cache to replace UNIQUE(requestHash) with UNIQUE(requestHash, documentId)
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_response_cache_new` (
+                    `cacheId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `documentId` TEXT,
+                    `provider` TEXT NOT NULL,
+                    `model` TEXT NOT NULL,
+                    `requestHash` TEXT NOT NULL,
+                    `contextHash` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `response` TEXT NOT NULL,
+                    `responseLanguage` TEXT
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO `ai_response_cache_new` (
+                    `cacheId`, `documentId`, `provider`, `model`, `requestHash`,
+                    `contextHash`, `createdAt`, `response`, `responseLanguage`
+                )
+                SELECT
+                    `cacheId`, `documentId`, `provider`, `model`, `requestHash`,
+                    `contextHash`, `createdAt`, `response`, `responseLanguage`
+                FROM `ai_response_cache`
+                """.trimIndent(),
+            )
+            db.execSQL("DROP TABLE `ai_response_cache`")
+            db.execSQL("ALTER TABLE `ai_response_cache_new` RENAME TO `ai_response_cache`")
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_response_cache_requestHash_documentId` ON `ai_response_cache` (`requestHash`, `documentId`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_ai_response_cache_documentId` ON `ai_response_cache` (`documentId`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `document_bookmarks` (
+                    `bookmarkId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `pageIndex` INTEGER NOT NULL,
+                    `pageOffsetFraction` REAL NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `colorArgb` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`bookmarkId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_document_bookmarks_documentId` ON `document_bookmarks` (`documentId`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_document_bookmarks_documentId_pageIndex` ON `document_bookmarks` (`documentId`, `pageIndex`)",
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `document_toc_cache` (
+                    `documentId` TEXT NOT NULL,
+                    `contentHash` TEXT NOT NULL,
+                    `source` TEXT NOT NULL,
+                    `entriesJson` TEXT NOT NULL,
+                    `extractedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`documentId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `reading_sessions` (
+                    `sessionId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `startedAt` INTEGER NOT NULL,
+                    `endedAt` INTEGER NOT NULL,
+                    `durationMs` INTEGER NOT NULL,
+                    `pagesRead` INTEGER NOT NULL,
+                    `startPage` INTEGER NOT NULL,
+                    `endPage` INTEGER NOT NULL,
+                    PRIMARY KEY(`sessionId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_reading_sessions_documentId` ON `reading_sessions` (`documentId`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_reading_sessions_startedAt` ON `reading_sessions` (`startedAt`)",
+            )
+        }
+    }
+
+    val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `document_metadata` (
+                    `documentId` TEXT NOT NULL,
+                    `displayTitle` TEXT,
+                    `authorsJson` TEXT NOT NULL,
+                    `publicationYear` INTEGER,
+                    `venue` TEXT,
+                    `volume` TEXT,
+                    `issue` TEXT,
+                    `pages` TEXT,
+                    `doi` TEXT,
+                    `arxivId` TEXT,
+                    `isbn` TEXT,
+                    `citekey` TEXT,
+                    `abstractText` TEXT,
+                    `readingStatus` TEXT NOT NULL,
+                    `pinned` INTEGER NOT NULL,
+                    `domainHint` TEXT,
+                    `metadataSource` TEXT NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`documentId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_metadata_readingStatus` ON `document_metadata` (`readingStatus`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_metadata_pinned` ON `document_metadata` (`pinned`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_metadata_citekey` ON `document_metadata` (`citekey`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_metadata_doi` ON `document_metadata` (`doi`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_metadata_arxivId` ON `document_metadata` (`arxivId`)")
+
+            // Backfill existing documents with lossless default reading status derived from reading_positions.
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO `document_metadata` (
+                    `documentId`, `displayTitle`, `authorsJson`, `publicationYear`, `venue`,
+                    `volume`, `issue`, `pages`, `doi`, `arxivId`, `isbn`, `citekey`, `abstractText`,
+                    `readingStatus`, `pinned`, `domainHint`, `metadataSource`, `updatedAt`
+                )
+                SELECT
+                    d.`documentId`,
+                    NULL,
+                    '[]',
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    CASE
+                        WHEN d.`pageCount` > 0 AND p.`pageIndex` IS NOT NULL AND (p.`pageIndex` + COALESCE(p.`pageOffsetFraction`, 0.0)) >= (d.`pageCount` - 0.5) THEN 'COMPLETED'
+                        WHEN p.`pageIndex` IS NOT NULL AND (p.`pageIndex` > 0 OR COALESCE(p.`pageOffsetFraction`, 0.0) > 0.01) THEN 'READING'
+                        ELSE 'TO_READ'
+                    END,
+                    0,
+                    NULL,
+                    'PDF_INFO',
+                    d.`lastOpenedAt`
+                FROM `documents` d
+                LEFT JOIN `reading_positions` p ON d.`documentId` = p.`documentId`
+                """.trimIndent(),
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `library_shelves` (
+                    `shelfId` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `description` TEXT,
+                    `colorArgb` INTEGER,
+                    `sortOrder` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`shelfId`)
+                )
+                """.trimIndent(),
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `shelf_documents` (
+                    `shelfId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    PRIMARY KEY(`shelfId`, `documentId`),
+                    FOREIGN KEY(`shelfId`) REFERENCES `library_shelves`(`shelfId`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_shelf_documents_documentId` ON `shelf_documents` (`documentId`)")
+        }
+    }
+
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Rebuild `annotations` so `documentId` is nullable for standalone synthesis notes,
+            // preserving all existing annotations, anchors, comments, tag assignments, and collection memberships.
+            // Note: Room runs migrations before `PRAGMA foreign_keys = ON`, so replacing `annotations`
+            // directly without renaming the old table preserves child FK definitions and all child rows.
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `annotations_new` (
+                    `annotationId` TEXT NOT NULL,
+                    `documentId` TEXT,
+                    `documentRevision` INTEGER NOT NULL,
+                    `type` TEXT NOT NULL,
+                    `authorLocalId` TEXT NOT NULL,
+                    `colorArgb` INTEGER NOT NULL,
+                    `opacity` REAL NOT NULL,
+                    `title` TEXT,
+                    `content` TEXT,
+                    `payloadJson` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    `deletedAt` INTEGER,
+                    `annotationVersion` INTEGER NOT NULL,
+                    PRIMARY KEY(`annotationId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO `annotations_new` (
+                    `annotationId`, `documentId`, `documentRevision`, `type`, `authorLocalId`,
+                    `colorArgb`, `opacity`, `title`, `content`, `payloadJson`,
+                    `createdAt`, `updatedAt`, `deletedAt`, `annotationVersion`
+                )
+                SELECT
+                    `annotationId`, `documentId`, `documentRevision`, `type`, `authorLocalId`,
+                    `colorArgb`, `opacity`, `title`, `content`, `payloadJson`,
+                    `createdAt`, `updatedAt`, `deletedAt`, `annotationVersion`
+                FROM `annotations`
+                """.trimIndent(),
+            )
+            db.execSQL("DROP TABLE `annotations`")
+            db.execSQL("ALTER TABLE `annotations_new` RENAME TO `annotations`")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_annotations_documentId` ON `annotations` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_annotations_documentId_deletedAt` ON `annotations` (`documentId`, `deletedAt`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `figure_excerpts` (
+                    `excerptId` TEXT NOT NULL,
+                    `documentId` TEXT,
+                    `documentTitleSnapshot` TEXT NOT NULL,
+                    `pageIndex` INTEGER NOT NULL,
+                    `cropRectJson` TEXT NOT NULL,
+                    `imageFileName` TEXT NOT NULL,
+                    `caption` TEXT NOT NULL,
+                    `ocrText` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`excerptId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE SET NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_figure_excerpts_documentId` ON `figure_excerpts` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_figure_excerpts_createdAt` ON `figure_excerpts` (`createdAt`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `synthesis_matrices` (
+                    `matrixId` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `description` TEXT,
+                    `collectionId` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`matrixId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_synthesis_matrices_collectionId` ON `synthesis_matrices` (`collectionId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_synthesis_matrices_updatedAt` ON `synthesis_matrices` (`updatedAt`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `matrix_columns` (
+                    `columnId` TEXT NOT NULL,
+                    `matrixId` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `sortOrder` INTEGER NOT NULL,
+                    `columnType` TEXT NOT NULL,
+                    PRIMARY KEY(`columnId`),
+                    FOREIGN KEY(`matrixId`) REFERENCES `synthesis_matrices`(`matrixId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_matrix_columns_matrixId` ON `matrix_columns` (`matrixId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_matrix_columns_matrixId_sortOrder` ON `matrix_columns` (`matrixId`, `sortOrder`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `matrix_cells` (
+                    `cellId` TEXT NOT NULL,
+                    `matrixId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `columnId` TEXT NOT NULL,
+                    `content` TEXT NOT NULL,
+                    `linkedAnnotationIdsJson` TEXT NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`cellId`),
+                    FOREIGN KEY(`matrixId`) REFERENCES `synthesis_matrices`(`matrixId`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`columnId`) REFERENCES `matrix_columns`(`columnId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_matrix_cells_matrixId` ON `matrix_cells` (`matrixId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_matrix_cells_columnId` ON `matrix_cells` (`columnId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_matrix_cells_documentId` ON `matrix_cells` (`documentId`)")
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_matrix_cells_matrixId_documentId_columnId` ON `matrix_cells` (`matrixId`, `documentId`, `columnId`)",
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_3_4,
+        MIGRATION_4_5,
+        MIGRATION_5_6,
+        MIGRATION_6_7,
+        MIGRATION_7_8,
+        MIGRATION_8_9,
+    )
 }

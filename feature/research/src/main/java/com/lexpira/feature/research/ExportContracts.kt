@@ -88,6 +88,9 @@ import javax.inject.Singleton
 /** Supported research export file formats. */
 enum class ExportFormat(val fileExtension: String, val mimeType: String) {
     MARKDOWN("md", "text/markdown"),
+    OBSIDIAN("md", "text/markdown"),
+    BIBTEX("bib", "application/x-bibtex"),
+    RIS("ris", "application/x-research-info-systems"),
     JSON("json", "application/json"),
 }
 
@@ -166,6 +169,13 @@ interface ResearchExportApi {
     /** Renders [bundle] as a portable Markdown document. */
     fun exportMarkdown(bundle: ResearchExportBundle): String
 
+    /** Renders [bundle] as Markdown using the chosen academic citation style (including Obsidian YAML + wiki-links). */
+    fun exportMarkdownWithStyle(
+        bundle: ResearchExportBundle,
+        bibliographyByDocId: Map<String, com.lexpira.core.document.bibliography.BibliographicMetadata>,
+        citationStyleId: com.lexpira.core.annotation.export.CitationStyleId,
+    ): String = exportMarkdown(bundle)
+
     /** Renders [bundle] as a JSON backup document. */
     fun toJson(bundle: ResearchExportBundle): String
 
@@ -178,8 +188,21 @@ interface ResearchExportApi {
     /** Long-form citation for [ref], optionally including the note body. */
     fun formatCitation(ref: SourceReference, noteBody: String?): String
 
+    /** Long-form citation for [ref] in a specific academic style. */
+    fun formatCitation(
+        ref: SourceReference,
+        noteBody: String?,
+        styleId: com.lexpira.core.annotation.export.CitationStyleId,
+    ): String = com.lexpira.core.annotation.export.AcademicCitationStyles.byId(styleId).format(ref, noteBody)
+
     /** Short citation for [ref] (title + page). */
     fun formatShort(ref: SourceReference): String
+
+    /** Short citation for [ref] in a specific academic style. */
+    fun formatShort(
+        ref: SourceReference,
+        styleId: com.lexpira.core.annotation.export.CitationStyleId,
+    ): String = com.lexpira.core.annotation.export.AcademicCitationStyles.byId(styleId).formatShort(ref)
 }
 
 /**
@@ -209,9 +232,11 @@ object FallbackResearchExportApi : ResearchExportApi {
             appendLine()
             appendLine("### $title")
             val anchor = annotation.anchors.firstOrNull()
-            val document = bundle.documents.firstOrNull { it.documentId == annotation.documentId }
+            val document = annotation.documentId?.let { id ->
+                bundle.documents.firstOrNull { it.documentId == id }
+            }
             if (anchor != null) {
-                appendLine("- Source: ${document?.title ?: annotation.documentId.value}, ${displayPage(anchor.startPageIndex)}")
+                appendLine("- Source: ${document?.title ?: annotation.documentId?.value ?: "Synthesis"}, ${displayPage(anchor.startPageIndex)}")
                 for (quoteLine in anchor.selectedText.lineSequence()) {
                     appendLine("> $quoteLine")
                 }
@@ -350,7 +375,7 @@ object FallbackResearchExportApi : ResearchExportApi {
 
     private fun annotationToJson(annotation: Annotation): Map<String, Any?> = linkedMapOf(
         "id" to annotation.id.value,
-        "documentId" to annotation.documentId.value,
+        "documentId" to annotation.documentId?.value,
         "documentRevision" to annotation.documentRevision.toLong(),
         "type" to annotation.type.name,
         "authorLocalId" to annotation.authorLocalId,
@@ -519,7 +544,7 @@ object FallbackResearchExportApi : ResearchExportApi {
 
     private fun annotationFromJson(map: Map<*, *>, errors: MutableList<String>): Annotation? {
         val id = map.string("id", errors) ?: return null
-        val documentId = map.string("documentId", errors) ?: return null
+        val documentId = map.stringOrNull("documentId")
         val type = map.enum<AnnotationType>("type", errors) ?: return null
         val anchors = (map["anchors"] as? List<*>)
             ?.mapNotNull { it as? Map<*, *> }
@@ -527,7 +552,7 @@ object FallbackResearchExportApi : ResearchExportApi {
             ?: emptyList()
         return Annotation(
             id = AnnotationId(id),
-            documentId = DocumentId(documentId),
+            documentId = documentId?.let(::DocumentId),
             documentRevision = (map.long("documentRevision", errors) ?: 0L).toInt(),
             type = type,
             anchors = anchors,

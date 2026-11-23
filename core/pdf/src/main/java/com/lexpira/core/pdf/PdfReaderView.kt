@@ -12,25 +12,27 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import androidx.pdf.PdfPoint
+import androidx.pdf.content.ExternalLink as AndroidxExternalLink
 import androidx.pdf.selection.model.TextSelection
 import androidx.pdf.view.PdfView
+import com.lexpira.core.common.preferences.ReaderLayoutMode
 import com.lexpira.core.document.MutablePageNavigationController
 import com.lexpira.core.document.PageRect
 import com.lexpira.core.document.ReadingAppearance
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * View host for the AndroidX [PdfView] renderer, with:
- * - appearance rendering via a luminance-based duotone [ColorMatrix] layer filter,
+ * - appearance rendering via a luminance-based duotone, multiplicative tint, or
+ *   luminance-invert + 180-degree hue-preserving [ColorMatrix] layer filter,
+ * - instant press-and-hold "Peek Original" filter bypass,
+ * - single-page, two-page spread (`pagesPerRow = 2`), and cover-first spread layouts,
+ * - horizontal pan locking for zoomed reading,
+ * - real Fit Width / Fit Page / Column-Snap region focusing,
+ * - external link interception via [PdfView.LinkClickListener],
  * - viewport → page navigation reporting,
- * - viewport↔PDF coordinate bridging for the hover-to-word spike,
- * - selection observation for the contextual explanation flow.
- *
- * Appearance limitation (documented in docs/testing/phase-1-results.md): the live
- * viewer applies the duotone matrix to the whole rendered layer, so images on the live
- * page follow the ramp instead of the pixel-level [LuminanceAwareThemeProcessor] image
- * preservation policy. The pixel-level engine is the authoritative implementation and
- * is applied where we control the bitmap pipeline.
+ * - viewport↔PDF coordinate bridging for hover-to-word and overlays.
  */
 class PdfReaderView @JvmOverloads constructor(
     context: Context,
@@ -38,7 +40,30 @@ class PdfReaderView @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
-    private val pdfView = PdfView(context)
+    private var lockHorizontalPanEnabled = false
+    private var lockedScrollX: Int? = null
+    private var allowProgrammaticHorizontalScroll = false
+    private var isMultiTouchActive = false
+
+    private inner class LockablePdfView(ctx: Context) : PdfView(ctx) {
+        override fun scrollTo(x: Int, y: Int) {
+            val targetX = if (
+                lockHorizontalPanEnabled &&
+                !allowProgrammaticHorizontalScroll &&
+                !isMultiTouchActive
+            ) {
+                lockedScrollX ?: scrollX
+            } else {
+                x
+            }
+            super.scrollTo(targetX, y)
+            if (!lockHorizontalPanEnabled || allowProgrammaticHorizontalScroll || isMultiTouchActive) {
+                lockedScrollX = scrollX
+            }
+        }
+    }
+
+    private val pdfView = LockablePdfView(context)
     private var contentLoaded = false
     private var pendingPage: Int? = null
     private var pendingZoom: Float? = null
@@ -47,6 +72,11 @@ class PdfReaderView @JvmOverloads constructor(
     private var boundSession: AndroidxPdfSession? = null
     private var lastFirstVisiblePage = -1
     private var lastVisiblePageCount = 0
+    private var activeLayoutMode: ReaderLayoutMode = ReaderLayoutMode.SINGLE_CONTINUOUS
+    private var gestureState: Int = PdfView.GESTURE_STATE_IDLE
+    private var peekingOriginal: Boolean = false
+    private var lastKnownPageWidthPoints: Float = 612f
+    private var lastKnownPageHeightPoints: Float = 792f
 
     /**
      * Suppresses AndroidX PdfView's native floating ActionMode ("Copy | Select all")
@@ -65,6 +95,12 @@ class PdfReaderView @JvmOverloads constructor(
      * Receives the tapped [PdfPoint] (or null in page gutters); return true if handled.
      */
     var onSingleTapPdf: ((PdfPoint?) -> Boolean)? = null
+
+    /**
+     * Invoked when the user taps an embedded external URI link in the PDF.
+     * Return true to consume the link (e.g. show a confirmation dialog instead of opening directly).
+     */
+    var onExternalLinkClicked: ((String) -> Boolean)? = null
 
     /** Live drag-selection callback (long-press-and-drag or S Pen barrel-button drag). */
     var onRangeSelectionDrag: ((anchorPage: Int, anchorPoint: PointF, focusPage: Int, focusPoint: PointF) -> Unit)? = null
@@ -109,12 +145,30 @@ class PdfReaderView @JvmOverloads constructor(
             val activePage = dominantVisiblePage(pageBounds, pdfView.width, pdfView.height, firstVisiblePage)
             navigation?.onViewportPageChanged(activePage)
             val bounds = pageBounds.get(activePage)
+            if (bounds != null && zoom > 0.01f && bounds.width() > 1f && bounds.height() > 1f) {
+                lastKnownPageWidthPoints = bounds.width() / zoom
+                lastKnownPageHeightPoints = bounds.height() / zoom
+            }
             val fraction = if (bounds != null && bounds.height() > 0f) {
                 (-bounds.top / bounds.height()).coerceIn(0f, 1f)
             } else {
                 0f
             }
             onViewportChanged?.invoke(activePage, fraction, zoom)
+        }
+    }
+
+    private val gestureListener = object : PdfView.OnGestureStateChangedListener {
+        override fun onGestureStateChanged(newState: Int) {
+            gestureState = newState
+            if (newState == PdfView.GESTURE_STATE_IDLE) {
+                if (lockHorizontalPanEnabled) {
+                    lockedScrollX = pdfView.scrollX
+                }
+                if (activeLayoutMode == ReaderLayoutMode.TWO_PAGE_COVER_FIRST) {
+                    syncCoverFirstPagesPerRow(currentPageIndex)
+                }
+            }
         }
     }
 
@@ -165,12 +219,16 @@ class PdfReaderView @JvmOverloads constructor(
         forwardHoverIfNeeded(event)
         return super.dispatchHoverEvent(event)
     }
+
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
         forwardHoverIfNeeded(event)
         if (event.action == android.view.MotionEvent.ACTION_SCROLL && event.metaState and android.view.KeyEvent.META_CTRL_ON != 0) {
             val delta = event.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
             if (delta.isFinite() && delta != 0f) {
-                pdfView.zoom = (pdfView.zoom * kotlin.math.exp(delta.coerceIn(-10f, 10f) * 0.12f)).coerceIn(0.25f, 8f)
+                withProgrammaticHorizontalScroll {
+                    pdfView.zoom = (pdfView.zoom * kotlin.math.exp(delta.coerceIn(-10f, 10f) * 0.12f))
+                        .coerceIn(pdfView.minZoom, pdfView.maxZoom)
+                }
                 return true
             }
         }
@@ -180,12 +238,22 @@ class PdfReaderView @JvmOverloads constructor(
     init {
         pdfView.id = R.id.pdf_reader_content
         addView(pdfView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        pdfView.setLinkClickListener(
+            object : PdfView.LinkClickListener {
+                override fun onLinkClicked(externalLink: AndroidxExternalLink): Boolean {
+                    return onExternalLinkClicked?.invoke(externalLink.uri.toString()) == true
+                }
+            },
+        )
+        pdfView.addOnGestureStateChangedListener(gestureListener)
         pdfView.addOnFirstContentLoadListener(object : PdfView.OnFirstContentLoadListener {
             override fun onFirstContentLoad() {
                 contentLoaded = true
-                pendingPage?.let { pdfView.scrollToPage(it) }
-                pendingZoom?.let { pdfView.zoom = it }
-                pendingPassage?.let { pdfView.scrollToPosition(it) }
+                withProgrammaticHorizontalScroll {
+                    pendingPage?.let { pdfView.scrollToPage(it) }
+                    pendingZoom?.let { pdfView.zoom = it.coerceIn(pdfView.minZoom, pdfView.maxZoom) }
+                    pendingPassage?.let { pdfView.scrollToPosition(it) }
+                }
                 pendingPage = null
                 pendingZoom = null
                 pendingPassage = null
@@ -229,6 +297,7 @@ class PdfReaderView @JvmOverloads constructor(
             scrollToPage(index)
             true
         }
+        applyLayoutModeInternal(activeLayoutMode, currentPageIndex)
     }
 
     fun unbind() {
@@ -238,6 +307,7 @@ class PdfReaderView @JvmOverloads constructor(
         pendingPassage = null
         boundSession = null
         lastAppliedAppearance = null
+        peekingOriginal = false
         lastFirstVisiblePage = -1
         lastVisiblePageCount = 0
         runCatching { pdfView.removeOnViewportChangedListener(viewportListener) }
@@ -257,6 +327,8 @@ class PdfReaderView @JvmOverloads constructor(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        isMultiTouchActive = ev.pointerCount > 1
+
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             isDirectRangeDragging = false
             longPressDragAnchor = null
@@ -328,6 +400,7 @@ class PdfReaderView @JvmOverloads constructor(
 
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> {
+                isMultiTouchActive = false
                 val wasDragging = isDirectRangeDragging
                 activeTouchPointerId = MotionEvent.INVALID_POINTER_ID
                 longPressDragAnchor = null
@@ -350,15 +423,35 @@ class PdfReaderView @JvmOverloads constructor(
     }
 
     fun restoreViewportState(state: android.util.SparseArray<android.os.Parcelable>) {
-        pdfView.restoreHierarchyState(state)
+        withProgrammaticHorizontalScroll {
+            pdfView.restoreHierarchyState(state)
+        }
     }
 
     private var lastAppliedAppearance: ReadingAppearance? = null
 
     /** Applies the reading appearance to the live rendered layer. */
     fun setAppearance(appearance: ReadingAppearance) {
-        if (appearance == lastAppliedAppearance) return
+        if (appearance == lastAppliedAppearance && !peekingOriginal) return
         lastAppliedAppearance = appearance
+        if (!peekingOriginal) {
+            applyEffectiveAppearance(appearance)
+        }
+    }
+
+    /** Temporarily bypasses the reading appearance filter while held ("Peek Original"). */
+    fun setPeekOriginal(peeking: Boolean) {
+        if (peekingOriginal == peeking) return
+        peekingOriginal = peeking
+        val effective = if (peeking) {
+            ReadingAppearance.byId(ReadingAppearance.ID_ORIGINAL)
+        } else {
+            lastAppliedAppearance ?: ReadingAppearance.byId(ReadingAppearance.ID_ORIGINAL)
+        }
+        applyEffectiveAppearance(effective)
+    }
+
+    private fun applyEffectiveAppearance(appearance: ReadingAppearance) {
         val gutterColor = appearance.pageTint ?: 0xFFF2F4F8.toInt()
         setBackgroundColor(gutterColor)
         if (layerType != LAYER_TYPE_NONE) {
@@ -375,19 +468,160 @@ class PdfReaderView @JvmOverloads constructor(
         }
     }
 
-    fun scrollToPage(pageIndex: Int) {
-        if (contentLoaded) pdfView.scrollToPage(pageIndex) else pendingPage = pageIndex
+    // ---- Layout mode, horizontal pan lock, and real fit/column zoom ------------
+
+    fun setLayoutMode(mode: ReaderLayoutMode, pageHint: Int = currentPageIndex) {
+        if (activeLayoutMode == mode) return
+        activeLayoutMode = mode
+        applyLayoutModeInternal(mode, pageHint)
     }
+
+    private fun applyLayoutModeInternal(mode: ReaderLayoutMode, pageHint: Int) {
+        val desiredPagesPerRow = when (mode) {
+            ReaderLayoutMode.SINGLE_CONTINUOUS -> PdfView.SINGLE_PAGE
+            ReaderLayoutMode.TWO_PAGE_SPREAD -> PdfView.TWO_PAGE
+            ReaderLayoutMode.TWO_PAGE_COVER_FIRST -> {
+                val count = boundSession?.pageCount ?: 0
+                if (pageHint <= 0 && count > 1) PdfView.SINGLE_PAGE else PdfView.TWO_PAGE
+            }
+        }
+        if (pdfView.pagesPerRow != desiredPagesPerRow) {
+            withProgrammaticHorizontalScroll {
+                pdfView.pagesPerRow = desiredPagesPerRow
+            }
+        }
+    }
+
+    private fun syncCoverFirstPagesPerRow(pageIndex: Int) {
+        if (activeLayoutMode != ReaderLayoutMode.TWO_PAGE_COVER_FIRST) return
+        if (gestureState != PdfView.GESTURE_STATE_IDLE) return
+        val count = boundSession?.pageCount ?: return
+        if (count <= 1) return
+        val desired = if (pageIndex <= 0) PdfView.SINGLE_PAGE else PdfView.TWO_PAGE
+        if (pdfView.pagesPerRow != desired) {
+            withProgrammaticHorizontalScroll {
+                pdfView.pagesPerRow = desired
+                pdfView.scrollToPage(pageIndex)
+            }
+        }
+    }
+
+    fun setLockHorizontalPan(locked: Boolean) {
+        lockHorizontalPanEnabled = locked
+        lockedScrollX = if (locked) pdfView.scrollX else null
+    }
+
+    fun fitWidth(pageWidthPoints: Float = lastKnownPageWidthPoints) {
+        val targetZoom = computeFitWidthZoom(pageWidthPoints)
+        setZoom(targetZoom)
+    }
+
+    fun fitPage(
+        pageWidthPoints: Float = lastKnownPageWidthPoints,
+        pageHeightPoints: Float = lastKnownPageHeightPoints,
+    ) {
+        val vw = pdfView.width.toFloat()
+        val vh = pdfView.height.toFloat()
+        if (vw <= 0f || vh <= 0f || pageWidthPoints <= 0f || pageHeightPoints <= 0f) {
+            setZoom(1f)
+            return
+        }
+        val zoomW = computeFitWidthZoom(pageWidthPoints)
+        val zoomH = (vh / pageHeightPoints).coerceIn(pdfView.minZoom, pdfView.maxZoom)
+        setZoom(minOf(zoomW, zoomH).coerceIn(pdfView.minZoom, pdfView.maxZoom))
+    }
+
+    /**
+     * Zooms so [region] (in PDF points, e.g. content bounds for Smart Margin Crop or one
+     * column for 2-column Column Snap) fills the viewport width, and scrolls to center it.
+     */
+    fun focusPageRegion(pageIndex: Int, region: PageRect) {
+        val vw = pdfView.width.toFloat()
+        if (vw <= 0f || region.width <= 1f) return
+        val targetZoom = (vw / region.width).coerceIn(pdfView.minZoom, pdfView.maxZoom)
+        withProgrammaticHorizontalScroll {
+            if (contentLoaded) {
+                pdfView.zoom = targetZoom
+                val centerX = (region.left + region.right) / 2f
+                val targetY = (region.top + minOf(region.height * 0.25f, 120f)).coerceIn(region.top, region.bottom)
+                pdfView.scrollToPosition(PdfPoint(pageIndex, centerX, targetY))
+                lockedScrollX = pdfView.scrollX
+            } else {
+                pendingZoom = targetZoom
+                pendingPassage = PdfPoint(pageIndex, (region.left + region.right) / 2f, region.top)
+            }
+        }
+    }
+
+    /** Baseline zoom where the active page (or 2-page spread) fills the viewport width. */
+    fun computeFitWidthZoom(pageWidthPoints: Float = lastKnownPageWidthPoints): Float {
+        val vw = pdfView.width.toFloat()
+        if (vw <= 0f || pageWidthPoints <= 0f) return 1f
+        val contentWidthPts = if (pdfView.pagesPerRow == PdfView.TWO_PAGE) {
+            pageWidthPoints * 2f + pdfView.horizontalPageSpacing.toFloat()
+        } else {
+            pageWidthPoints
+        }
+        return (vw / contentWidthPts.coerceAtLeast(1f)).coerceIn(pdfView.minZoom, pdfView.maxZoom)
+    }
+
+    /** Human-friendly zoom percentage where 100% corresponds to Fit Width. */
+    fun displayZoomPercent(currentZoom: Float = pdfView.zoom): Int {
+        val baseline = computeFitWidthZoom()
+        if (!currentZoom.isFinite() || currentZoom <= 0f) return 100
+        return if (baseline > 0.01f) {
+            ((currentZoom / baseline) * 100f).roundToInt().coerceIn(10, 800)
+        } else {
+            (currentZoom * 100f).roundToInt().coerceIn(10, 800)
+        }
+    }
+
+    private inline fun withProgrammaticHorizontalScroll(block: () -> Unit) {
+        val prev = allowProgrammaticHorizontalScroll
+        allowProgrammaticHorizontalScroll = true
+        try {
+            block()
+        } finally {
+            allowProgrammaticHorizontalScroll = prev
+            if (lockHorizontalPanEnabled) {
+                lockedScrollX = pdfView.scrollX
+            }
+        }
+    }
+
+    fun scrollToPage(pageIndex: Int) {
+        if (activeLayoutMode == ReaderLayoutMode.TWO_PAGE_COVER_FIRST) {
+            applyLayoutModeInternal(activeLayoutMode, pageIndex)
+        }
+        withProgrammaticHorizontalScroll {
+            if (contentLoaded) pdfView.scrollToPage(pageIndex) else pendingPage = pageIndex
+        }
+    }
+
     fun scrollToPassage(pageIndex: Int, x: Float, y: Float) {
+        if (activeLayoutMode == ReaderLayoutMode.TWO_PAGE_COVER_FIRST) {
+            applyLayoutModeInternal(activeLayoutMode, pageIndex)
+        }
         val point = PdfPoint(pageIndex, x, y)
-        if (contentLoaded) pdfView.scrollToPosition(point) else pendingPassage = point
+        withProgrammaticHorizontalScroll {
+            if (contentLoaded) pdfView.scrollToPosition(point) else pendingPassage = point
+        }
     }
 
     fun setZoom(zoom: Float) {
-        if (contentLoaded) pdfView.zoom = zoom else pendingZoom = zoom
+        val clamped = zoom.coerceIn(pdfView.minZoom, pdfView.maxZoom)
+        withProgrammaticHorizontalScroll {
+            if (contentLoaded) pdfView.zoom = clamped else pendingZoom = clamped
+        }
     }
 
     val zoom: Float get() = pdfView.zoom
+
+    val minZoom: Float get() = pdfView.minZoom
+
+    val maxZoom: Float get() = pdfView.maxZoom
+
+    val pagesPerRow: Int get() = pdfView.pagesPerRow
 
     val currentPageIndex: Int get() = navigation?.currentPageIndex?.value ?: pdfView.firstVisiblePage
 
@@ -478,12 +712,18 @@ class PdfReaderView @JvmOverloads constructor(
 }
 
 /**
- * Luminance-based duotone mapping for the live viewer layer: pixel luminance maps onto
- * the ramp from the preset's content color to its page tint. This is a true color
- * transform of the rendered output (not a translucent overlay); see the class doc of
- * [PdfReaderView] for the documented difference from the pixel-level engine.
+ * Computes the live hardware-layer [ColorMatrix] for a [ReadingAppearance]:
+ * - `ID_ORIGINAL` -> `null` (passthrough, zero filter overhead)
+ * - `preserveHue && isDark` -> Luminance Inversion + 180-degree Hue-Preserve matrix mapped
+ *   linearly into `[pageTint, darkContentColor]`, keeping charts/photos in their natural hues.
+ * - `DarkContentMode.KEEP` with `pageTint` (e.g. `ID_SAGE_GREEN`) -> multiplicative paper tint
+ *   `diag(tR, tG, tB)` preserving black text and colored figures while tinting white paper.
+ * - `RECOLOR` / `INVERT` -> luminance duotone ramp between `darkContentColor` and `pageTint`.
  */
-internal fun ReadingAppearance.toColorMatrix(): ColorMatrix? {
+internal fun ReadingAppearance.toColorMatrix(): ColorMatrix? =
+    toColorMatrixValues()?.let { ColorMatrix(it) }
+
+internal fun ReadingAppearance.toColorMatrixValues(): FloatArray? {
     if (id == ReadingAppearance.ID_ORIGINAL) return null
 
     val t = pageTint ?: return null
@@ -496,6 +736,32 @@ internal fun ReadingAppearance.toColorMatrix(): ColorMatrix? {
     val dG = ((d shr 8) and 0xFF) / 255f
     val dB = (d and 0xFF) / 255f
 
+    if (preserveHue && isDark) {
+        // Base hue-preserving luminance invert: out_c = 1 - 2*L + in_c
+        // Composed with tint/content range: final_c = t_c + (d_c - t_c) * out_c
+        val wR = 0.299f
+        val wG = 0.587f
+        val wB = 0.114f
+        val sR = dR - tR
+        val sG = dG - tG
+        val sB = dB - tB
+        return floatArrayOf(
+            sR * (1f - 2f * wR), sR * (-2f * wG), sR * (-2f * wB), 0f, 255f * (tR + sR),
+            sG * (-2f * wR), sG * (1f - 2f * wG), sG * (-2f * wB), 0f, 255f * (tG + sG),
+            sB * (-2f * wR), sB * (-2f * wG), sB * (1f - 2f * wB), 0f, 255f * (tB + sB),
+            0f, 0f, 0f, 1f, 0f,
+        )
+    }
+
+    if (darkContentMode == ReadingAppearance.DarkContentMode.KEEP) {
+        return floatArrayOf(
+            tR, 0f, 0f, 0f, 0f,
+            0f, tG, 0f, 0f, 0f,
+            0f, 0f, tB, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+    }
+
     // Luminance-to-ramp: out_c = d_c + (t_c - d_c) * L. The preset's content/tint
     // colors encode dark-mode inversion (e.g. OLED: white page -> black).
     fun row(delta: Float, offset: Float): FloatArray = floatArrayOf(
@@ -506,12 +772,10 @@ internal fun ReadingAppearance.toColorMatrix(): ColorMatrix? {
         255f * offset,
     )
 
-    return ColorMatrix(
-        floatArrayOf(
-            *row(tR - dR, dR),
-            *row(tG - dG, dG),
-            *row(tB - dB, dB),
-            0f, 0f, 0f, 1f, 0f,
-        )
+    return floatArrayOf(
+        *row(tR - dR, dR),
+        *row(tG - dG, dG),
+        *row(tB - dB, dB),
+        0f, 0f, 0f, 1f, 0f,
     )
 }

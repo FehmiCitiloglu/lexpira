@@ -1,5 +1,6 @@
 package com.lexpira
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -11,6 +12,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.lexpira.core.common.preferences.AppLanguage
+import com.lexpira.core.common.preferences.AppThemeMode
 import com.lexpira.core.designsystem.LexpiraTheme
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.feature.aisettings.AiSettingsScreen
@@ -33,6 +35,9 @@ object Routes {
     const val LEARNING_SETTINGS = "learning_settings"
     const val ABOUT = "about"
     const val NOTE_EDITOR = "note_editor/{annotationId}"
+    const val NEW_SYNTHESIS_NOTE = "note_editor_new_synthesis"
+    const val SYNTHESIS_MATRIX = "synthesis_matrix"
+    const val KNOWLEDGE_GRAPH = "knowledge_graph"
 
     fun reader(documentId: String, page: Int? = null, captureId: String? = null): String =
         "reader/$documentId?page=${page ?: -1}&captureId=${android.net.Uri.encode(captureId.orEmpty())}"
@@ -51,8 +56,14 @@ fun LexpiraApp(
     intentErrorMessage: String? = null,
     onDismissIntentError: () -> Unit = {},
     appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
 ) {
-    LexpiraTheme(appLanguage = appLanguage) {
+    val isDarkTheme = when (appThemeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+    LexpiraTheme(darkTheme = isDarkTheme, appLanguage = appLanguage) {
         val navController = rememberNavController()
         val strings = LocalAppStrings.current
 
@@ -207,6 +218,15 @@ fun LexpiraApp(
                     onEditNote = { annotationId ->
                         navController.navigate("note_editor/$annotationId")
                     },
+                    onCreateSynthesisNote = {
+                        navController.navigate(Routes.NEW_SYNTHESIS_NOTE)
+                    },
+                    onOpenMatrix = {
+                        navController.navigate(Routes.SYNTHESIS_MATRIX)
+                    },
+                    onOpenGraph = {
+                        navController.navigate(Routes.KNOWLEDGE_GRAPH)
+                    },
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -220,7 +240,44 @@ fun LexpiraApp(
                     documentId = "",
                     pageIndex = 0,
                     initialQuote = "",
+                    onNavigateToSource = { docId, page ->
+                        navController.navigate(Routes.reader(docId, page))
+                    },
                     onDone = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.NEW_SYNTHESIS_NOTE) {
+                com.lexpira.feature.research.NoteEditorScreen(
+                    annotationId = null,
+                    documentId = "",
+                    pageIndex = 0,
+                    initialQuote = "",
+                    onNavigateToSource = { docId, page ->
+                        navController.navigate(Routes.reader(docId, page))
+                    },
+                    onDone = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.SYNTHESIS_MATRIX) {
+                com.lexpira.feature.research.matrix.SynthesisMatrixScreen(
+                    onBack = { navController.popBackStack() },
+                    onNavigateToDocument = { docId ->
+                        navController.navigate(Routes.reader(docId))
+                    },
+                    onOpenAnnotation = { annId ->
+                        navController.navigate("note_editor/$annId")
+                    },
+                )
+            }
+            composable(Routes.KNOWLEDGE_GRAPH) {
+                com.lexpira.feature.research.graph.KnowledgeGraphScreen(
+                    onBack = { navController.popBackStack() },
+                    onEditNote = { annId ->
+                        navController.navigate("note_editor/$annId")
+                    },
+                    onNavigateToSource = { docId, page ->
+                        navController.navigate(Routes.reader(docId, page))
+                    },
                 )
             }
         }

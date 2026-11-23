@@ -10,11 +10,18 @@ import com.lexpira.core.database.dao.CategoryDao
 import com.lexpira.core.database.dao.CollectionDao
 import com.lexpira.core.database.dao.CommentDao
 import com.lexpira.core.database.dao.DocumentAnchorDao
+import com.lexpira.core.database.dao.DocumentBookmarkDao
 import com.lexpira.core.database.dao.DocumentDao
+import com.lexpira.core.database.dao.DocumentMetadataDao
+import com.lexpira.core.database.dao.DocumentTocCacheDao
+import com.lexpira.core.database.dao.FigureExcerptDao
 import com.lexpira.core.database.dao.InkStrokeDao
+import com.lexpira.core.database.dao.LibraryShelfDao
 import com.lexpira.core.database.dao.ReadingPositionDao
+import com.lexpira.core.database.dao.ReadingSessionDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
+import com.lexpira.core.database.dao.SynthesisMatrixDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.dao.CardSchedulingStateDao
 import com.lexpira.core.database.dao.CardTemplateDao
@@ -49,11 +56,21 @@ import com.lexpira.core.database.entity.CollectionItemEntity
 import com.lexpira.core.database.entity.CommentEntity
 import com.lexpira.core.database.entity.CommentThreadEntity
 import com.lexpira.core.database.entity.DocumentAnchorEntity
+import com.lexpira.core.database.entity.DocumentBookmarkEntity
 import com.lexpira.core.database.entity.DocumentEntity
+import com.lexpira.core.database.entity.DocumentMetadataEntity
+import com.lexpira.core.database.entity.DocumentTocCacheEntity
+import com.lexpira.core.database.entity.FigureExcerptEntity
 import com.lexpira.core.database.entity.InkStrokeEntity
+import com.lexpira.core.database.entity.LibraryShelfEntity
+import com.lexpira.core.database.entity.MatrixCellEntity
+import com.lexpira.core.database.entity.MatrixColumnEntity
 import com.lexpira.core.database.entity.NoteCategoryEntity
 import com.lexpira.core.database.entity.ReadingPositionEntity
+import com.lexpira.core.database.entity.ReadingSessionEntity
 import com.lexpira.core.database.entity.ResearchFtsEntity
+import com.lexpira.core.database.entity.ShelfDocumentEntity
+import com.lexpira.core.database.entity.SynthesisMatrixEntity
 import com.lexpira.core.database.entity.TagEntity
 import com.lexpira.core.database.entity.TextAnchorEntity
 import com.lexpira.core.database.entity.VocabularyCaptureEntity
@@ -99,8 +116,18 @@ import com.lexpira.core.database.entity.WordLookupHistoryEntity
         StudySessionEntity::class,
         PracticeAttemptEntity::class,
         LearningSettingsEntity::class,
+        DocumentBookmarkEntity::class,
+        DocumentTocCacheEntity::class,
+        ReadingSessionEntity::class,
+        DocumentMetadataEntity::class,
+        LibraryShelfEntity::class,
+        ShelfDocumentEntity::class,
+        FigureExcerptEntity::class,
+        SynthesisMatrixEntity::class,
+        MatrixColumnEntity::class,
+        MatrixCellEntity::class,
     ],
-    version = 6,
+    version = 9,
     exportSchema = true,
 )
 abstract class LexpiraDatabase : RoomDatabase() {
@@ -130,6 +157,13 @@ abstract class LexpiraDatabase : RoomDatabase() {
     abstract fun studySessionDao(): StudySessionDao
     abstract fun practiceAttemptDao(): PracticeAttemptDao
     abstract fun learningSettingsDao(): LearningSettingsDao
+    abstract fun documentBookmarkDao(): DocumentBookmarkDao
+    abstract fun documentTocCacheDao(): DocumentTocCacheDao
+    abstract fun readingSessionDao(): ReadingSessionDao
+    abstract fun documentMetadataDao(): DocumentMetadataDao
+    abstract fun libraryShelfDao(): LibraryShelfDao
+    abstract fun figureExcerptDao(): FigureExcerptDao
+    abstract fun synthesisMatrixDao(): SynthesisMatrixDao
 
     companion object {
         const val NAME = "lexpira.db"

@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -43,6 +45,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.lexpira.core.annotation.export.AcademicCitationStyles
+import com.lexpira.core.annotation.export.CitationStyleId
 import com.lexpira.core.designsystem.LocalAppStrings
 
 /**
@@ -56,13 +60,15 @@ import com.lexpira.core.designsystem.LocalAppStrings
  * JSON text and surfaces the [RestoreReport] errors. No credentials ever pass
  * through this dialog.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ResearchExportDialog(
     exportState: ResearchNotebookViewModel.ExportState,
     restoreReport: RestoreReport?,
-    onPrepareExport: (ExportFormat, Boolean) -> Unit,
-    onWriteToUri: (Uri, ExportFormat, Boolean) -> Unit,
+    selectedCitationStyle: CitationStyleId = CitationStyleId.APA7,
+    onSelectCitationStyle: (CitationStyleId) -> Unit = {},
+    onPrepareExport: (ExportFormat, Boolean, CitationStyleId) -> Unit,
+    onWriteToUri: (Uri, ExportFormat, Boolean, CitationStyleId) -> Unit,
     onImportFromUri: (Uri) -> Unit,
     onClearRestoreReport: () -> Unit,
     onDismiss: () -> Unit,
@@ -77,7 +83,7 @@ fun ResearchExportDialog(
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
-    ) { uri -> uri?.let { onWriteToUri(it, format, includeHighlights) } }
+    ) { uri -> uri?.let { onWriteToUri(it, format, includeHighlights, selectedCitationStyle) } }
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -105,17 +111,51 @@ fun ResearchExportDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(strings.research.formatLabel, style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     FilterChip(
                         selected = format == ExportFormat.MARKDOWN,
                         onClick = { formatName = ExportFormat.MARKDOWN.name },
                         label = { Text(strings.research.formatMarkdown) },
                     )
                     FilterChip(
+                        selected = format == ExportFormat.OBSIDIAN,
+                        onClick = { formatName = ExportFormat.OBSIDIAN.name },
+                        label = { Text(strings.research.formatObsidianMarkdown) },
+                    )
+                    FilterChip(
+                        selected = format == ExportFormat.BIBTEX,
+                        onClick = { formatName = ExportFormat.BIBTEX.name },
+                        label = { Text(strings.research.formatBibTex) },
+                    )
+                    FilterChip(
+                        selected = format == ExportFormat.RIS,
+                        onClick = { formatName = ExportFormat.RIS.name },
+                        label = { Text(strings.research.formatRis) },
+                    )
+                    FilterChip(
                         selected = format == ExportFormat.JSON,
                         onClick = { formatName = ExportFormat.JSON.name },
                         label = { Text(strings.research.formatJsonBackup) },
                     )
+                }
+
+                if (format == ExportFormat.MARKDOWN) {
+                    Text(strings.research.citationStylePickerLabel, style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AcademicCitationStyles.all.forEach { style ->
+                            FilterChip(
+                                selected = selectedCitationStyle == style,
+                                onClick = { onSelectCitationStyle(style) },
+                                label = { Text(style.label) },
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -137,7 +177,7 @@ fun ResearchExportDialog(
                 Button(
                     onClick = {
                         pendingDestination = Destination.SHARE
-                        onPrepareExport(format, includeHighlights)
+                        onPrepareExport(format, includeHighlights, selectedCitationStyle)
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -148,7 +188,7 @@ fun ResearchExportDialog(
                 OutlinedButton(
                     onClick = {
                         pendingDestination = Destination.SAVE
-                        onPrepareExport(format, includeHighlights)
+                        onPrepareExport(format, includeHighlights, selectedCitationStyle)
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {

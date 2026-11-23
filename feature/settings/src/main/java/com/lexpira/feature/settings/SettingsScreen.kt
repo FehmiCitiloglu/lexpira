@@ -25,12 +25,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -38,12 +42,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lexpira.core.common.audio.OfflineSpeechEngine
+import com.lexpira.core.common.audio.SpeechStatus
 import com.lexpira.core.common.preferences.AppLanguage
+import com.lexpira.core.common.preferences.AppThemeMode
 import com.lexpira.core.designsystem.LocalAppStrings
+import kotlin.math.roundToInt
 
 /**
- * Settings: reading appearance defaults, document storage, privacy controls and
- * the stylus diagnostics entry point. Every control changes real persisted state.
+ * Settings: language, app theme, reading appearance defaults, automatic night PDF theme,
+ * unified offline speech settings, document storage, privacy controls, and stylus diagnostics.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -55,7 +63,18 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val prefs by viewModel.preferences.collectAsState()
+    val speechStatus by viewModel.speechStatus.collectAsState()
     val strings = LocalAppStrings.current
+
+    var speechRateSlider by remember(prefs.ttsSpeechRate) {
+        mutableFloatStateOf(prefs.ttsSpeechRate)
+    }
+    val enVoices = remember(speechStatus) {
+        if (speechStatus == SpeechStatus.READY) viewModel.availableOfflineVoices("en") else emptyList()
+    }
+    val trVoices = remember(speechStatus) {
+        if (speechStatus == SpeechStatus.READY) viewModel.availableOfflineVoices("tr") else emptyList()
+    }
 
     Scaffold(
         topBar = {
@@ -94,6 +113,28 @@ fun SettingsScreen(
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            SectionTitle(strings.settings.appThemeSection)
+            Text(strings.settings.appThemeSubtitle, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AppThemeMode.entries.forEach { mode ->
+                    val label = when (mode) {
+                        AppThemeMode.SYSTEM -> strings.settings.appThemeSystem
+                        AppThemeMode.LIGHT -> strings.settings.appThemeLight
+                        AppThemeMode.DARK -> strings.settings.appThemeDark
+                    }
+                    FilterChip(
+                        selected = prefs.appThemeMode == mode,
+                        onClick = { viewModel.setAppThemeMode(mode) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
             SectionTitle(strings.settings.readingAppearanceSection)
             Text(
                 strings.settings.readingAppearanceHint,
@@ -120,6 +161,101 @@ fun SettingsScreen(
                         Text(
                             strings.appearanceName(appearance.id, appearance.displayName),
                             style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(strings.settings.autoNightPdfTitle, style = MaterialTheme.typography.bodyLarge)
+            Text(strings.settings.autoNightPdfSubtitle, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilterChip(
+                    selected = prefs.autoNightAppearanceId == null,
+                    onClick = { viewModel.setAutoNightAppearance(null) },
+                    label = { Text(strings.settings.autoNightPdfOff) },
+                )
+                SettingsViewModel.DARK_APPEARANCES.forEach { preset ->
+                    FilterChip(
+                        selected = prefs.autoNightAppearanceId == preset.id,
+                        onClick = { viewModel.setAutoNightAppearance(preset.id) },
+                        label = { Text(strings.appearanceName(preset.id, preset.displayName)) },
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            SectionTitle(strings.settings.speechSection)
+            Text(strings.settings.speechSubtitle, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                strings.settings.speechRateLabel(String.format(strings.locale, "%.2f", speechRateSlider)),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Slider(
+                value = speechRateSlider,
+                onValueChange = { raw ->
+                    speechRateSlider = ((raw * 20f).roundToInt() / 20f)
+                        .coerceIn(OfflineSpeechEngine.MIN_SPEECH_RATE, OfflineSpeechEngine.MAX_SPEECH_RATE)
+                },
+                onValueChangeFinished = { viewModel.setTtsSpeechRate(speechRateSlider) },
+                valueRange = OfflineSpeechEngine.MIN_SPEECH_RATE..OfflineSpeechEngine.MAX_SPEECH_RATE,
+            )
+            Text(strings.settings.speechVoiceEnLabel, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(4.dp))
+            if (enVoices.isEmpty()) {
+                Text(
+                    strings.settings.speechNoOfflineVoices,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected = prefs.ttsPreferredVoiceEn == null,
+                        onClick = { viewModel.setTtsPreferredVoice("en", null) },
+                        label = { Text(strings.settings.speechVoiceSystemDefault) },
+                    )
+                    enVoices.take(8).forEach { voice ->
+                        FilterChip(
+                            selected = prefs.ttsPreferredVoiceEn == voice.id,
+                            onClick = { viewModel.setTtsPreferredVoice("en", voice.id) },
+                            label = { Text(voice.displayName) },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(strings.settings.speechVoiceTrLabel, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(4.dp))
+            if (trVoices.isEmpty()) {
+                Text(
+                    strings.settings.speechNoOfflineVoices,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected = prefs.ttsPreferredVoiceTr == null,
+                        onClick = { viewModel.setTtsPreferredVoice("tr", null) },
+                        label = { Text(strings.settings.speechVoiceSystemDefault) },
+                    )
+                    trVoices.take(8).forEach { voice ->
+                        FilterChip(
+                            selected = prefs.ttsPreferredVoiceTr == voice.id,
+                            onClick = { viewModel.setTtsPreferredVoice("tr", voice.id) },
+                            label = { Text(voice.displayName) },
                         )
                     }
                 }

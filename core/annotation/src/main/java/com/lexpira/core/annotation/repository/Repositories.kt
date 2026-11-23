@@ -159,6 +159,9 @@ interface ResearchLinkRepository {
 
     /** When a target is deleted, its relations are kept but flagged dangling. */
     suspend fun danglingFor(refType: RefType, refId: String): List<AnnotationRelation>
+
+    /** Returns every stored relationship for knowledge graph visualization and synchronization. */
+    suspend fun allRelations(): List<AnnotationRelation> = emptyList()
 }
 
 /** Cross-document research notebook queries. */

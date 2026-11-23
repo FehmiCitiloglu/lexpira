@@ -76,7 +76,7 @@ import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.dictionary.domain.AcademicDomain
 import com.lexpira.core.dictionary.domain.VocabularyCapture
 import com.lexpira.core.learning.audio.AndroidPronunciationService
-import com.lexpira.core.learning.audio.SpeechOutcome
+import com.lexpira.core.common.audio.SpeechOutcome
 import com.lexpira.core.learning.domain.DeckSummary
 import com.lexpira.core.learning.domain.LearningDeck
 import com.lexpira.core.learning.domain.LearningNote

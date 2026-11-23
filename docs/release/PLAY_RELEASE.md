@@ -1,4 +1,4 @@
-# Release preparation — 0.5.0-beta3
+# Release preparation — 0.5.0-beta4
 
 This is a preparation packet, not a Play submission or legal clearance.
 Device acceptance is intentionally left to the project owner after Phase 5.
@@ -43,7 +43,7 @@ than blanket keep-all or blanket missing-class suppression.
 
 ## Play metadata draft
 
-Application id: `com.tomevo.app`. Version code: `7`. Version: `0.5.0-beta3`.
+Application id: `com.tomevo.app`. Version code: `8`. Version: `0.5.0-beta4`.
 Target SDK: 36; compile SDK: 37; minimum SDK: 28. Target 36 matches the
 [current Play target requirement](https://support.google.com/googleplay/android-developer/answer/11926878).
 The target is pinned deliberately; upgrade-to-latest tooling/SDK lint warnings are
@@ -91,6 +91,22 @@ Turkish description note & draft highlights:
 
 - Arayüz artık hem **İngilizce** hem **Türkçe** olarak kullanılabilir (Ayarlar → Dil üzerinden Sistem varsayılanı, English veya Türkçe).
 - Mağaza açıklamasında bulut/harici AI özelliklerinin isteğe bağlı olduğu ve kullanıcı anahtarı (BYOK) gerektirdiği açıkça belirtilmeli; sözlük veri setinin varsayılan olarak gömülü olmadığı veya her tablette AICore bulunmadığı net yazılmalıdır.
+
+### Release notes ("What's new") — 0.5.0-beta4
+
+English (`en-US`):
+
+> • Reader 2.0: TOC/bookmarks/thumbnails drawer, 2-page spread, column snap, hue-preserving dark mode, reading ruler & offline Read-Aloud TTS
+> • Library & Citations: Shelves, table view, focus timer, DOI/arXiv lookup, BibTeX/RIS, APA/IEEE/Obsidian citations & Citation/Figure Peek
+> • Workspace & Research 2.0: PDF + live Note Editor, synthesis notes, figure excerpts, Synthesis Matrix, Knowledge Graph & offline LaTeX
+> • S Pen ink handoff, palm rejection & hover translation improvements
+
+Turkish (`tr-TR`):
+
+> • Okuyucu 2.0: İçindekiler/yer imi çekmecesi, çift sayfa düzeni, sütun odaklama, renk korumalı karanlık mod ve çevrimdışı sesli okuma (TTS)
+> • Kütüphane & Atıf: Raflar, tablo görünümü, odak sayacı, DOI/arXiv künye, BibTeX/RIS, APA/IEEE/Obsidian atıfları ve şekil/atıf önizleme
+> • Araştırma 2.0: PDF + canlı Not Editörü, sentez notları, şekil kırpma, Sentez Matrisi, Bilgi Grafiği ve çevrimdışı LaTeX/Markdown
+> • S Pen çizim akıcılığı, avuç içi reddi ve hover çeviri iyileştirmeleri
 
 ### Release notes ("What's new") — 0.5.0-beta3
 

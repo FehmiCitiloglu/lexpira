@@ -49,7 +49,8 @@ data class BackupDocument(
 @Serializable
 data class BackupAnnotation(
     val annotationId: String,
-    val documentId: String,
+    /** Null for standalone synthesis notes. */
+    val documentId: String? = null,
     val documentRevision: Int = 0,
     val type: String,
     val authorLocalId: String = "local-user",

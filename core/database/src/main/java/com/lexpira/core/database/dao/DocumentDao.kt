@@ -46,6 +46,9 @@ interface DocumentDao {
     @Query("UPDATE documents SET lastOpenedAt = :timestamp WHERE documentId = :documentId")
     suspend fun touchOpened(documentId: String, timestamp: Long)
 
+    @Query("UPDATE documents SET title = :title WHERE documentId = :documentId")
+    suspend fun rename(documentId: String, title: String)
+
     @Query("UPDATE documents SET appearanceOverrideId = :appearanceId WHERE documentId = :documentId")
     suspend fun setAppearanceOverride(documentId: String, appearanceId: String?)
 

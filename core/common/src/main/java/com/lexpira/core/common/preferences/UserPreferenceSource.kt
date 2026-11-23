@@ -13,6 +13,26 @@ interface UserPreferenceSource {
 
     suspend fun setAppLanguage(language: AppLanguage) {}
 
+    suspend fun setAppThemeMode(mode: AppThemeMode) {}
+
+    suspend fun setAutoNightAppearanceId(appearanceId: String?) {}
+
+    suspend fun setReaderLayoutMode(mode: ReaderLayoutMode) {}
+
+    suspend fun setLockHorizontalPan(locked: Boolean) {}
+
+    suspend fun setReadingRulerEnabled(enabled: Boolean) {}
+
+    suspend fun setReadingRulerHeightDp(heightDp: Float) {}
+
+    suspend fun setReadingRulerDimAlpha(alpha: Float) {}
+
+    suspend fun setReadingRulerFollowHover(follow: Boolean) {}
+
+    suspend fun setTtsSpeechRate(rate: Float) {}
+
+    suspend fun setTtsPreferredVoice(languageTag: String, voiceId: String?) {}
+
     suspend fun setTranslationTargetLanguage(languageCode: String?) {
         val clean = languageCode?.trim()?.takeIf { it.isNotEmpty() }
         updateAi { it.copy(translationTargetLanguage = clean) }

@@ -53,6 +53,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
+            <!-- Deep links from Obsidian / Logseq / Markdown exports: tomevo://doc/{id}#page={p} -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tomevo" android:host="doc" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

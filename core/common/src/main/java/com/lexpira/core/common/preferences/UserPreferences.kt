@@ -26,6 +26,20 @@ enum class AppLanguage {
         }
 }
 
+/** Application chrome light/dark theme mode (independent of per-document reading appearance). */
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+}
+
+/** Reader page flow / spread layout mode. */
+enum class ReaderLayoutMode {
+    SINGLE_CONTINUOUS,
+    TWO_PAGE_SPREAD,
+    TWO_PAGE_COVER_FIRST,
+}
+
 data class UserPreferences(
     val globalAppearanceId: String = "original",
     val librarySort: LibrarySort = LibrarySort.RECENTLY_OPENED,
@@ -33,6 +47,21 @@ data class UserPreferences(
     val copyImportedDocuments: Boolean = true,
     val ai: AiPreferences = AiPreferences(),
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    /**
+     * When non-null and system/app theme is dark, documents without a per-document
+     * appearance override automatically render with this dark reading appearance.
+     */
+    val autoNightAppearanceId: String? = null,
+    val readerLayoutMode: ReaderLayoutMode = ReaderLayoutMode.SINGLE_CONTINUOUS,
+    val lockHorizontalPan: Boolean = false,
+    val readingRulerEnabled: Boolean = false,
+    val readingRulerHeightDp: Float = 72f,
+    val readingRulerDimAlpha: Float = 0.35f,
+    val readingRulerFollowHover: Boolean = true,
+    val ttsSpeechRate: Float = 1.0f,
+    val ttsPreferredVoiceEn: String? = null,
+    val ttsPreferredVoiceTr: String? = null,
 )
 
 enum class LibrarySort {

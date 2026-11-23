@@ -37,9 +37,11 @@ class ResearchIndexer(
     }
 
     suspend fun rowFor(annotation: Annotation, tags: List<Tag>): ResearchFtsEntity {
-        val documentTitle = runCatching {
-            documentDao.getById(annotation.documentId.value)?.title
-        }.getOrNull() ?: ""
+        val documentTitle = annotation.documentId?.let { docId ->
+            runCatching {
+                documentDao.getById(docId.value)?.title
+            }.getOrNull()
+        } ?: ""
         val commentBodies = runCatching {
             commentDao?.threadsWithCommentsForAnnotation(annotation.id.value)
                 .orEmpty()

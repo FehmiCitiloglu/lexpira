@@ -21,13 +21,17 @@ import com.lexpira.core.document.DocumentMetadataReader
 import com.lexpira.core.document.DocumentSession
 import com.lexpira.core.document.DocumentSource
 import com.lexpira.core.document.DocumentTechnicalMetadata
+import com.lexpira.core.document.ExternalLink
+import com.lexpira.core.document.GotoLink
 import com.lexpira.core.document.LinearPageGeometryMapper
 import com.lexpira.core.document.MutablePageNavigationController
 import com.lexpira.core.document.OpenDocumentRequest
 import com.lexpira.core.document.PageGeometryMapper
+import com.lexpira.core.document.PageLinks
 import com.lexpira.core.document.PageNavigationController
 import com.lexpira.core.document.PageRect
 import com.lexpira.core.document.PageSize
+import com.lexpira.core.document.PageTextBlock
 import com.lexpira.core.document.SearchHit
 import com.lexpira.core.document.TextSelectionProvider
 import com.lexpira.core.document.WordHit
@@ -125,6 +129,118 @@ class AndroidxPdfSession internal constructor(
     override fun textSelection(): TextSelectionProvider = textProvider
 
     override fun navigation(): PageNavigationController = navigationController
+
+    override suspend fun pageLinks(pageIndex: Int): AppResult<PageLinks> {
+        if (closedFlag || pageIndex !in 0 until pageCount) return AppResult.Ok(PageLinks())
+        return try {
+            val raw = pdfDocument.getPageLinks(pageIndex)
+            val gotoLinks = raw.gotoLinks.map { link ->
+                GotoLink(
+                    bounds = link.bounds.map { r -> PageRect(r.left, r.top, r.right, r.bottom) },
+                    destinationPage = link.destination.pageNumber,
+                    destinationX = link.destination.xCoordinate,
+                    destinationY = link.destination.yCoordinate,
+                    zoom = link.destination.zoom,
+                )
+            }
+            val externalLinks = raw.externalLinks.map { link ->
+                ExternalLink(
+                    bounds = link.bounds.map { r -> PageRect(r.left, r.top, r.right, r.bottom) },
+                    uri = link.uri.toString(),
+                )
+            }
+            AppResult.Ok(PageLinks(gotoLinks = gotoLinks, externalLinks = externalLinks))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppResult.Err(AppError.Unknown("Failed to read page links: ${e.message}", e))
+        }
+    }
+
+    override suspend fun pageTextBlocks(pageIndex: Int): AppResult<List<PageTextBlock>> {
+        if (closedFlag || pageIndex !in 0 until pageCount) return AppResult.Ok(emptyList())
+        return try {
+            val content = pdfDocument.getPageContent(pageIndex) ?: return AppResult.Ok(emptyList())
+            val blocks = content.textContents.mapNotNull { item ->
+                val bounds = item.bounds.map { r -> PageRect(r.left, r.top, r.right, r.bottom) }
+                if (item.text.isEmpty() && bounds.isEmpty()) null
+                else PageTextBlock(text = item.text, bounds = bounds)
+            }
+            AppResult.Ok(blocks)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppResult.Err(AppError.Unknown("Failed to read page text blocks: ${e.message}", e))
+        }
+    }
+
+    /** Renders a high-DPI unfiltered bitmap of [pageIndex] for rotated/original inspection. */
+    suspend fun renderPageBitmap(
+        pageIndex: Int,
+        maxDimensionPx: Int = 2200,
+    ): android.graphics.Bitmap? {
+        if (closedFlag || pageIndex !in 0 until pageCount) return null
+        return try {
+            val size = pageSizePoints(pageIndex)
+            val longest = maxOf(size.widthPoints, size.heightPoints, 1f)
+            val scale = (maxDimensionPx / longest).coerceIn(0.5f, 4f)
+            val w = maxOf(1, (size.widthPoints * scale).toInt())
+            val h = maxOf(1, (size.heightPoints * scale).toInt())
+            pdfDocument.getPageBitmapSource(pageIndex).use { src ->
+                src.getBitmap(android.util.Size(w, h), null)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Renders an unfiltered, original-color cropped bitmap of [regionPoints] (in PDF points)
+     * on [pageIndex] for Citation & Figure Peek previews.
+     */
+    suspend fun renderRegionBitmap(
+        pageIndex: Int,
+        regionPoints: PageRect,
+        maxDimensionPx: Int = 1400,
+    ): android.graphics.Bitmap? {
+        if (closedFlag || pageIndex !in 0 until pageCount) return null
+        return try {
+            val size = pageSizePoints(pageIndex)
+            if (size.widthPoints <= 1f || size.heightPoints <= 1f) return null
+            val leftPt = regionPoints.left.coerceIn(0f, size.widthPoints)
+            val topPt = regionPoints.top.coerceIn(0f, size.heightPoints)
+            val rightPt = regionPoints.right.coerceIn(leftPt + 1f, size.widthPoints)
+            val bottomPt = regionPoints.bottom.coerceIn(topPt + 1f, size.heightPoints)
+            val cropWidthPt = (rightPt - leftPt).coerceAtLeast(1f)
+            val cropHeightPt = (bottomPt - topPt).coerceAtLeast(1f)
+
+            val scale = minOf(
+                maxDimensionPx / maxOf(cropWidthPt, cropHeightPt),
+                3.0f,
+                4096f / maxOf(size.widthPoints, size.heightPoints),
+            ).coerceAtLeast(0.5f)
+
+            val fullW = maxOf(1, (size.widthPoints * scale).toInt())
+            val fullH = maxOf(1, (size.heightPoints * scale).toInt())
+            val tileLeft = (leftPt * scale).toInt().coerceIn(0, fullW - 1)
+            val tileTop = (topPt * scale).toInt().coerceIn(0, fullH - 1)
+            val tileRight = (rightPt * scale).toInt().coerceIn(tileLeft + 1, fullW)
+            val tileBottom = (bottomPt * scale).toInt().coerceIn(tileTop + 1, fullH)
+
+            pdfDocument.getPageBitmapSource(pageIndex).use { src ->
+                src.getBitmap(
+                    android.util.Size(fullW, fullH),
+                    android.graphics.Rect(tileLeft, tileTop, tileRight, tileBottom),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /** Mutable view of the same navigation state; the reader view reports changes here. */
     fun mutableNavigation(): MutablePageNavigationController = navigationController
@@ -412,13 +528,34 @@ class AndroidxPdfMetadataReader @Inject constructor(
         val uri = source.toUri()
         val loader = SandboxedPdfLoader(context.applicationContext, Dispatchers.IO)
         return try {
+            val catalogMetadata = withContext(Dispatchers.IO) {
+                if (localFile != null && localFile.exists()) {
+                    PdfCatalogParser.parse(localFile).metadata
+                } else {
+                    PdfCatalogParser.parse(context, source).metadata
+                }
+            }
             val document = loader.openDocument(uri, null)
             try {
+                val pagesToRead = minOf(2, document.pageCount)
+                val firstPagesText = ArrayList<String>(pagesToRead)
+                for (p in 0 until pagesToRead) {
+                    val content = runCatching { document.getPageContent(p) }.getOrNull()
+                    if (content != null) {
+                        val pageStr = PdfTextCleaner.joinSegments(
+                            segments = content.textContents.map { it.text },
+                            preserveParagraphBreaks = true,
+                        )
+                        if (pageStr.isNotBlank()) firstPagesText += pageStr
+                    }
+                }
                 AppResult.Ok(
                     DocumentTechnicalMetadata(
                         pageCount = document.pageCount,
-                        title = null,
+                        title = catalogMetadata.title?.takeIf { it.isNotBlank() },
                         isPasswordProtected = false,
+                        catalogMetadata = catalogMetadata,
+                        firstPagesText = firstPagesText,
                     )
                 )
             } finally {

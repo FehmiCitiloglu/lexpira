@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -12,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
+import java.util.Locale
 
 private val Context.lexpiraDataStore: DataStore<Preferences> by preferencesDataStore(name = "lexpira_prefs")
 
@@ -23,7 +25,18 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
 
     private object Keys {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val GLOBAL_APPEARANCE_ID = stringPreferencesKey("global_appearance_id")
+        val AUTO_NIGHT_APPEARANCE_ID = stringPreferencesKey("auto_night_appearance_id")
+        val READER_LAYOUT_MODE = stringPreferencesKey("reader_layout_mode")
+        val LOCK_HORIZONTAL_PAN = booleanPreferencesKey("lock_horizontal_pan")
+        val READING_RULER_ENABLED = booleanPreferencesKey("reading_ruler_enabled")
+        val READING_RULER_HEIGHT_DP = floatPreferencesKey("reading_ruler_height_dp")
+        val READING_RULER_DIM_ALPHA = floatPreferencesKey("reading_ruler_dim_alpha")
+        val READING_RULER_FOLLOW_HOVER = booleanPreferencesKey("reading_ruler_follow_hover")
+        val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
+        val TTS_PREFERRED_VOICE_EN = stringPreferencesKey("tts_preferred_voice_en")
+        val TTS_PREFERRED_VOICE_TR = stringPreferencesKey("tts_preferred_voice_tr")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
         val HOVER_PREVIEW_ENABLED = booleanPreferencesKey("hover_preview_enabled")
         val COPY_IMPORTED_DOCUMENTS = booleanPreferencesKey("copy_imported_documents")
@@ -54,12 +67,77 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
             ai = readAiPreferences(prefs),
             appLanguage = prefs[Keys.APP_LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
                 ?: AppLanguage.SYSTEM,
+            appThemeMode = prefs[Keys.APP_THEME_MODE]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
+                ?: AppThemeMode.SYSTEM,
+            autoNightAppearanceId = prefs[Keys.AUTO_NIGHT_APPEARANCE_ID]?.takeIf { it.isNotBlank() },
+            readerLayoutMode = prefs[Keys.READER_LAYOUT_MODE]?.let {
+                runCatching { ReaderLayoutMode.valueOf(it) }.getOrNull()
+            } ?: ReaderLayoutMode.SINGLE_CONTINUOUS,
+            lockHorizontalPan = prefs[Keys.LOCK_HORIZONTAL_PAN] ?: false,
+            readingRulerEnabled = prefs[Keys.READING_RULER_ENABLED] ?: false,
+            readingRulerHeightDp = (prefs[Keys.READING_RULER_HEIGHT_DP] ?: 72f).coerceIn(40f, 180f),
+            readingRulerDimAlpha = (prefs[Keys.READING_RULER_DIM_ALPHA] ?: 0.35f).coerceIn(0.10f, 0.70f),
+            readingRulerFollowHover = prefs[Keys.READING_RULER_FOLLOW_HOVER] ?: true,
+            ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f).coerceIn(0.5f, 2.0f),
+            ttsPreferredVoiceEn = prefs[Keys.TTS_PREFERRED_VOICE_EN]?.takeIf { it.isNotBlank() },
+            ttsPreferredVoiceTr = prefs[Keys.TTS_PREFERRED_VOICE_TR]?.takeIf { it.isNotBlank() },
         )
     }
 
     override suspend fun setAppLanguage(language: AppLanguage) = edit { it[Keys.APP_LANGUAGE] = language.name }
 
+    override suspend fun setAppThemeMode(mode: AppThemeMode) = edit { it[Keys.APP_THEME_MODE] = mode.name }
+
     suspend fun setGlobalAppearanceId(id: String) = edit { it[Keys.GLOBAL_APPEARANCE_ID] = id }
+
+    override suspend fun setAutoNightAppearanceId(appearanceId: String?) = edit {
+        if (appearanceId.isNullOrBlank()) {
+            it.remove(Keys.AUTO_NIGHT_APPEARANCE_ID)
+        } else {
+            it[Keys.AUTO_NIGHT_APPEARANCE_ID] = appearanceId
+        }
+    }
+
+    override suspend fun setReaderLayoutMode(mode: ReaderLayoutMode) = edit {
+        it[Keys.READER_LAYOUT_MODE] = mode.name
+    }
+
+    override suspend fun setLockHorizontalPan(locked: Boolean) = edit {
+        it[Keys.LOCK_HORIZONTAL_PAN] = locked
+    }
+
+    override suspend fun setReadingRulerEnabled(enabled: Boolean) = edit {
+        it[Keys.READING_RULER_ENABLED] = enabled
+    }
+
+    override suspend fun setReadingRulerHeightDp(heightDp: Float) = edit {
+        it[Keys.READING_RULER_HEIGHT_DP] = heightDp.coerceIn(40f, 180f)
+    }
+
+    override suspend fun setReadingRulerDimAlpha(alpha: Float) = edit {
+        it[Keys.READING_RULER_DIM_ALPHA] = alpha.coerceIn(0.10f, 0.70f)
+    }
+
+    override suspend fun setReadingRulerFollowHover(follow: Boolean) = edit {
+        it[Keys.READING_RULER_FOLLOW_HOVER] = follow
+    }
+
+    override suspend fun setTtsSpeechRate(rate: Float) = edit {
+        it[Keys.TTS_SPEECH_RATE] = rate.coerceIn(0.5f, 2.0f)
+    }
+
+    override suspend fun setTtsPreferredVoice(languageTag: String, voiceId: String?) = edit {
+        val lang = Locale.forLanguageTag(languageTag).language.lowercase(Locale.ROOT)
+        val key = when {
+            lang.startsWith("tr") -> Keys.TTS_PREFERRED_VOICE_TR
+            else -> Keys.TTS_PREFERRED_VOICE_EN
+        }
+        if (voiceId.isNullOrBlank()) {
+            it.remove(key)
+        } else {
+            it[key] = voiceId
+        }
+    }
 
     suspend fun setLibrarySort(sort: LibrarySort) = edit { it[Keys.LIBRARY_SORT] = sort.name }
 

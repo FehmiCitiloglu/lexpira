@@ -10,14 +10,14 @@
 
 Tüm fazlar aşağıdaki bağlayıcı ilkelere tam uyumlu tasarlanmıştır:
 
-1. **Çevrimdışı Öncelikli & Hesapsız:** Tüm temel okuma, not alma, çizim, arama, sözlük ve FSRS-6 işlevleri internet veya kullanıcı hesabı olmadan eksiksiz çalışır.
-2. **BYOK & Açık Onaylı AI:** Varsayılan sağlayıcı `NoAiProvider` (`"disabled"`) kalır. Uzak AI veya web/bibliyografya sorguları yalnızca kullanıcı açık onayıyla, önizlenebilir sınırlı içerikle (seçili metin, kırpılmış küçük görsel veya yalnızca DOI/ID) çalışır. **Tam PDF dosyası asla uzak sunucuya yüklenmez.**
+1. **Çevrimdışı Öncelikli & Hesapsız:** Tüm temel okuma, not alma, çizim, PDF düzenleme, arama, sözlük ve FSRS-6 işlevleri internet veya kullanıcı hesabı olmadan eksiksiz çalışır.
+2. **Çoklu Sağlayıcılı BYOK & Açık Onaylı AI:** Varsayılan sağlayıcı `NoAiProvider` (`"disabled"`) kalır; EVREN tek sağlayıcı değildir ve mevcut çoklu sağlayıcı mimarisi (OpenAI, Anthropic, Gemini, EVREN, Ollama/LM Studio, özel OpenAI-uyumlu, cihaz içi) korunur. Uzak AI veya web/bibliyografya sorguları yalnızca kullanıcı açık onayıyla, önizlenebilir sınırlı içerikle (seçili metin, kırpılmış küçük görsel veya yalnızca DOI/ID) çalışır. **Tam PDF dosyası asla sessizce uzak sunucuya yüklenmez.**
 3. **Sıfır GPL/AGPL Bağımlılığı:** Eklenen tüm üçüncü parti kütüphaneler Apache-2.0 / MIT / BSD uyumlu olmalı ve `tools/release/check_release.sh` lisans kapısından 0 uyarı ile geçmelidir.
-4. **Veri Mülkiyeti & Kayıpsız Migrasyon:** Room şeması `v6 → v7 → v8 → v9 → v10 → v11` zinciriyle geriye uyumlu yükseltilir (`exportSchema = true`, her adım için `MigrationTestHelper` testi zorunlu). Kaynak PDF baytları asla yerinde değiştirilmez.
-5. **AndroidX PDF (`1.0.0-beta01`) Sınırlarına Sadakat:**
-   - Doğrulanmış API'ler: `PdfView.pagesPerRow` (1–2), `PdfDocument.getPageLinks()` (`PdfPageGotoLinkContent`, `PdfPageLinkContent`), `PdfView.LinkClickListener`, `PdfView.setOcrProvider(...)`, `HighlightAnnotation`, `StampAnnotation`, `PathPdfObject`, `ImagePdfObject`.
-   - Eksik API'ler: PDF `/Info`, `/Metadata` (XMP), `/Outlines` (TOC) ve per-page rotation API'si bulunmadığından TOC/metadata için hafif saf-Kotlin PDF katalog/outline okuyucu yazılır; sayfa/tablo döndürme görünüm/önizleme katmanında güvenli biçimde ele alınır.
-6. **Kanıta Dayalı Doğrulama:** Fiziksel S Pen/DeX/AICore doğrulaması cihaz bağlı olmadan "doğrulandı" olarak işaretlenmez; JVM/Robolectric/Compose testleri ile fiziksel cihaz kabul maddeleri ayrı takip edilir.
+4. **Veri Mülkiyeti & Kayıpsız Migrasyon:** Room şeması `v6 → v7 → v8 → v9 → v10 → v11 → v12 → v13` zinciriyle geriye uyumlu yükseltilir (`exportSchema = true`, her adım için `MigrationTestHelper` testi zorunlu). Kaynak PDF baytları asla sessizce yerinde değiştirilmez; düzenlemeler tahribatsız çalışma revizyonu ve doğrulanmış aşamalı kayıt (`Save As` / kopya dışa aktarma) üzerinden yürür.
+5. **AndroidX PDF (`1.0.0-beta01`) Sınırlarına Sadakat & Ayrı Düzenleme Motoru:**
+   - Doğrulanmış okuma API'leri: `PdfView.pagesPerRow` (1–2), `PdfDocument.getPageLinks()` (`PdfPageGotoLinkContent`, `PdfPageLinkContent`), `PdfView.LinkClickListener`, `PdfView.setOcrProvider(...)`, `HighlightAnnotation`, `StampAnnotation`, `PathPdfObject`, `ImagePdfObject`.
+   - Eksik okuma API'leri: PDF `/Info`, `/Metadata` (XMP), `/Outlines` (TOC) ve per-page rotation API'si bulunmadığından TOC/metadata için hafif saf-Kotlin PDF katalog/outline okuyucu yazılır; Faz 7'de gerçek PDF mutasyonları için `DocumentEngine`'den ayrık bir `PdfEditEngine` katmanı (Apache-2.0/MIT uyumlu adaylar: `PDFBox-Android`, `qpdf`) değerlendirilip doğrulanır.
+6. **Kanıta Dayalı Doğrulama:** Fiziksel S Pen/DeX/AICore doğrulaması cihaz bağlı olmadan "doğrulandı" olarak işaretlenmez; sahte benchmark, sahte redaksiyon (siyah kutu) veya sahte metin düzenleme (beyaz dikdörtgen) yapılmaz; JVM/Robolectric/Compose testleri ile fiziksel cihaz kabul maddeleri ayrı takip edilir.
 
 ---
 
@@ -25,36 +25,39 @@ Tüm fazlar aşağıdaki bağlayıcı ilkelere tam uyumlu tasarlanmıştır:
 
 ### 1.1 Yeni veya Genişletilecek Modüller
 
-Mevcut 24 modül yapısı korunur; gereksiz modül enflasyonundan kaçınılarak yeni yetenekler mevcut temiz katman sınırlarına yerleştirilir:
+Mevcut 24 modül yapısı temel alınır; gereksiz modül enflasyonundan kaçınılarak yeni yetenekler temiz katman sınırlarına yerleştirilir (yalnızca Faz 7'de izole PDF mutasyon motoru gerekirse `:core:pdf-edit` ve Faz 10'da Android Macrobenchmark/Baseline Profiles için `:benchmark` / `:baselineprofile` modülleri eklenir):
 
 | Modül | Yeni Sorumluluklar |
 |---|---|
-| `:core:common` | `AppStrings` öğrenme/akademik lokalizasyon anahtarları, `AppThemeMode`, `SPenButtonAction`, `ReaderLayoutMode`, genişletilmiş `UserPreferences` |
-| `:core:database` | Room `v7` → `v11` migrasyonları, yeni entity & DAO'lar (`document_bookmarks`, `document_metadata`, `library_shelves`, `synthesis_matrices`, `figure_excerpts`, `learning_note_tags`, `incremental_reading_items`, `pdf_page_fts`, `sync_changelog`) |
-| `:core:document` | Genişletilmiş `DocumentEngine`/`DocumentSession` (`pageLinks`, `pageBitmap`), `PdfOutlineItem`, `DocumentBookmark`, `BibliographicMetadata`, `LibraryShelf`, `ReadingStatus`, `DocumentRepository` genişletmeleri |
-| `:core:pdf` | Saf-Kotlin `PdfCatalogParser` (`/Info`, XMP, `/Outlines`), `PdfLinkBridge`, `PdfThumbnailGenerator`, `ConsentGatedPdfOcrProvider`, `LuminanceAwareThemeProcessor` düzeltmesi, birleşik `UnifiedPdfExportService`, `PdfFullTextExtractor` |
-| `:core:ink` | `ShapeSnapRecognizer` (Hold-to-Snap), `PartialStrokeEraser`, `InkClipboard`, `ExtendedMarginGeometry`, kement boyutlandırma/döndürme dönüşümleri |
-| `:core:input` | `SPenButtonAction` yönlendirmesi, `PointerIcon` çözümleyici, opsiyonel `SpenAirActionBridge` |
-| `:core:annotation` | Bağımsız sentez notu desteği, `CitationStyle` (APA/IEEE/MLA/Chicago/Harvard/Vancouver/BibTeX/RIS/Obsidian), `SynthesisMatrixRepository`, `FigureExcerptRepository`, `KnowledgeGraphBuilder`, `UnifiedTagBridge` |
-| `:core:dictionary` | Çok dilli `PackCapability` genellemesi, opsiyonel Latin-dışı ML Kit OCR modülleri, `LocalSpeech` → `PronunciationService` birleştirmesi, `LocalSummaryService` durum ön kontrolü + indirme ilerlemesi |
+| `:core:common` | `AppStrings` öğrenme/akademik lokalizasyon anahtarları, `AppThemeMode`, `SPenButtonAction`, `ReaderLayoutMode`, genişletilmiş `UserPreferences`, birleşik yedekleme sözleşmeleri |
+| `:core:database` | Room `v7` → `v13` migrasyonları, yeni entity & DAO'lar (`document_bookmarks`, `document_metadata`, `library_shelves`, `synthesis_matrices`, `figure_excerpts`, `learning_note_tags`, `incremental_reading_items`, `document_revisions`, `document_page_identities`, `pdf_edit_sessions`, `imported_pdf_annotations`, `ocr_page_cache`, `pdf_page_fts`, `research_chunks`, `embedding_profiles`, `chunk_embeddings`, `ai_provider_connections`, `ai_task_routes`, `research_concepts`, `sync_changelog`) |
+| `:core:document` | Genişletilmiş `DocumentEngine`/`DocumentSession` (`pageLinks`, `pageBitmap`), `PdfOutlineItem`, `DocumentBookmark`, `BibliographicMetadata`, `LibraryShelf`, `ReadingStatus`, `DocumentRevision`, `DocumentPageIdentity`, `DocumentRepository` genişletmeleri |
+| `:core:pdf` *(ve gerekirse `:core:pdf-edit`)* | Saf-Kotlin `PdfCatalogParser` (`/Info`, XMP, `/Outlines`), `PdfLinkBridge`, `PdfThumbnailGenerator`, `ConsentGatedPdfOcrProvider`, `LuminanceAwareThemeProcessor` düzeltmesi, `UnifiedPdfExportService`, `PdfFullTextExtractor`, ayrık `PdfEditEngine` / `PdfEditSession` / `PdfAnnotationCodec` / `PdfFormEditor` / `PdfOcrLayerWriter` / `PdfValidationService` / `PdfSignatureInspector` |
+| `:core:ink` | `ShapeSnapRecognizer` (Hold-to-Snap), `PartialStrokeEraser`, `InkClipboard`, `ExtendedMarginGeometry`, kement boyutlandırma/döndürme dönüşümleri, S Pen düşük gecikme/profilleme optimizasyonları |
+| `:core:input` | `SPenButtonAction` yönlendirmesi, `PointerIcon` çözümleyici, opsiyonel `SpenAirActionBridge`, `EDIT`/`PAGES` modları için resmi jest durum makinesi |
+| `:core:annotation` | Bağımsız sentez notu desteği, `CitationStyle` (APA/IEEE/MLA/Chicago/Harvard/Vancouver/BibTeX/RIS/Obsidian), `SynthesisMatrixRepository`, `FigureExcerptRepository`, `KnowledgeGraphBuilder`, `UnifiedTagBridge`, kararlı sayfa kimliğiyle çapa yeniden eşleme (`AnchorRemapper`), `RelatedNotesEngine` |
+| `:core:dictionary` | Çok dilli `PackCapability` genellemesi, opsiyonel Latin-dışı ML Kit OCR modülleri, belge düzeyi toplu OCR akışı, `LocalSpeech` → `PronunciationService` birleştirmesi, `LocalSummaryService` durum ön kontrolü + indirme ilerlemesi |
 | `:core:learning` | Non-lexical `LearningNoteKind` (kavram/formül/pasaj/image-occlusion), `ImageOcclusionMask`, cihaz içi `Fsrs6ParameterOptimizer`, `WorkloadSimulator`, `IncrementalReadingRepository`, `ApkgCodec` (`.apkg`), birleşik etiket köprüsü |
-| `:core:ai:api` / `:core:ai:domain` / `:core:ai:provider-*` | `AIProvider.streamComplete` (SSE), `VisionImageAttachment` (`AICapability.VISION`), `VisionAcademicService` (LaTeX/Tablo/Grafik), `SocraticReadingService`, `EmbeddingService`, `OpenAiCompatibleHttpClient` iptal/retry/temperature eşitliği |
-| `:feature:reader` | Çalışan `SearchPanel`, `DocumentInspectorDrawer`, `CitationPeekCard`, `ReadAloudController`, `ReadingRulerOverlay`, `ExtendedMarginOverlay`, `ReaderWorkspaceScreen` 2.0 (aynı PDF, ayarlanabilir bölme, PDF+Not Editörü, Belge Sekmeleri) |
-| `:feature:library` | Kapak önizlemeli kart/tablo, `LibraryShelves`, `BibliographicMetadataDialog`, `ReadingAnalyticsBanner` + Odak Zamanlayıcı, Çapraz-PDF FTS arama |
-| `:feature:annotate` | Gerçek etiket seçici, `MARGIN_NOTE` oluşturma, `HighlightRegionBuilder` ve `MarginNoteLayoutEngine` tam bağlantısı, yetim çapa onarımı, Şekil/Silgi/Kement araçları |
-| `:feature:research` | `SynthesisMatrixScreen`, `KnowledgeGraphScreen`, `AcademicTemplatePicker`, zengin `MarkdownMathEditor` (inline + LaTeX + toolbar), `AnnotationRelation` UI, tam `restoreFromJson` |
+| `:core:ai:api` / `:core:ai:domain` / `:core:ai:provider-*` | Çoklu sağlayıcı bağlantıları (`ProviderDefinition`/`ProviderConnection`), yetenek arayüzleri (`TextGeneration/Embedding/Reranking/Vision/Streaming`), protokol adaptörleri (OpenAI, Anthropic, Gemini, EVREN, Ollama/LM Studio LAN), görev bazlı yönlendirme & gizlilik-farkındalıklı fallback, `VisionAcademicService`, `SocraticReadingService`, Hibrit RAG (anlamsal parçalama, `EmbeddingProfile`, `VectorIndex`, BM25+Dense RRF, reranking), kaynak doğrulamalı `AcademicCitationEngine`, `DocumentComparisonEngine`, prompt-injection savunması & kullanım gözlemlenebilirliği |
+| `:feature:reader` | `SearchPanel`, `DocumentInspectorDrawer`, `CitationPeekCard`, `ReadAloudController`, `ReadingRulerOverlay`, `ExtendedMarginOverlay`, `ReaderWorkspaceScreen` 2.0, 4-modlu belge alanı (`READ | ANNOTATE | EDIT | PAGES`), `PageOrganizerScreen`, PDF Merge/Split, FreeText/Form/Nesne editörü, yan panelde kaynak bağlantılı `AskPdfPanel` |
+| `:feature:library` | Kapak önizlemeli kart/tablo, `LibraryShelves`, `BibliographicMetadataDialog`, `ReadingAnalyticsBanner` + Odak Zamanlayıcı, Çapraz-PDF FTS ve Hibrit Semantik Arama |
+| `:feature:annotate` | Gerçek etiket seçici, `MARGIN_NOTE` oluşturma, `HighlightRegionBuilder` ve `MarginNoteLayoutEngine` tam bağlantısı, yetim çapa onarımı, Şekil/Silgi/Kement araçları, standart PDF anotasyon içe/dışa aktarım uyumluluk uyarıları |
+| `:feature:research` | `SynthesisMatrixScreen`, `KnowledgeGraphScreen`, `AcademicTemplatePicker`, zengin `MarkdownMathEditor`, `AnnotationRelation` UI, tam `restoreFromJson`, Çoklu Belge Karşılaştırma & Araştırma Defteri AI zekâsı (`ResearchConcept` katmanı) |
 | `:feature:learning` | Tam `AppStrings` lokalizasyonu, `ImageOcclusionEditorScreen`, `ManualCardCreatorScreen`, `FsrsOptimizerScreen`, `IncrementalReadingTab`, okuyucu/araştırma tek-tık kart oluşturma |
-| `:feature:settings` / `:feature:ai-settings` | Uygulama teması, S Pen tuş/hava hareketi ayarları, TTS ses/hız seçici, `domainHint`, Birleşik `.tomevo-backup` + BYOS senkronizasyon ekranı |
+| `:feature:settings` / `:feature:ai-settings` | Uygulama teması, S Pen ayarları, TTS ses/hız seçici, `domainHint`, çoklu AI bağlantı/görev yönlendirme/fallback/LAN tanı/kullanım ekranları, Birleşik `.tomevo-backup` + BYOS senkronizasyon, AI üretimi içerik bildirim akışı |
+| `:benchmark` / `:baselineprofile` *(Faz 10)* | Jetpack Macrobenchmark, Baseline Profiles, büyük PDF ve S Pen performans ölçüm senaryoları |
 
-### 1.2 Room Şema Evrim Planı (`v6 → v11`)
+### 1.2 Room Şema Evrim Planı (`v6 → v13`)
 
 | Versiyon | Hedef Faz | Şema Değişiklikleri | Migrasyon Garantisi |
 |---|---|---|---|
 | **v7** | Faz 1 + Faz 2 | `ai_response_cache` yeniden oluşturma (unique `(requestHash, documentId)` + `documentId` indeks), `document_bookmarks`, `document_toc_cache`, `reading_sessions` | Mevcut `v1..v6` verisi sıfır kayıpla taşınır; `Migration6To7Test` |
 | **v8** | Faz 3 | `document_metadata` (DOI, arXiv, ISBN, authorsJson, year, venue, citekey, abstract, readingStatus, pinned, domainHint), `library_shelves`, `shelf_documents` | `documents` satırlarına varsayılan `readingStatus = READING/UNREAD` atanır; `Migration7To8Test` |
-| **v9** | Faz 4 | `annotations` tablosunda `documentId` nullable yapılması (tablo yeniden oluşturma ile FK korunarak `SET NULL` veya ayrı `standalone_notes` yerine birleşik modelde nullable FK), `figure_excerpts`, `synthesis_matrices`, `matrix_columns`, `matrix_cells` | Tüm mevcut `annotations`, `text_anchors`, `comment_threads`, `annotation_tags`, `collection_items` korunur; `Migration8To9Test` |
+| **v9** | Faz 4 | `annotations` tablosunda `documentId` nullable yapılması (tablo yeniden oluşturma ile FK korunarak), `figure_excerpts`, `synthesis_matrices`, `matrix_columns`, `matrix_cells` | Tüm mevcut `annotations`, `text_anchors`, `comment_threads`, `annotation_tags`, `collection_items` korunur; `Migration8To9Test` |
 | **v10** | Faz 6 | `learning_notes` yeni sütunlar (`noteKind`, `promptFront`, `answerBack`, `formulaLatex`, `imageExcerptId`, `occlusionMasksJson`, `sourceAnnotationId`), `learning_note_tags` (FK → `learning_notes` + `tags`), `incremental_reading_items` | Mevcut `learning_notes.tagsJson` verisi `tags` + `learning_note_tags` içine kayıpsız aktarılır; `Migration9To10Test` |
-| **v11** | Faz 7 + Faz 8 | `pdf_page_fts` (`@Fts4`), `pdf_index_status`, `note_embeddings`, `sync_changelog`, `sync_peer_state` | Arka plan indeksleme boş başlar, kullanıcı verisini etkilemez; `Migration10To11Test` |
+| **v11** | Faz 7 | `document_revisions`, `document_page_identities` (`stablePageId`, `currentPageIndex`, `sourcePageId`, `pageFingerprint`), `pdf_edit_sessions`, `pdf_pending_operations`, `imported_pdf_annotations`, `ocr_page_cache` | Mevcut belgeler için başlangıç `ORIGINAL` revizyonu ve kararlı sayfa kimlikleri kayıpsız üretilir; `Migration10To11Test` |
+| **v12** | Faz 8 | `pdf_page_fts` (`@Fts4`), `pdf_index_status`, `ai_provider_connections`, `ai_task_routes`, `research_chunks`, `research_chunks_fts` (`@Fts4`), `embedding_profiles`, `chunk_embeddings`, `note_embeddings`, `research_concepts`, `concept_occurrences`, `ai_usage_metrics` | Mevcut AI ayarları ve kullanıcı verisi korunur; indeksler boş başlar ve profil/boyut izolasyonu zorunludur; `Migration11To12Test` |
+| **v13** | Faz 9 | `sync_changelog`, `sync_peer_state` | BYOS senkronizasyon tabloları temiz eklenir; `Migration12To13Test` ve tam `v1 → v13` zincir testi |
 
 ---
 
@@ -346,84 +349,137 @@ Yeni tablolar (`core/database/src/main/java/com/lexpira/core/database/entity/Bib
 
 ---
 
-### Faz 7 — Gizlilik Korumalı AI 2.0 (Vision, Streaming, Sokratik Mod), Çok Dilli OCR & Çapraz-PDF Arama
+### Faz 7 — Gelişmiş PDF Düzenleme, Belge Revizyonları, Sayfa Düzenleyici, Formlar & Aranabilir OCR PDF
 
-**Amaç:** `core/ai/api` içinde tanımlı ama kullanılmayan `VISION`, `STREAMING`, `STRUCTURED_OUTPUT`, `EMBEDDING` yeteneklerini gizlilik ilkelerini koruyarak hayata geçirmek; çok dilli OCR/sözlük ve tüm kütüphanede çevrimdışı tam metin arama kazandırmak.
+> **Referans Master Prompt:** [phase6-advanced-pdf-editing-documentation-intelligence.md](prompts/phase6-advanced-pdf-editing-documentation-intelligence.md) *(34 bölüm — PDF düzenleme motoru, tahribatsız revizyonlar, sayfa yönetimi, birleştirme/bölme, Acrobat/Foxit anotasyon birlikte çalışabilirliği, FreeText, AcroForm, aranabilir OCR PDF, güvenlik/imza farkındalığı. Not: Master Prompt Bölüm 31'deki EVREN ifadeleri mevcut çoklu AI sağlayıcı mimarisiyle uyumlu olarak sağlayıcıdan bağımsız uygulanır.)*
 
-#### 7.1 AI Streaming, Sağlayıcı Eşitliği & AICore İyileştirmesi
-- `core/ai/api/src/main/java/com/lexpira/core/ai/api/Inference.kt`:
-  - `AIInferenceRequest` içine opsiyonel `val imageAttachments: List<AiImageAttachment> = emptyList()` (kırpılmış küçük PNG/JPEG baytları + MIME tipi + boyut limiti ≤1 MB).
-  - `AIProvider` içine varsayılan geri dönüşlü `fun streamComplete(request: AIInferenceRequest): Flow<AIStreamEvent>` (`Delta(text)`, `Completed(response)`, `Failed(error)`).
-- `core/ai/provider-openai/.../OpenAiCompatibleHttpClient.kt` & `core/ai/provider-evren/.../EvrenHttpClient.kt`:
-  - `OpenAiCompatibleHttpClient`: `suspendCancellableCoroutine` ile iptal edilebilir OkHttp çağrısı, sınırlı backoff retry, `request.temperature` aktarımı, boş `systemPrompt` atlanması, SSE (`text/event-stream`) streaming ve multimodal `image_url` / Anthropic `image` blok desteği.
-  - `EvrenProvider`: SSE streaming + `/v1/chat/completions` vision mesajı (`qwen3-vl-30b` gibi `VISION` destekli modeller için).
-  - `AiSettingsViewModel`: `testChatCompletion()` başarısı sonrası `CapabilityEvidence.CONFIRMED_BY_TEST` kaydı; çift `refresh()` kaldırılması.
-- `core/dictionary/.../language/LocalSummaryService.kt`: `SummaryUi.Preview` açılmadan `checkFeatureStatus()` ön kontrolü ve model indirme sırasında gerçek yüzde ilerleme akışı (`Flow<LocalSummaryProgress>`).
+**Amaç:** Lexpira'yı yalnızca okuyan ve üzerine çizim yapan bir araçtan, orijinal belgeyi ve akademik not/kelime çapalarını koruyarak gerçek, bağımsız doğrulanmış PDF mutasyonları yapabilen profesyonel bir PDF düzenleme çalışma alanına dönüştürmek.
 
-#### 7.2 BYOK Vision (Denklem → LaTeX, Tablo → Markdown/CSV, Şekil Yorumlama) & Sokratik Okuma
-- `core/ai/domain/src/main/java/com/lexpira/core/ai/domain/VisionAcademicService.kt`:
-  - Yalnızca kement (`LassoRegion`) veya `CitationPeekCard` ile kırpılmış küçük görseli işler; gönderim öncesi **kırpılmış görselin kendisini + istemi gösteren zorunlu onay önizlemesi** (`VisionConsentDialog`).
-  - 3 yapılandırılmış görev (`VisionTask`):
-    1. `EQUATION_TO_LATEX`: Temiz LaTeX kodu + her sembolün bağlamsal açıklaması (kopyala / nota göm / formül kartı yap).
-    2. `TABLE_TO_MARKDOWN_CSV`: Yapılandırılmış Markdown tablosu & RFC-4180 CSV (kopyala / Sentez Matrisine aktar).
-    3. `FIGURE_EXPLANATION`: Grafik/diyagramın eksenler, eğilimler ve temel bulgu açısından analizi (nota kaydet).
-- `core/ai/domain/src/main/java/com/lexpira/core/ai/domain/SocraticReadingService.kt`:
-  - `domainHint` (`document_metadata.domainHint` veya AI ayarları varsayılanı) tüm `ExplainWordService` çağrılarına bağlanır.
-  - Seçili pasaj için 3 akademik mod: **Sokratik Anlama Soruları** (3 derin soru + gizli ipuçları), **Metodolojik Varsayım & Sınırlılık Analizi**, **Düzey Uyarlama** (Lisans / Lisansüstü / Alan Dışı).
+#### 7.1 Ön Denetim, PDF Düzenleme Motoru Değerlendirmesi & Room `v10 → v11`
+- **Hazırlık & Motor Kararı:** `docs/research/phase-6-readiness.md` ve `docs/research/pdf-editing-engine-evaluation.md` hazırlanır. AndroidX PDF (`EditablePdfViewerFragment`, `PdfWriteHandle`) ile Apache-2.0 adayları (`PDFBox-Android`, `qpdf`) 20 kriter üzerinden karşılaştırılır; **AGPL lisanslı MuPDF açık lisans kararı olmadan kesinlikle eklenmez**. Okuma (`DocumentEngine`) ve mutasyon (`PdfEditEngine`) katmanları kesin çizgiyle ayrılır.
+- **Çekirdek Sözleşmeler (`:core:pdf` / `:core:pdf-edit`):** `PdfEditEngine`, `PdfEditSession`, `PdfDocumentMutation`, `PdfPageMutation`, `PdfAnnotationCodec`, `PdfObjectEditor`, `PdfFormEditor`, `PdfOcrLayerWriter`, `PdfValidationService`, `PdfSignatureInspector`, `PdfDocumentRevisionManager`.
+- **Room `v10 → v11`:** `document_revisions` (`id`, `documentId`, `parentRevisionId`, `sourceFingerprint`, `outputFingerprint`, `operationSummary`, `pageIdentityMapJson`, `exportLocation`, `revisionState`), `document_page_identities` (`documentId`, `revisionId`, `stablePageId`, `currentPageIndex`, `sourcePageId`, `sourceDocumentId`, `pageFingerprint`), `pdf_edit_sessions`, `pdf_pending_operations`, `imported_pdf_annotations`, `ocr_page_cache`.
 
-#### 7.3 Çok Dilli On-Device OCR, Taranmış PDF Native Seçimi & Sözlük Genellemesi
-- **Çok Dilli OCR (`core/dictionary/.../language/MlKitLanguageTools.kt`):**
-  - Latin dışında isteğe bağlı script seçici (`LATIN`, `GREEK_CYRILLIC` / `DEVANAGARI`, `CJK` — Google Play/ML Kit bağımsız script tanıyıcıları lisans ve APK boyutu gözetilerek).
-  - `core/pdf/src/main/java/com/lexpira/core/pdf/ConsentGatedPdfOcrProvider.kt`: `androidx.pdf`'nin `OcrProvider` arayüzünü Tomevo'nun ML Kit onay kapısı arkasında uygular ve `PdfView.setOcrProvider(...)` ile bağlar (taranmış PDF'lerde doğrudan metin seçimi + arama!).
-- **Çok Dilli Sözlük Genellemesi (`core/dictionary/` & `feature/dictionary/`):**
-  - `PackCapability` ve `PackValidator` sabit EN/TR ayrımından genel `(sourceLanguage, targetLanguage)` çiftine geçirilir.
-  - `DictionarySheet.kt`, `DictionaryViewModel.kt`, `HoverTranslationOrchestrator.kt` içindeki `targetLanguage == "tr"` sabiti aktif hedef dile (`TranslationLanguageResolver`) bağlanır.
-  - Bozuk/eşleşmeyen `app/src/main/assets/dictionary/oewn-en-2025.json` dosyası düzeltilir veya temizlenir.
+#### 7.2 Tahribatsız Düzenleme, Aşamalı Güvenli Kayıt & Kararlı Sayfa Kimliği
+- **Tahribatsız Akış:** `Orijinal PDF → PdfEditSession (Pending Operations) → Çalışma Revizyonu → Aşamalı Geçici Dosya → Bağımsız PDF Parser/Renderer Doğrulaması → SAF Save As / Export Copy`. Kaynak PDF baytları varsayılan olarak asla değiştirilmez; kesintiye uğrayan oturumlar kurtarılır; dış SAF sağlayıcıları için sahte atomik yazma iddiasında bulunulmaz.
+- **Kararlı Sayfa Kimliği (`DocumentPageIdentity`) & Çapa Yeniden Eşleme:** Sayfa sıralaması değiştiğinde, sayfa çoğaltıldığında veya silindiğinde yorumlar, vurgular, mürekkep çizimleri, araştırma notları ve FSRS kelime kartı kaynakları sessizce kırılmaz ya da silinmez; eşleşmeler `stablePageId` üzerinden güncellenir, silinen sayfalardaki alıntılar korunarak `ORPHANED` işaretlenir ve yeniden bağlama akışı sunulur.
 
-#### 7.4 Çapraz-PDF Tam Metin İndeksi & Yerel Semantik İlişki Önerisi
-- **Room `v10 → v11`:**
-  - `pdf_page_fts` (`@Fts4`): `documentId`, `pageIndex`, `documentTitle`, `pageText`.
-  - `pdf_index_status`: `documentId (PK, FK CASCADE)`, `contentHash`, `indexedPageCount`, `totalPageCount`, `status` (`PENDING | INDEXING | READY | FAILED`), `updatedAt`.
-  - `note_embeddings`: `annotationId (PK, FK CASCADE)`, `modelId`, `dimensions`, `vectorBlob: ByteArray`, `updatedAt`.
-- **Arka Plan İndeksleyici (`core/pdf/.../PdfFullTextIndexWorker.kt`):**
-  - Yeni PDF içe aktarıldığında düşük öncelikli `WorkManager` göreviyle sayfa metinlerini cihaz içinde çıkarıp `pdf_page_fts`'ye yazar.
-  - `LibraryScreen` ve `ResearchNotebookScreen`'de "PDF İçeriğinde Ara" sekmesi — tüm kütüphanede eşleşen sayfaları bağlam parçacığıyla gösterip doğrudan o sayfaya atlatır.
-- **Yerel İlişkili Not Önerisi (`core/annotation/.../RelatedNotesEngine.kt`):**
-  - Varsayılan: %100 çevrimdışı BM25 / TF-IDF kosinüs benzerliği (tüm not/alıntılar arası).
-  - İsteğe bağlı: Kullanıcının kendi yerel Ollama veya BYOK sağlayıcısının `AICapability.EMBEDDING` modeliyle semantik benzerlik (`note_embeddings`).
+#### 7.3 Sayfa Düzenleyici (`PAGES` Modu) & PDF Birleştirme / Bölme (Merge & Split)
+- **Sayfa Düzenleyici (`PageOrganizerScreen`):** Tembel (lazy) sınırlı önbellekli sayfa küçük resmi ızgarası; çoklu seçim, S Pen/parmak sürükle-bırak, klavye/fare desteği, sıralama, sola/sağa döndürme, silme (etkilenen not uyarısıyla), çoğaltma, boş sayfa ekleme, görseli sayfa olarak ekleme, başka PDF'ten sayfa içe aktarma ve geri al/yinele.
+- **Birleştirme (Merge) & Bölme (Split):** Birden fazla PDF seçme, dosya/sayfa aralığı sıralama, farklı sayfa boyutları/yönleri/fontlar/anotasyonlar/yer imleri/form çakışmaları/imzalar için açık raporlama; sayfa aralığına, seçili sayfalara veya her N sayfaya göre bölme + korunacak/aktarılmayacak Lexpira verisi özeti.
+
+#### 7.4 Standart PDF Anotasyon Birlikte Çalışabilirliği (Acrobat / Foxit İçe & Dışa Aktarım)
+- **Çift Yönlü Sürümlü Codec (`PdfAnnotationCodec`):** `Lexpira Annotation ↔ Standard PDF Annotation` (`Ink`, `Highlight`, `Underline`, `StrikeOut`, `Text`, `FreeText`, `Square`, `Circle`, `Line`). Düzenlenebilir PDF Ink ile açık kullanıcı seçimiyle düzleştirilmiş (flattened) Ink ayrı tutulur; kayıplı dönüşümlerde uyarı gösterilir.
+- **Üçüncü Parti Anotasyon İçe Aktarma:** Adobe Acrobat / Foxit ve standart PDF okuyucularda eklenmiş anotasyonları köken-farkındalıklı (tekrarsız) biçimde Lexpira'ya aktarır; bilinmeyen/desteklenmeyen anotasyon tiplerini silmeden PDF içinde korur.
+- **Yorum & Araştırma Notu Taşınabilirliği:** `FULLY_PORTABLE`, `PARTIALLY_PORTABLE`, `LEXPIRA_ONLY` sınıflandırması; okuma temaları dışa aktarılan PDF renklerine asla otomatik uygulanmaz.
+
+#### 7.5 Metin Kutusu (`FreeText`), Nesne/Görsel Ekleme, AcroForm & Mevcut Metin Fizibilitesi (`EDIT` Modu)
+- **4-Modlu Çalışma Alanı:** `READ | ANNOTATE | EDIT | PAGES` tek belge görünümünde; S Pen nesne tutamaçları ve resmi jest durum makinesi (`READ_IDLE`, `TEXT_SELECTION`, `INK_DRAWING`, `OBJECT_SELECTED`, `OBJECT_DRAGGING`, `OBJECT_RESIZING`, `FORM_EDITING`, `PAGE_DRAGGING`, `SAVE_IN_PROGRESS`).
+- **Metin Kutusu & Nesne Editörü:** Standart `FreeText` anotasyonu olarak taşınabilir/boyutlandırılabilir/biçimlendirilebilir metin kutuları; EXIF yönü ve en-boy oranı korunarak kullanıcı görseli ve temel şekil ekleme.
+- **AcroForm Doldurma:** Metin, onay kutusu, radyo düğmesi, seçim listesi, çok satırlı, zorunlu/salt-okunur form alanlarını algılama, düzenleme ve görünüm akışlarıyla kaydetme (varsayılan olarak düzleştirilmez; XFA ve gömülü PDF JavaScript yürütülmez ve açıkça uyarılır).
+- **Mevcut Metin Düzenleme Fizibilitesi (`docs/research/native-pdf-text-editing-feasibility.md`):** Beyaz dikdörtgenle üstünü kapatmak asla metin düzenleme olarak sunulmaz; yalnızca seçilen motorun güvenle desteklediği dar alt küme uygulanır, aksi hâlde devre dışı açıklama + FreeText alternatifi sunulur.
+
+#### 7.6 Belge Düzeyi OCR, Gerçek Aranabilir PDF Katmanı & Güvenlik/İmza/Redaksiyon Politikası
+- **Belge Düzeyi OCR & Aranabilir Metin Katmanı (`PdfOcrLayerWriter`):** Seçili veya tüm sayfalarda iptal edilebilir toplu OCR, iki sütunlu akademik okuma sırası, kullanıcı OCR düzeltme arayüzü ve doğrulanmış bir yazıcı mevcutsa taranmış görüntüyü bozmadan gerçek seçilebilir/aranabilir görünmez metin katmanı ekleme (bağımsız çıkarıcıyla doğrulama; güvenilir yazıcı yoksa yalnızca yan OCR arama korunup aranabilir PDF dışa aktarımı dürüstçe ertelenir).
+- **Şifreleme, Dijital İmza & Redaksiyon:** Erişim durumları (`UNPROTECTED`, `PASSWORD_REQUIRED`, `OPENED_WITH_PERMISSIONS`, `EDITING_NOT_ALLOWED`, `UNSUPPORTED_ENCRYPTION`), sahip kısıtlarını aşmama; kriptografik dijital imza tespiti ve düzenleme öncesi geçersizlik uyarısı; gerçek içerik temizleme doğrulanmadıkça siyah kutu ile **"Güvenli Redaksiyon" (Secure Redaction) kesinlikle sunulmaz**.
+- **Bağımsız Doğrulama & Raporlama:** Çıktılar yazan kütüphaneden bağımsız bir PDF ayrıştırıcı/araç (`qpdf`, `PDFBox` vb.) ile doğrulanır; `docs/PHASE_6_COMPLETION.md` ve mimari belgeler (`pdf-edit-engine.md`, `document-revisions.md`, `page-identity.md`, `annotation-interoperability.md`) üretilir.
 
 ---
 
-### Faz 8 — Birleşik Yedekleme, Hesapsız Senkronizasyon (BYOS) & Fiziksel Cihaz Kabul Doğrulaması
+### Faz 8 — Çok Sağlayıcılı AI 2.0, Hibrit RAG, Kaynaklı Araştırma Asistanı & Çok Dilli OCR
 
-**Amaç:** Kullanıcının tüm akademik hafızasını tek güvenli arşivle korumak, hesapsız/sunucusuz çoklu cihaz senkronizasyonu sunmak ve Galaxy Tab S10 Ultra üzerinde donanım kabulünü tamamlamak.
+> **Referans Master Prompt:** [phase7-multi-provider-ai-research-assistant-semantic-knowledge-engine.md](prompts/phase7-multi-provider-ai-research-assistant-semantic-knowledge-engine.md) *(33 bölüm — Çok sağlayıcılı protokol adaptörleri, görev bazlı yönlendirme, gizlilik-farkındalıklı fallback, düzen-farkındalıklı anlamsal parçalama, embedding profil izolasyonu, Hibrit RAG + RRF + Reranking, kaynak doğrulamalı akademik atıf motoru, Ask PDF UX, çoklu belge karşılaştırma, prompt-injection güvenliği ve RAG değerlendirme paketi.)*
 
-#### 8.1 Birleşik `.tomevo-backup` (ZIP) Tam Yedekleme & Geri Yükleme
-- `core/common/` veya `app/` altında `UnifiedWorkspaceBackupService`:
-  - Mevcut iki ayrı yedeği (`JsonBackupService` + `LearningBackupService`) tek atomik ZIP konteynerinde birleştirir:
-    - `manifest.json` (format sürümü, SHA-256 doğrulama özetleri, şifreleme bayrağı)
-    - `library_metadata.json` (`documents` metadata + `document_metadata`, `library_shelves`, `document_bookmarks`, `reading_positions`)
-    - `ink_strokes.bin` / `ink_strokes.json` (`ink_strokes`, `ink_brush_presets`)
-    - `research.json` (tüm anotasyonlar, vurgular, yorumlar, etiketler, koleksiyonlar, ilişkiler, kategoriler, sentez matrisleri)
-    - `learning.json` (FSRS preset/deste/not/kart/durum/review_events/incremental_reading/ayarlar)
-    - `excerpts/` (`figure_excerpts` görselleri)
-    - Opsiyonel: `pdfs/` (kullanıcı isterse kopyalanmış PDF'leri dahil eder)
-  - İsteğe bağlı parola tabanlı AES-256-GCM şifreleme (PBKDF2/Argon2 benzeri Android Keystore/JCA türetmesi); API anahtarları asla yedeklenmez.
-  - Kuru çalıştırma (dry-run) doğrulama raporu + çatışma politikası (`SKIP_EXISTING | MERGE_NEWEST | REPLACE_ALL`).
+**Amaç:** Mevcut AI 2.0 yeteneklerini (`VISION`, `STREAMING`, `STRUCTURED_OUTPUT`, `EMBEDDING`), çok dilli OCR/sözlük genellemesini ve çapraz-PDF aramayı; herhangi bir tek AI sağlayıcısına bağımlı olmayan, kaynak doğrulamalı (halüsinasyon/uydurma atıf karşıtı) tam bir **Hibrit RAG & Akademik Araştırma Asistanı** mimarisiyle birleştirmek.
 
-#### 8.2 Hesapsız Senkronizasyon (BYOS — Bring Your Own Sync)
-- **Room `v11` tabloları:**
-  - `sync_changelog`: `changeId (PK)`, `entityType`, `entityId`, `operation` (`UPSERT | DELETE`), `payloadJson`, `hlcTimestamp`, `deviceId`, `synced`.
-  - `sync_peer_state`: `peerId (PK)`, `backendType` (`SAF_FOLDER | WEBDAV`), `endpointUri`, `lastSyncedAt`, `lastMergedClock`, `status`.
-- **Senkronizasyon Motoru (`SyncEngine`):**
-  - **SAF Klasör Sağlayıcısı:** Kullanıcının seçtiği herhangi bir klasöre (Syncthing, Nextcloud, Google Drive yerel klasörü) cihaz bazlı append-only JSONL delta dosyaları (`device-<id>.jsonl`) yazar ve diğer cihazların deltalarını deterministik HLC (Hybrid Logical Clock) zaman damgasıyla birleştirir.
-  - **WebDAV Sağlayıcısı (HTTPS):** Kendi Nextcloud/ownCloud/WebDAV sunucusu olan kullanıcılar için Keystore korumalı kimlik bilgileriyle aynı delta formatını senkronize eder.
-  - FSRS `review_events` append-only olduğu için birleştirmede olay kaybı yaşanmaz; ardından `Fsrs6Scheduler.replayHistory` ile deterministik durum yeniden hesaplanır!
+#### 8.1 Çok Sağlayıcılı AI Mimarisi 2.0, Protokol Adaptörleri, Streaming & Görev Yönlendirme
+- **Mevcut Sağlayıcı Denetimi:** `docs/research/phase-7-readiness.md` ve `docs/research/existing-provider-architecture.md` hazırlanır. Mevcut tüm sağlayıcılar (EVREN, OpenAI-uyumlu vb.), Keystore kimlik bilgileri ve kullanıcı ayarları eksiksiz korunur; EVREN hiçbir zaman tek veya zorunlu varsayılan yapılmaz.
+- **Bağlantı & Yetenek Ayrımı (`:core:ai:api`):** `ProviderDefinition` ↔ çoklu örnekli `ProviderConnection` (kimlik izolasyonu + sıkı HTTPS/yönlendirme/özel URL doğrulaması; Ollama/LM Studio için tablet `localhost` vs LAN teşhisleri). Tek dev arayüz yerine bileşimsel arayüzler (`TextGenerationProvider`, `EmbeddingProvider`, `RerankingProvider`, `VisionProvider`, `StructuredOutputProvider`, `StreamingProvider`).
+- **Protokol Eşitliği & Streaming:** `AIInferenceRequest.imageAttachments` (≤1 MB) ve `AIProvider.streamComplete(): Flow<AIStreamEvent>` (SSE); `OpenAiCompatibleHttpClient` iptal edilebilir çağrı, sınırlı backoff retry, `temperature`, boş `systemPrompt` düzeltmesi; OpenAI Chat/Responses/Embeddings, Anthropic Messages, Google Gemini native, EVREN ve Ollama/LM Studio adaptörleri; `ModelDescriptor` doğrulama durumları (`VERIFIED | REPORTED_BY_API | CONFIGURED_BY_USER | UNKNOWN | UNSUPPORTED`); `AiSettingsViewModel` test sonrası `CONFIRMED_BY_TEST` kaydı.
+- **Görev Bazlı Yönlendirme & Fallback Politikası:** Her görev için ayrı sağlayıcı/model seçimi (`DOCUMENT_QA`, `DOCUMENT_SUMMARIZATION`, `ACADEMIC_EXPLANATION`, `CONTEXTUAL_TRANSLATION`, `EMBEDDING`, `RERANKING`, `VISION_ANALYSIS`, `OCR_ASSISTANCE`, `RESEARCH_COMPARISON`, `NOTE_SYNTHESIS`, `KNOWLEDGE_EXTRACTION`); açık gizlilik fallback modları (`DISABLED`, `SAME_PROVIDER_ONLY`, `APPROVED_PROVIDERS_ONLY`, `LOCAL_ONLY` — yerel moddan buluta sessiz geçiş ve vision→text sessiz düşürme yasaktır).
+- **AICore İyileştirmesi:** `LocalSummaryService` için `SummaryUi.Preview` öncesi `checkFeatureStatus()` kontrolü ve model indirme yüzde akışı (`Flow<LocalSummaryProgress>`).
 
-#### 8.3 Fiziksel Galaxy Tab S10 Ultra & Sürüm Doğrulaması
-- `docs/testing/spen-device-test-plan.md` ve `docs/testing/phase-5-device-checklist.md` yeni faz maddeleriyle güncellenir.
-- Fiziksel Galaxy Tab S10 Ultra üzerinde S Pen gecikme, avuç içi reddi, Hold-to-Snap, genişletilmiş kenar boşluğu, DeX pencereleme, AICore, Anki Desktop `.apkg`/TSV içe aktarma ve TalkBack erişilebilirliği doğrulanır.
-- `tools/release/check_release.sh` (R8, 16 KiB native alignment, lisans kapısı, Lint 0 hata) tam geçişiyle sürüm hazırlanır.
+#### 8.2 Room `v11 → v12`, Belge Alımı (Ingestion), Düzen-Farkındalıklı Parçalama & Çok Dilli OCR/Sözlük
+- **Room `v11 → v12`:** `pdf_page_fts` (`@Fts4`), `pdf_index_status`, `ai_provider_connections`, `ai_task_routes`, `research_chunks`, `research_chunks_fts` (`@Fts4`), `embedding_profiles`, `chunk_embeddings`, `note_embeddings`, `research_concepts`, `concept_occurrences`, `ai_usage_metrics`.
+- **Belge Alımı & Anlamsal Parçalama (`ResearchChunk`):** PDF gömülü metni, OCR metni, vurgular, paragraf yorumları, kenar notları ve araştırma notları (özel öğrenme geçmişi varsayılan olarak hariç); iki sütunlu makale okuma sırası, başlık hiyerarşisi (`headingPath`), tablo/şekil altyazısı/dipnot/kaynakça farkındalığı, `documentRevisionId`, `stablePageIds`, `sourceTextAnchor`, `geometryQuads`, `contentHash`, `chunkingVersion`.
+- **Çapraz-PDF FTS Arama (`PdfFullTextIndexWorker`):** Duraklatılabilir/sınırlı arka plan `WorkManager` cihaz içi indeksleme + `LibraryScreen` & `ResearchNotebookScreen` "PDF İçeriğinde Ara" sekmesi.
+- **Çok Dilli On-Device OCR & Sözlük Genellemesi:** `MlKitLanguageTools` Latin-dışı isteğe bağlı script seçici (lisans/boyut kontrollü); `ConsentGatedPdfOcrProvider` → `PdfView.setOcrProvider(...)` (taranmış PDF'lerde yerel metin seçimi/arama); `PackCapability`/`PackValidator` ve UI `targetLanguage` sabitinin tüm `SupportedLanguages` dillerine genelleştirilmesi; kırık `app/src/main/assets/dictionary/oewn-en-2025.json` dosyasının düzeltilmesi veya temizlenmesi.
+
+#### 8.3 Embedding Profilleri, Vektör Deposu, Hibrit RAG (BM25 + Dense + RRF) & Yeniden Sıralama
+- **Model İzole Embedding (`EmbeddingEngine` & `EmbeddingProfile`):** Vektörler `(providerConnectionId, modelId, modelRevision, dimensions, distanceMetric, preprocessingVersion)` profiliyle saklanır; farklı modellerin vektörleri asla karıştırılmaz, model değiştiğinde uyumlu indeks veya açık yeniden indeksleme istenir. Uzak sağlayıcı ile toplu embedding kullanıcı açık onayı olmadan başlamaz.
+- **Değiştirilebilir Vektör Deposu (`VectorIndex`):** `docs/research/android-vector-index-options.md` ile değerlendirme (16 KB uyumluluk & lisans dahil; başlangıç kütüphaneleri için kesin/exact vektör araması veya doğrulanmış gömülü indeks).
+- **Hibrit Geri Getirme & Reranking:** Yerel FTS/BM25 + Yoğun Vektör araması **Reciprocal Rank Fusion (RRF)** ile birleştirilir (ham skorlar ölçeklemeden toplanmaz); kapsam filtreleri (mevcut belge, seçili belgeler, koleksiyon, tüm kütüphane, yalnızca notlar, etiketler, alanlar); opsiyonel `RerankingProvider` + belgelendirilmiş reranker-dışı geri dönüş.
+- **Yerel İlişkili Not Önerisi (`RelatedNotesEngine`):** Varsayılan %100 çevrimdışı BM25/TF-IDF kosinüs benzerliği + isteğe bağlı embedding tabanlı semantik öneri.
+
+#### 8.4 Kaynaklı Akademik Atıf Motoru, Ask PDF UX, Çoklu Belge Karşılaştırma, Sokratik Mod & BYOK Vision
+- **Akademik Atıf Motoru & Kanıt Doğrulama (`AcademicCitationEngine`):** Yalnızca geri getirilen gerçek parçalara uygulama tarafından güvenilir kaynak kimlikleri atanır; modelin uydurduğu atıf ID'leri temizlenir; iddia-kanıt durumu (`SUPPORTED`, `PARTIALLY_SUPPORTED`, `INSUFFICIENT_EVIDENCE`, `UNVERIFIED`) ve cevap modları (`SOURCE_GROUNDED` varsayılan, `GENERAL_EXPLANATION`, `MIXED_WITH_EXPLICIT_LABELS`) ayrıştırılır.
+- **PDF Kaynak Gezinmesi:** Atıfa dokunulduğunda `Belge → Revizyon Doğrulama → stablePageId → DocumentAnchor → Sayfaya Git & Bölgeyi Vurgula` akışı çalışır; silinen/değişen sayfalarda korunan alıntı ve açık uyarı gösterilir.
+- **Ask PDF & Çoklu Belge Karşılaştırma:** Büyük tablette PDF'i kapatmayan yan araştırma paneli (sayfa/paragraf/bölüm/belge/koleksiyon soruları, token bütçeli konuşma, kapsam denetleyici); `DocumentComparisonEngine` (`ResearchQuestion`, `Hypothesis`, `Methodology`, `Dataset`, `SampleSize`, `Findings`, `Limitations`, `FutureWork` — belgede olmayan alan uydurulmaz, "mevcut değil" raporlanır); uzun belgeler için hiyerarşik bölüm→sentez özetleme.
+- **Araştırma Defteri Zekâsı & Kavram Katmanı:** Kullanıcı notu, AI önerisi (kaydetmeden önce önizleme/onay) ve kaynak alıntısı kesin ayrılır; kaynak destekli `ResearchConcept` / `ConceptOccurrence` ilişkileri.
+- **BYOK Vision & Sokratik Okuma:** `VisionAcademicService` + zorunlu görsel önizlemeli `VisionConsentDialog` (`EQUATION_TO_LATEX`, `TABLE_TO_MARKDOWN_CSV`, `FIGURE_EXPLANATION` — nota/Matrise/Formül Kartına tek tık aktarım); `SocraticReadingService` (`document_metadata.domainHint` bağlantılı Sokratik Sorular, Metodolojik Sınırlılık, Düzey Uyarlama — SSE streaming ile).
+
+#### 8.5 Prompt Injection Güvenliği, Gözlemlenebilirlik & RAG Değerlendirme Paketi
+- **Prompt Injection Savunması:** PDF/OCR/not metinleri kesinlikle talimat değil veri olarak işlenir; belge metni araç çalıştıramaz veya sağlayıcı ayarlarını değiştiremez; Markdown/URL sterilizasyonu ve JSON şema doğrulaması zorunludur (`docs/security/rag-prompt-injection.md`).
+- **Maliyet & Gecikme Gözlemlenebilirliği:** Sağlayıcı ve görev bazında gerçek ölçümler (`RequestDuration`, `TimeToFirstToken`, yalnızca sağlayıcıdan dönen veya belgelenmiş token sayıları, bütçe/eşzamanlılık/iptal kontrolleri; uydurma maliyet/token gösterilmez).
+- **RAG Değerlendirme Paketi & Raporlama:** Sabit değerlendirme derlemiyle `Recall@K`, `Precision@K`, `MRR`, `nDCG`, atıf geçerliliği ve adversarial prompt-injection testleri; `docs/PHASE_7_COMPLETION.md` ve mimari/test belgeleri üretilir.
+
+---
+
+### Faz 9 — Birleşik Yedekleme (`.tomevo-backup`) & Hesapsız Senkronizasyon (BYOS)
+
+**Amaç:** Kullanıcının PDF kütüphanesi, belge revizyonları, mürekkep, araştırma notları, sentez matrisleri, FSRS-6 tekrar geçmişi ve gizli olmayan AI yönlendirme tercihlerini tek güvenli arşivle korumak ve hesapsız/sunucusuz çoklu cihaz senkronizasyonu sunmak.
+
+#### 9.1 Room `v12 → v13` & Birleşik `.tomevo-backup` (ZIP) Tam Yedekleme / Kurtarma
+- **Room `v12 → v13`:** `sync_changelog` (`changeId`, `entityType`, `entityId`, `operation`, `payloadJson`, `hlcTimestamp`, `deviceId`, `synced`) ve `sync_peer_state` (`peerId`, `backendType`, `endpointUri`, `lastSyncedAt`, `lastMergedClock`, `status`) tabloları + `Migration12To13Test`.
+- **Birleşik Arşiv (`UnifiedWorkspaceBackupService`):** `JsonBackupService` ve `LearningBackupService` tek sürümlü atomik `.tomevo-backup` ZIP konteynerinde birleştirilir:
+  - `manifest.json` (format sürümü, SHA-256 doğrulama özetleri, şifreleme bayrağı)
+  - `library_metadata.json` (`documents`, `document_metadata`, `library_shelves`, `document_bookmarks`, `reading_positions`, `document_revisions`, `document_page_identities`)
+  - `ink_strokes.bin` / `ink_strokes.json` (`ink_strokes`, `ink_brush_presets`)
+  - `research.json` (tüm anotasyonlar, vurgular, yorumlar, etiketler, koleksiyonlar, ilişkiler, kategoriler, sentez matrisleri, araştırma kavramları)
+  - `learning.json` (FSRS preset/deste/not/kart/durum/review_events/incremental_reading/ayarlar)
+  - `ai_config.json` (yalnızca sağlayıcı tanımları, görev yönlendirmeleri ve gizli olmayan tercihler — **API anahtarları ve Keystore sırları asla yedeklenmez**; geri yüklemede kimlik bilgisi yeniden yapılandırması istenir)
+  - `excerpts/` (`figure_excerpts` görselleri) ve opsiyonel `pdfs/`
+- **Güvenlik & Kurtarma:** İsteğe bağlı parola tabanlı AES-256-GCM şifreleme, path-traversal koruması, kuru çalıştırma (dry-run) raporu, çatışma politikası (`SKIP_EXISTING | MERGE_NEWEST | REPLACE_ALL`) ve süreç ölümü / düşük depolama / bozuk içe aktarma kurtarma testleri.
+
+#### 9.2 Hesapsız Senkronizasyon (BYOS — Bring Your Own Sync)
+- **SAF Klasör Sağlayıcısı:** Kullanıcının seçtiği herhangi bir klasöre (Syncthing, Nextcloud, Google Drive yerel klasörü) cihaz bazlı append-only JSONL delta dosyaları (`device-<id>.jsonl`) yazar ve diğer cihazların deltalarını deterministik HLC (Hybrid Logical Clock) zaman damgasıyla birleştirir.
+- **WebDAV Sağlayıcısı (HTTPS):** Keystore korumalı kimlik bilgileriyle kendi WebDAV sunucusu üzerinden aynı delta formatını senkronize eder.
+- **Deterministik FSRS Birleştirme:** `review_events` `eventId` ile idempotent birleştirilir ve ardından `Fsrs6Scheduler.replayHistory` ile sıfır olay kayıplı durum yeniden hesaplanır; `WorkManager` periyodik senkronizasyon + çakışma/durum günlüğü ekranı eklenir.
+
+---
+
+### Faz 10 — Üretim Sertleştirme, Samsung Galaxy Tab Optimizasyonu, Erişilebilirlik & Mağaza Yayını (Play + Galaxy Store)
+
+> **Referans Master Prompt:** [phase8-production-hardening-samsung-optimization-store-release.md](prompts/phase8-production-hardening-samsung-optimization-store-release.md) *(34 bölüm — Faz 1–9 envanter denetimi, sürüm kalite kapıları, Macrobenchmark & Baseline Profiles, büyük PDF ve S Pen düşük gecikme optimizasyonu, Samsung DeX, erişilebilirlik, çoklu AI/RAG/FSRS regresyon, güvenlik sertleştirme, 16 KiB native denetimi, Google Play AI İçerik Politikası, Samsung Galaxy Store ve CI/CD.)*
+
+**Amaç:** Büyük yeni özellik eklemek yerine tüm uygulamayı günlük akademik kullanıma hazır, hızlı, erişilebilir, güvenli, kanıtlanmış ve mağaza politikalarına tam uyumlu bir sürüm adayına (Release Candidate) dönüştürmek. *(Sahibin açık onayı olmadan mağazaya otomatik yayın yapılmaz.)*
+
+#### 10.1 Kapsamlı Envanter Denetimi & Sürüm Kalite Kapıları
+- `docs/audit/phase-8-feature-inventory.md` (tüm Faz 1–9 özellikleri `WORKING_AND_VERIFIED` .. `UNVERIFIED` sınıflandırmasıyla), `docs/audit/architecture-health.md` ve `docs/release/release-quality-gates.md` (P0/P1/P2/P3 hata sınıflandırması ve engelleyici kapılar). Tüm P0 ve engelleyici P1 hataları çözülür.
+
+#### 10.2 Performans Ölçüm Altyapısı, Macrobenchmark, Baseline Profiles & Büyük PDF / S Pen Optimizasyonu
+- **Ölçüm & Profilleme:** `:benchmark` / `:baselineprofile` modülleriyle Jetpack Macrobenchmark, Baseline Profiles paketlemesi ve gerçek P50/P90/P95 ölçümleri (uydurma benchmark kesinlikle yasak).
+- **PDF & Bellek Optimizasyonu:** Küçük resimler, görünür sayfa karoları, metin geometrisi, OCR ve anotasyon katmanları için ayrı sınırlı önbellekler; 50 / 200 / 500 / 1.000 sayfalık ve binlerce anotasyonlu büyük PDF stres testleri; eski belge revizyonlarının önbellekte kalmasını önleme.
+- **S Pen, Hover & Pil/Termal Denetimi:** Kritik çizim yolunda sıfır gereksiz Compose recomposition / ağ / DB işi; hover sözlük önbellek ve iptal optimizasyonu; arka plan OCR/RAG indeksleme için duraklatma, sınırlı eşzamanlılık ve aktif okuyucu önceliği.
+
+#### 10.3 Premium Tablet UX, Samsung DeX & Erişilebilirlik Denetimi
+- **Uyarlanabilir Tablet & DeX (`docs/ux/tablet-ux-audit.md`, `docs/ux/dex-compatibility.md`):** Galaxy Tab S10 Ultra yatay/dikey, bölünmüş ekran, yüzen pencere ve Samsung DeX yeniden boyutlandırılabilir pencerelerde belgeyi yeniden yüklemeden durum koruma; donanım klavye kısayolları (`Ctrl+O/F/S/Shift+S/Z/Y/Esc`), fare hover/tekerlek/sağ tık ve sürükle-bırak doğrulaması.
+- **Erişilebilirlik (`docs/ux/accessibility-audit.md`):** TalkBack semantikleri, Switch Access, yalnızca klavye ile gezinme, dinamik yazı tipi ölçekleme, kontrast; yalnızca hover / S Pen / sürükleme / kement ile yapılabilen tüm akışlar için erişilebilir alternatifler ve OCR/indeksleme ilerleme anonsları.
+
+#### 10.4 Multi-Provider AI, RAG, FSRS, Galaxy AI Yetenek & Güvenlik Sertleştirme Denetimi
+- **Regresyon Denetimi:** Tüm yapılandırılmış AI sağlayıcıları (EVREN, OpenAI, Anthropic, Gemini, Ollama/LM Studio LAN) korunur; embedding profil izolasyonu, kaynaklı RAG atıf güvenilirliği, FSRS saat dilimi/DST/yeniden başlatma/silinmiş belge dayanıklılığı test edilir (`docs/ai/provider-regression.md`, `docs/ai/rag-grounding-evaluation.md`).
+- **Galaxy AI & Cihaz İçi Yetenek Raporu (`docs/ai/galaxy-ai-capability-audit.md`):** Yalnızca kamuya açık Android/ML Kit/AICore/Samsung API'leri çalışma zamanı yetenek keşfiyle sınıflandırılır (`SUPPORTED_AND_TESTED` .. `UNKNOWN`); özel Samsung servisleri kullanılmaz.
+- **Güvenlik Sertleştirme (`docs/security/security-audit.md`, `credential-audit.md`, `privacy-review.md`):** Manifest izinleri, dışa açık bileşenler, Intent/deep link güvenliği, ağ güvenlik yapılandırması, güvenilmeyen PDF savunmaları, hassas log temizliği, süreç ölümü ve migrasyon kurtarma testleri.
+
+#### 10.5 Sürüm Mühendisliği, 16 KiB Uyumluluk, Google Play (AI Politikası dahil), Galaxy Store & CI
+- **Resmi Gereksinimler & 16 KiB Native Denetimi:** Güncel Google Play target SDK (API 36+) ve kapalı test gereksinimleri resmi kaynaklardan doğrulanır; release AAB/APK içindeki tüm native kütüphanelerin (PDFium, PDF düzenleme/vektör/OCR kütüphaneleri) 64-bit ve 16 KiB ELF sayfa hizalaması doğrulanır.
+- **Google Play AI-Generated Content Politikası:** Uygulamanın AI üreten özellikleri politika açısından değerlendirilir; kapsama giren AI çıktıları için uygulama içi işaretleme/bildirim mekanizması (özel PDF içeriğini veya API anahtarlarını asla sızdırmadan, açık onaylı) uygulanır.
+- **Mağaza Varlıkları, Galaxy Store & CI:** Google Play ve Samsung Galaxy Store kontrol listeleri (`docs/release/google-play-checklist.md`, `galaxy-store-checklist.md`, `signing-strategy.md`, `store-metadata.md`, `rollback-plan.md`), EN/TR mağaza metinleri (çevrimdışı vs opsiyonel AI net ayrımı, sahte iletişim bilgisi olmadan), manuel onay kapılı dağıtım şablonu ve GitHub Actions CI doğrulama iş akışı.
+
+#### 10.6 Fiziksel Samsung Galaxy Tab S10 Ultra Kabul Testi & Nihai Yayın Kararı
+- `docs/testing/spen-device-test-plan.md`, `docs/testing/phase-5-device-checklist.md` ve `docs/testing/device-test-matrix.md` güncellenir.
+- Fiziksel Galaxy Tab S10 Ultra (`./tools/connect-tablet.sh --install`) üzerinde S Pen, DeX, büyük PDF, çift panel, hue-korumalı karanlık mod, Read-Aloud TTS, PDF düzenleme, RAG ve TalkBack + gerçek Anki Desktop / Zotero / Obsidian / Acrobat-Foxit birlikte çalışabilirlik testleri yapılır (cihaz bağlı değilse donanım maddeleri dürüstçe `UNVERIFIED` bırakılır).
+- `./tools/release/check_release.sh` tam geçişi ile `docs/PHASE_8_COMPLETION.md` içinde kanıta dayalı nihai yayın kararı (`READY_FOR_INTERNAL_TESTING | READY_FOR_CLOSED_TESTING | READY_FOR_STORE_REVIEW | BLOCKED_BY_CRITICAL_ISSUES`) raporlanır.
 
 ---
 
@@ -431,9 +487,12 @@ Yeni tablolar (`core/database/src/main/java/com/lexpira/core/database/entity/Bib
 
 | Risk | Etkilenen Fazlar | Azaltma Stratejisi |
 |---|---|---|
-| `androidx.pdf:1.0.0-beta01` API değişikliği / `@ExperimentalPdfApi` kırılması | Faz 1, 2, 5, 7 | Tüm `androidx.pdf` çağrıları `:core:pdf` arkasında izole tutulur; `ReaderViewModel`'daki `AndroidxPdfSession` downcast'ı `DocumentSession` arayüzüne taşınır. |
-| Room `v6 → v11` migrasyon zincirinde veri kaybı veya FK kırılması | Faz 2, 3, 4, 6, 7 | Her şema artışı ayrı küçük fazda yapılır, `schemas/<N>.json` repoda saklanır ve `v1 → vN` tam zincir `MigrationTest` zorunlu tutulur. |
+| `androidx.pdf:1.0.0-beta01` API değişikliği / `@ExperimentalPdfApi` kırılması | Faz 1, 2, 5, 7, 8 | Tüm `androidx.pdf` çağrıları `:core:pdf` arkasında izole tutulur; `ReaderViewModel`'daki `AndroidxPdfSession` downcast'ı `DocumentSession` arayüzüne taşınır. |
+| Room `v6 → v13` migrasyon zincirinde veri kaybı veya FK kırılması | Faz 2, 3, 4, 6, 7, 8, 9 | Her şema artışı ayrı fazda yapılır, `schemas/<N>.json` repoda saklanır ve `v1 → vN` tam zincir `MigrationTest` zorunlu tutulur. |
+| PDF düzenleme/kaydetme sırasında kaynak PDF bozulması veya çapa kopması | Faz 7, 10 | Tahribatsız çalışma kopyası + geçici dosyada aşamalı yazma + bağımsız parser doğrulaması + `DocumentRevision` & `DocumentPageIdentity` ile kayıpsız çapa eşleme. |
 | Saf-Kotlin PDF katalog/outline okuyucunun egzotik PDF'lerde başarısız olması | Faz 2, 3 | Sıkı boyut/zaman aşımı koruması, tüm hataları yutarak `HeuristicTocExtractor` ve kullanıcı düzenlenebilir künye formuna zarif düşüş. |
-| Çok dilli ML Kit OCR veya LaTeX bağımlılıklarının APK boyutunu / lisans kapısını bozması | Faz 4, 7 | Her yeni bağımlılık öncesi lisans kontrolü (`Apache-2.0/MIT/BSD`), OCR script modüllerinin isteğe bağlı veya hafif tutulması, `check_release.sh` ile 16 KiB + lisans doğrulaması. |
+| Çok dilli ML Kit OCR, LaTeX veya PDF/vektör bağımlılıklarının APK boyutunu / lisans / 16 KiB kapısını bozması | Faz 4, 7, 8, 10 | Her yeni bağımlılık öncesi lisans kontrolü (`Apache-2.0/MIT/BSD`, sıfır GPL/AGPL) ve `check_release.sh` ile 16 KiB ELF + lisans doğrulaması. |
 | FSRS-6 optimizasyonunun yanlış ağırlık üretmesi | Faz 6 | Minimum ≥400 tekrar eşiği, `Fsrs6Scheduler.validateConfiguration` sınır koruması, yalnızca LogLoss iyileşiyorsa öneri ve tek tıkla `DEFAULT_6_1_0` geri dönüşü. |
-| BYOS senkronizasyonda çakışma veya tekrarlanan FSRS olayları | Faz 8 | `review_events` `eventId` idempotent birleştirme + `replayHistory`, varlık bazlı HLC son-yazan-kazanır kuralı ve senkronizasyon öncesi otomatik yerel anlık görüntü. |
+| Embedding model değişiminde indeks bozulması, halüsinasyon atıf veya PDF içi prompt injection | Faz 8, 10 | `EmbeddingProfile` bazlı ayrı vektör indeksleri, yalnızca uygulama onaylı kaynak ID'leri ile atıf doğrulaması, belge metninin salt veri olarak izolasyonu ve adversarial RAG test paketi. |
+| BYOS senkronizasyonda çakışma veya API anahtarı sızıntısı | Faz 9, 10 | `review_events` `eventId` idempotent birleştirme + `replayHistory`, HLC son-yazan-kazanır kuralı, yedekleme/senkronizasyondan Keystore sırlarının kesin dışlanması. |
+| Mağaza politika uyumsuzluğu (AI içerik bildirimi, 16 KiB, doğrulanmamış cihaz iddiaları) | Faz 10 | Resmi Play / Galaxy Store gereksinimlerinin güncel denetimi, uygulama içi gizlilik korumalı AI bildirim akışı ve donanım kanıtı olmadan asla doğrulama işareti koymama. |

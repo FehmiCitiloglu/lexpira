@@ -408,6 +408,9 @@ class VocabularyStudioViewModel @Inject constructor(
     fun updateLearningSettings(transform: (LearningSettings) -> LearningSettings) {
         viewModelScope.launch {
             val updated = settingsRepository.updateSettings(transform)
+            preferencesSource.setTtsSpeechRate(updated.ttsSpeechRate)
+            preferencesSource.setTtsPreferredVoice("en", updated.ttsPreferredVoiceEn)
+            preferencesSource.setTtsPreferredVoice("tr", updated.ttsPreferredVoiceTr)
             reminderManager.syncSchedule(updated)
         }
     }

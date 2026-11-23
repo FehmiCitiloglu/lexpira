@@ -157,12 +157,13 @@ class DefaultResearchBackupRepository(
                 }
             }
 
-            // 4. Annotations + Anchors (original IDs; verify parent document exists)
+            // 4. Annotations + Anchors (original IDs; verify parent document exists unless standalone synthesis note)
             val anchorsByAnnotation = bundle.anchors.groupBy { it.annotationId }
             for (flat in bundle.annotations) {
-                if (documentDao.getById(flat.documentId) == null) {
+                val docId = flat.documentId
+                if (docId != null && documentDao.getById(docId) == null) {
                     skipped++
-                    errors += "Skipped '${flat.title ?: flat.annotationId}': source document ${flat.documentId} is not in library"
+                    errors += "Skipped '${flat.title ?: flat.annotationId}': source document $docId is not in library"
                     continue
                 }
                 val domain = flat.toDomain(anchorsByAnnotation[flat.annotationId].orEmpty())
@@ -318,7 +319,7 @@ class DefaultResearchBackupRepository(
         }
         return Annotation(
             id = AnnotationId(annotationId),
-            documentId = DocumentId(documentId),
+            documentId = documentId?.let(::DocumentId),
             documentRevision = documentRevision,
             type = runCatching { AnnotationType.valueOf(type) }.getOrDefault(AnnotationType.RESEARCH_REFERENCE),
             anchors = rawAnchors.sortedBy { it.ordinal }.map { it.toDomain() },

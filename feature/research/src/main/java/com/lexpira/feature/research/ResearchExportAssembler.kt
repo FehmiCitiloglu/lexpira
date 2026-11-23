@@ -43,7 +43,7 @@ object ResearchExportAssembler {
         formatVersion = ResearchExportBundle.FORMAT_VERSION,
         exportedAt = exportedAt,
         documents = documents.sortedWith(compareBy({ it.documentId.value }, { it.title })),
-        annotations = annotations.sortedWith(compareBy({ it.documentId.value }, { it.id.value })),
+        annotations = annotations.sortedWith(compareBy({ it.documentId?.value ?: "" }, { it.id.value })),
         commentThreads = commentThreads.sortedBy { it.id.value },
         tags = tags.sortedBy { it.id.value },
         collections = collections.sortedBy { it.id.value },

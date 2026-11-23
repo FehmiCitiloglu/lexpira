@@ -20,6 +20,12 @@ data class ReadingAppearance(
     /** Luminance-aware treatment of image regions (figures, photos, graphs). */
     val imagePolicy: ImagePolicy,
     val isDark: Boolean,
+    /**
+     * When true on a dark preset, applies luminance inversion paired with a 180-degree
+     * hue rotation so dark mode keeps figures, color charts, and highlights close to their
+     * original hues rather than inverting red ↔ cyan and blue ↔ yellow.
+     */
+    val preserveHue: Boolean = false,
 ) {
     enum class DarkContentMode { KEEP, RECOLOR, INVERT }
 
@@ -35,6 +41,7 @@ data class ReadingAppearance(
         const val ID_SEPIA = "sepia"
         const val ID_ICE_BLUE = "ice_blue"
         const val ID_SLATE_DARK = "slate_dark"
+        const val ID_HUE_PRESERVE_DARK = "hue_preserve_dark"
         const val ID_OLED_DARK = "oled_dark"
         const val ID_FOREST_DARK = "forest_dark"
         const val ID_SAGE_GREEN = "sage_green"
@@ -61,6 +68,12 @@ data class ReadingAppearance(
                 darkContentColor = 0xFF14212B.toInt(), imagePolicy = ImagePolicy.PRESERVE, isDark = false,
             ),
             ReadingAppearance(
+                id = ID_HUE_PRESERVE_DARK, displayName = "Dark (Preserve Colors)",
+                pageTint = 0xFF14181F.toInt(), darkContentMode = DarkContentMode.INVERT,
+                darkContentColor = 0xFFE6ECF2.toInt(), imagePolicy = ImagePolicy.PRESERVE,
+                isDark = true, preserveHue = true,
+            ),
+            ReadingAppearance(
                 id = ID_SLATE_DARK, displayName = "Slate Dark",
                 pageTint = 0xFF1E252D.toInt(), darkContentMode = DarkContentMode.RECOLOR,
                 darkContentColor = 0xFFD7DEE6.toInt(), imagePolicy = ImagePolicy.SOFTEN, isDark = true,
@@ -81,6 +94,9 @@ data class ReadingAppearance(
                 darkContentColor = null, imagePolicy = ImagePolicy.PRESERVE, isDark = false,
             ),
         )
+
+        val DARK_PRESETS: List<ReadingAppearance>
+            get() = PRESETS.filter { it.isDark }
 
         fun byId(id: String?): ReadingAppearance =
             PRESETS.firstOrNull { it.id == id } ?: PRESETS.first()

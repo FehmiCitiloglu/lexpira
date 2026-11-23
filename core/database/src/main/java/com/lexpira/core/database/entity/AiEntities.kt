@@ -31,7 +31,7 @@ data class AiUsageEntity(
  */
 @Entity(
     tableName = "ai_response_cache",
-    indices = [Index(value = ["requestHash"], unique = true), Index("documentId")],
+    indices = [Index(value = ["requestHash", "documentId"], unique = true), Index("documentId")],
 )
 data class AiCacheEntity(
     @PrimaryKey(autoGenerate = true) val cacheId: Long = 0,

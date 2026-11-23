@@ -33,18 +33,27 @@ class DefaultAnnotationRepository(
     private val mappers = AnnotationMappers(json)
 
     override suspend fun upsert(annotation: Annotation): AppResult<Annotation> {
-        if (annotation.anchors.isEmpty() && annotation.type != com.lexpira.core.annotation.model.AnnotationType.INK) {
+        val allowsAnchorless = annotation.type == com.lexpira.core.annotation.model.AnnotationType.INK ||
+            annotation.type == com.lexpira.core.annotation.model.AnnotationType.SYNTHESIS_NOTE
+        if (annotation.anchors.isEmpty() && !allowsAnchorless) {
             return AppResult.Err(AppError.InvalidResponse("Annotation requires at least one anchor"))
+        }
+        if (annotation.documentId == null &&
+            annotation.type != com.lexpira.core.annotation.model.AnnotationType.SYNTHESIS_NOTE
+        ) {
+            return AppResult.Err(AppError.InvalidResponse("Only synthesis notes may omit documentId"))
         }
         return try {
             db.withTransaction {
                 annotationDao.upsertAnnotation(mappers.toEntity(annotation))
                 annotationDao.deleteAnchors(annotation.id.value)
-                annotationDao.insertAnchors(
-                    annotation.anchors.mapIndexed { index, anchor ->
-                        mappers.toEntity(anchor, annotation.id.value, index)
-                    }
-                )
+                if (annotation.anchors.isNotEmpty()) {
+                    annotationDao.insertAnchors(
+                        annotation.anchors.mapIndexed { index, anchor ->
+                            mappers.toEntity(anchor, annotation.id.value, index)
+                        }
+                    )
+                }
             }
             index(annotation)
             AppResult.Ok(annotation)

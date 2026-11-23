@@ -80,7 +80,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.lexpira.core.common.i18n.AppStrings
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.learning.audio.AndroidPronunciationService
-import com.lexpira.core.learning.audio.SpeechOutcome
+import com.lexpira.core.common.audio.SpeechOutcome
 import com.lexpira.core.learning.domain.CardType
 import com.lexpira.core.learning.domain.LearningNote
 import com.lexpira.core.learning.domain.StudySessionStatus

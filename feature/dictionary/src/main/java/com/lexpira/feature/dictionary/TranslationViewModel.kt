@@ -64,6 +64,8 @@ class TranslationViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(TranslationUiState())
     val state = _state.asStateFlow()
+    val userPreferences: StateFlow<UserPreferences> = preferencesSource.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
     private var job: Job? = null
     private var generation = 0
     private var activeSourceLanguage: String = "en"

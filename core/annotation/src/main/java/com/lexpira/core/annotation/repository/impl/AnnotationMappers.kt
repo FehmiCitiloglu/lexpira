@@ -32,7 +32,7 @@ class AnnotationMappers(
         val anchors = row.anchors
         return Annotation(
             id = AnnotationId(entity.annotationId),
-            documentId = DocumentId(entity.documentId),
+            documentId = entity.documentId?.let(::DocumentId),
             documentRevision = entity.documentRevision,
             type = runCatching { AnnotationType.valueOf(entity.type) }.getOrDefault(AnnotationType.RESEARCH_REFERENCE),
             anchors = anchors.sortedBy { it.ordinal }.map { toDomain(it) },
@@ -51,7 +51,7 @@ class AnnotationMappers(
 
     fun toEntity(annotation: Annotation): AnnotationEntity = AnnotationEntity(
         annotationId = annotation.id.value,
-        documentId = annotation.documentId.value,
+        documentId = annotation.documentId?.value,
         documentRevision = annotation.documentRevision,
         type = annotation.type.name,
         authorLocalId = annotation.authorLocalId,

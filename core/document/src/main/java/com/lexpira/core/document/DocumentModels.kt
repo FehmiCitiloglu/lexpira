@@ -28,6 +28,7 @@ data class LibraryDocument(
     val progress: Float,
     val appearanceOverrideId: String?,
     val accessRevoked: Boolean,
+    val contentHash: String? = null,
 )
 
 data class ReadingPosition(
@@ -74,4 +75,56 @@ data class DocumentTechnicalMetadata(
     val pageCount: Int,
     val title: String?,
     val isPasswordProtected: Boolean,
+    val catalogMetadata: PdfCatalogMetadata? = null,
+    val firstPagesText: List<String> = emptyList(),
+)
+
+/** Source of a document's Table of Contents. */
+@kotlinx.serialization.Serializable
+enum class TocSource {
+    PDF_OUTLINE,
+    HEURISTIC,
+}
+
+/** Hierarchical Table of Contents entry (either from PDF `/Outlines` or heuristic extraction). */
+@kotlinx.serialization.Serializable
+data class TocEntry(
+    val id: String,
+    val title: String,
+    val pageIndex: Int,
+    val level: Int,
+    val children: List<TocEntry> = emptyList(),
+)
+
+data class DocumentToc(
+    val entries: List<TocEntry>,
+    val source: TocSource,
+)
+
+data class DocumentBookmark(
+    val bookmarkId: String,
+    val documentId: String,
+    val pageIndex: Int,
+    val pageOffsetFraction: Float,
+    val label: String,
+    val colorArgb: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+/** Raw document catalog metadata extracted read-only from PDF `/Info` and XMP streams. */
+data class PdfCatalogMetadata(
+    val title: String? = null,
+    val author: String? = null,
+    val subject: String? = null,
+    val keywords: String? = null,
+    val creator: String? = null,
+    val producer: String? = null,
+    val xmpRaw: String? = null,
+)
+
+data class PdfCatalogParseResult(
+    val outlines: List<TocEntry> = emptyList(),
+    val metadata: PdfCatalogMetadata = PdfCatalogMetadata(),
+    val encrypted: Boolean = false,
 )

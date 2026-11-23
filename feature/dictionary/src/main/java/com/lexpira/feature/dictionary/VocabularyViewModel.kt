@@ -55,6 +55,8 @@ class VocabularyViewModel @Inject constructor(
 ) : ViewModel() {
     private val _state = MutableStateFlow(VocabularyUiState())
     val state = _state.asStateFlow()
+    val userPreferences: StateFlow<com.lexpira.core.common.preferences.UserPreferences> = preferencesSource.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.lexpira.core.common.preferences.UserPreferences())
     init {
         _state.update { it.copy(wifiOnly = languagePreferences.wifiOnly, autoDetect = languagePreferences.autoDetect,
             mlKitEnabled = languagePreferences.mlKitEnabled, now = time.nowMillis()) }

@@ -208,6 +208,141 @@ object PdfTextCleaner {
 
     private val ZERO_WIDTH_AND_SOFT_HYPHEN = setOf('\u00AD', '\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF')
 
+    private val standalonePageNumberRegex = Regex("""^\s*(?:[-–—]\s*)?(?:(?:page|sayfa|p\.|pp\.)\s*)?\d{1,5}(?:\s*(?:/|of)\s*\d{1,5})?(?:\s*[-–—])?\s*$""", RegexOption.IGNORE_CASE)
+    private val bracketCitationRegex = Regex("""\s*\[\s*\d{1,4}(?:\s*[,;–\-]\s*\d{1,4})*\s*]""")
+    private val readAloudAbbreviations = setOf(
+        "dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "fig", "figs", "eq", "eqs",
+        "no", "nos", "vol", "vols", "pp", "al", "et", "vs", "etc", "e.g", "i.e", "approx",
+        "inc", "ltd", "dept", "univ", "sec", "ch", "tab", "ref", "refs", "bk", "bkz", "vb", "vs",
+    )
+
+    data class ReadAloudSentence(
+        val text: String,
+        val startOffset: Int,
+        val endOffset: Int,
+    )
+
+    /**
+     * Cleans extracted PDF page text specifically for offline Read-Aloud TTS playback:
+     * removes running headers/footers, standalone page numbers, broken ligatures,
+     * soft hyphens, and (optionally) inline numeric citation brackets like `[12, 13]`.
+     */
+    fun cleanForReadAloud(
+        raw: String,
+        stripCitations: Boolean = true,
+        headerFooterLines: Set<String> = emptySet(),
+    ): String {
+        if (raw.isBlank()) return ""
+        val normalizedHeaderFooter = headerFooterLines
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val filteredLines = raw
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .split('\n')
+            .filter { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) return@filter true
+                if (standalonePageNumberRegex.matches(trimmed)) return@filter false
+                if (normalizedHeaderFooter.isNotEmpty() && trimmed.lowercase() in normalizedHeaderFooter) {
+                    return@filter false
+                }
+                true
+            }
+            .joinToString("\n")
+
+        var cleaned = cleanExtractedText(filteredLines, preserveParagraphBreaks = true)
+        if (stripCitations) {
+            cleaned = cleaned.replace(bracketCitationRegex, "")
+        }
+        return cleaned
+            .replace(Regex("""[ \t]{2,}"""), " ")
+            .replace(Regex(""" +([,.;:!?])"""), "$1")
+            .trim()
+    }
+
+    /**
+     * Splits cleaned text into speakable sentences while avoiding splits after academic
+     * abbreviations (`Fig.`, `Eq.`, `Dr.`, `et al.`, `e.g.`) and decimal numbers (`3.14`).
+     */
+    fun splitSentencesForReadAloud(cleanedText: String): List<ReadAloudSentence> {
+        if (cleanedText.isBlank()) return emptyList()
+        val result = mutableListOf<ReadAloudSentence>()
+        var sentenceStart = 0
+        var i = 0
+        val n = cleanedText.length
+
+        while (i < n) {
+            val ch = cleanedText[i]
+            val isParagraphBreak = ch == '\n' && i + 1 < n && cleanedText[i + 1] == '\n'
+            val isTerminalPunct = (ch == '.' || ch == '!' || ch == '?' || ch == '…') &&
+                !isAbbreviationOrDecimal(cleanedText, i)
+
+            if (isParagraphBreak) {
+                emitSentence(cleanedText, sentenceStart, i, result)
+                while (i < n && cleanedText[i].isWhitespace()) i++
+                sentenceStart = i
+                continue
+            }
+
+            if (isTerminalPunct) {
+                var end = i + 1
+                while (end < n && cleanedText[end] in charArrayOf('"', '”', '\'', '’', ')', ']')) {
+                    end++
+                }
+                val followedBySpaceOrEnd = end >= n || cleanedText[end].isWhitespace()
+                if (followedBySpaceOrEnd) {
+                    emitSentence(cleanedText, sentenceStart, end, result)
+                    i = end
+                    while (i < n && cleanedText[i].isWhitespace()) i++
+                    sentenceStart = i
+                    continue
+                }
+            }
+            i++
+        }
+        if (sentenceStart < n) {
+            emitSentence(cleanedText, sentenceStart, n, result)
+        }
+        return result
+    }
+
+    private fun emitSentence(
+        source: String,
+        rawStart: Int,
+        rawEnd: Int,
+        out: MutableList<ReadAloudSentence>,
+    ) {
+        var s = rawStart
+        var e = rawEnd
+        while (s < e && source[s].isWhitespace()) s++
+        while (e > s && source[e - 1].isWhitespace()) e--
+        if (e <= s) return
+        val text = source.substring(s, e).replace(Regex("""\s+"""), " ").trim()
+        if (text.any { it.isLetterOrDigit() }) {
+            out += ReadAloudSentence(text = text, startOffset = s, endOffset = e)
+        }
+    }
+
+    private fun isAbbreviationOrDecimal(text: String, dotIndex: Int): Boolean {
+        if (text[dotIndex] != '.') return false
+        val prev = text.getOrNull(dotIndex - 1)
+        val next = text.getOrNull(dotIndex + 1)
+        if (prev != null && prev.isDigit() && next != null && next.isDigit()) return true
+        // Single-letter initials like "J. Smith"
+        if (prev != null && prev.isUpperCase()) {
+            val beforePrev = text.getOrNull(dotIndex - 2)
+            if (beforePrev == null || beforePrev.isWhitespace() || beforePrev == '(') return true
+        }
+        var tokenStart = dotIndex
+        while (tokenStart > 0 && (text[tokenStart - 1].isLetter() || text[tokenStart - 1] == '.')) {
+            tokenStart--
+        }
+        val token = text.substring(tokenStart, dotIndex).lowercase()
+        return token in readAloudAbbreviations
+    }
+
     /**
      * Produces a single-line, cleaned representation suitable for resilient substring matching.
      */

@@ -1,5 +1,7 @@
 package com.lexpira.feature.reader
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,25 +11,58 @@ import com.lexpira.core.ai.domain.ContextualExplanationRequest
 import com.lexpira.core.ai.domain.ExplainWordService
 import com.lexpira.core.ai.domain.TextSummaryRequest
 import com.lexpira.core.annotation.model.DocumentTextAnchor
+import com.lexpira.core.annotation.model.FigureExcerpt
+import com.lexpira.core.annotation.model.MatrixColumnId
+import com.lexpira.core.annotation.model.MatrixColumnType
+import com.lexpira.core.annotation.model.MatrixId
+import com.lexpira.core.annotation.model.SynthesisMatrixDetail
+import com.lexpira.core.annotation.repository.FigureExcerptRepository
+import com.lexpira.core.annotation.repository.SynthesisMatrixRepository
+import com.lexpira.core.document.PageRect
+import java.io.ByteArrayOutputStream
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.TimeProvider
+import com.lexpira.core.common.audio.OfflineSpeechEngine
 import com.lexpira.core.common.i18n.AppStrings
 import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.AiPreferences
+import com.lexpira.core.common.preferences.ReaderLayoutMode
 import com.lexpira.core.common.preferences.UserPreferenceSource
+import com.lexpira.core.common.preferences.UserPreferences
 import com.lexpira.core.common.text.PdfTextCleaner
+import com.lexpira.core.common.timer.FocusTimerManager
+import com.lexpira.core.common.timer.FocusTimerPreset
+import com.lexpira.core.common.timer.FocusTimerState
+import com.lexpira.core.database.entity.DocumentBookmarkEntity
+import com.lexpira.core.database.entity.DocumentMetadataEntity
+import com.lexpira.core.database.entity.DocumentTocCacheEntity
+import com.lexpira.core.database.entity.ReadingSessionEntity
+import com.lexpira.core.document.bibliography.ReadingStatus
+import com.lexpira.core.document.DocumentBookmark
 import com.lexpira.core.document.DocumentEngine
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
 import com.lexpira.core.document.DocumentSession
 import com.lexpira.core.document.DocumentSource
+import com.lexpira.core.document.DocumentToc
+import com.lexpira.core.document.ExternalLink
+import com.lexpira.core.document.GotoLink
+import com.lexpira.core.document.PageLinks
 import com.lexpira.core.document.ReadingAppearance
 import com.lexpira.core.document.ReadingPosition
 import com.lexpira.core.document.SearchHit
+import com.lexpira.core.document.TocEntry
+import com.lexpira.core.document.TocSource
 import com.lexpira.core.input.HoverWordResult
 import com.lexpira.core.pdf.AndroidxPdfSession
+import com.lexpira.core.pdf.HeuristicTocExtractor
+import com.lexpira.core.pdf.PdfCatalogParser
+import com.lexpira.core.pdf.PdfThumbnailGenerator
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -39,10 +74,22 @@ import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import java.util.UUID
 import javax.inject.Inject
 
+private data class ReaderRuntimeServices(
+    val thumbnailGenerator: PdfThumbnailGenerator? = null,
+    val speechEngine: OfflineSpeechEngine? = null,
+    val appContext: Context? = null,
+    val focusTimerManager: FocusTimerManager? = null,
+    val figureExcerptRepository: FigureExcerptRepository? = null,
+    val synthesisMatrixRepository: SynthesisMatrixRepository? = null,
+)
+
 @HiltViewModel
-class ReaderViewModel @Inject constructor(
+class ReaderViewModel private constructor(
     private val repository: DocumentRepository,
     private val engine: DocumentEngine,
     private val explainWordService: ExplainWordService,
@@ -56,7 +103,91 @@ class ReaderViewModel @Inject constructor(
     private val localSummary: com.lexpira.core.dictionary.language.LocalSummaryService,
     private val vocabularyCaptureRepository: com.lexpira.core.dictionary.repository.RoomVocabularyCaptureRepository,
     private val hoverOrchestrator: HoverTranslationOrchestrator,
+    private val runtimeServices: ReaderRuntimeServices,
 ) : ViewModel() {
+
+    private val thumbnailGenerator: PdfThumbnailGenerator? get() = runtimeServices.thumbnailGenerator
+    private val speechEngine: OfflineSpeechEngine? get() = runtimeServices.speechEngine
+    private val appContext: Context? get() = runtimeServices.appContext
+    private val focusTimerManager: FocusTimerManager? get() = runtimeServices.focusTimerManager
+    private val figureExcerptRepository: FigureExcerptRepository? get() = runtimeServices.figureExcerptRepository
+    private val synthesisMatrixRepository: SynthesisMatrixRepository? get() = runtimeServices.synthesisMatrixRepository
+
+    @Inject
+    constructor(
+        repository: DocumentRepository,
+        engine: DocumentEngine,
+        explainWordService: ExplainWordService,
+        preferencesStore: UserPreferenceSource,
+        timeProvider: TimeProvider,
+        languageTools: com.lexpira.core.dictionary.language.LanguageTools,
+        sourceResolver: com.lexpira.core.dictionary.repository.VocabularySourceResolver,
+        database: com.lexpira.core.database.LexpiraDatabase,
+        languagePreferences: com.lexpira.core.dictionary.language.LanguagePreferences,
+        pdfSharing: PdfShareService,
+        localSummary: com.lexpira.core.dictionary.language.LocalSummaryService,
+        vocabularyCaptureRepository: com.lexpira.core.dictionary.repository.RoomVocabularyCaptureRepository,
+        hoverOrchestrator: HoverTranslationOrchestrator,
+        thumbnailGenerator: PdfThumbnailGenerator,
+        speechEngine: OfflineSpeechEngine,
+        focusTimerManager: FocusTimerManager,
+        figureExcerptRepository: FigureExcerptRepository,
+        synthesisMatrixRepository: SynthesisMatrixRepository,
+        @ApplicationContext appContext: Context,
+    ) : this(
+        repository = repository,
+        engine = engine,
+        explainWordService = explainWordService,
+        preferencesStore = preferencesStore,
+        timeProvider = timeProvider,
+        languageTools = languageTools,
+        sourceResolver = sourceResolver,
+        database = database,
+        languagePreferences = languagePreferences,
+        pdfSharing = pdfSharing,
+        localSummary = localSummary,
+        vocabularyCaptureRepository = vocabularyCaptureRepository,
+        hoverOrchestrator = hoverOrchestrator,
+        runtimeServices = ReaderRuntimeServices(
+            thumbnailGenerator = thumbnailGenerator,
+            speechEngine = speechEngine,
+            appContext = appContext,
+            focusTimerManager = focusTimerManager,
+            figureExcerptRepository = figureExcerptRepository,
+            synthesisMatrixRepository = synthesisMatrixRepository,
+        ),
+    )
+
+    constructor(
+        repository: DocumentRepository,
+        engine: DocumentEngine,
+        explainWordService: ExplainWordService,
+        preferencesStore: UserPreferenceSource,
+        timeProvider: TimeProvider,
+        languageTools: com.lexpira.core.dictionary.language.LanguageTools,
+        sourceResolver: com.lexpira.core.dictionary.repository.VocabularySourceResolver,
+        database: com.lexpira.core.database.LexpiraDatabase,
+        languagePreferences: com.lexpira.core.dictionary.language.LanguagePreferences,
+        pdfSharing: PdfShareService,
+        localSummary: com.lexpira.core.dictionary.language.LocalSummaryService,
+        vocabularyCaptureRepository: com.lexpira.core.dictionary.repository.RoomVocabularyCaptureRepository,
+        hoverOrchestrator: HoverTranslationOrchestrator,
+    ) : this(
+        repository = repository,
+        engine = engine,
+        explainWordService = explainWordService,
+        preferencesStore = preferencesStore,
+        timeProvider = timeProvider,
+        languageTools = languageTools,
+        sourceResolver = sourceResolver,
+        database = database,
+        languagePreferences = languagePreferences,
+        pdfSharing = pdfSharing,
+        localSummary = localSummary,
+        vocabularyCaptureRepository = vocabularyCaptureRepository,
+        hoverOrchestrator = hoverOrchestrator,
+        runtimeServices = ReaderRuntimeServices(),
+    )
 
     sealed interface UiState {
         data object Loading : UiState
@@ -126,17 +257,125 @@ class ReaderViewModel @Inject constructor(
     @Volatile
     private var cachedStrings: AppStrings = AppStrings.en
 
+    @Volatile
+    private var effectiveDarkUi: Boolean = false
+
+    val userPreferences: StateFlow<UserPreferences> = preferencesStore.preferences
+        .stateIn(
+            viewModelScope,
+            kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000),
+            UserPreferences(),
+        )
+
+    private val _toc = MutableStateFlow<DocumentToc?>(null)
+    val toc: StateFlow<DocumentToc?> = _toc.asStateFlow()
+
+    private val _tocLoading = MutableStateFlow(false)
+    val tocLoading: StateFlow<Boolean> = _tocLoading.asStateFlow()
+
+    private val _bookmarks = MutableStateFlow<List<DocumentBookmark>>(emptyList())
+    val bookmarks: StateFlow<List<DocumentBookmark>> = _bookmarks.asStateFlow()
+
+    val navigationHistory = NavigationHistoryStack()
+
+    private val _returnPillTarget = MutableStateFlow<NavHistoryEntry?>(null)
+    val returnPillTarget: StateFlow<NavHistoryEntry?> = _returnPillTarget.asStateFlow()
+    private var returnPillJob: Job? = null
+
+    private var bookmarksJob: Job? = null
+    private var tocJob: Job? = null
+    private var peekJob: Job? = null
+    private var currentDocContentHash: String? = null
+    private var currentDocDomainHint: String? = null
+    private var currentDocReadingStatus: ReadingStatus = ReadingStatus.TO_READ
+    private var completionPromptShownForSession: Boolean = false
+    private val pageLinksCache = LinkedHashMap<Int, PageLinks>()
+    private val pageLayoutCache = LinkedHashMap<Int, PageColumnAnalysis>()
+
+    sealed interface CitationPeekUi {
+        data object Hidden : CitationPeekUi
+        data object Loading : CitationPeekUi
+        data class Ready(
+            val target: CitationPeekTarget,
+            val croppedBitmap: Bitmap? = null,
+        ) : CitationPeekUi
+        data class NotFound(val message: String) : CitationPeekUi
+    }
+
+    private val _citationPeek = MutableStateFlow<CitationPeekUi>(CitationPeekUi.Hidden)
+    val citationPeek: StateFlow<CitationPeekUi> = _citationPeek.asStateFlow()
+
+    private val _showCompletePrompt = MutableStateFlow(false)
+    val showCompletePrompt: StateFlow<Boolean> = _showCompletePrompt.asStateFlow()
+
+    val focusTimerState: StateFlow<FocusTimerState> =
+        focusTimerManager?.state ?: MutableStateFlow(FocusTimerState()).asStateFlow()
+
+    fun selectFocusPreset(preset: FocusTimerPreset) = focusTimerManager?.selectPreset(preset)
+    fun toggleFocusTimer() = focusTimerManager?.togglePlayPause()
+    fun resetFocusTimer() = focusTimerManager?.reset()
+    fun dismissFocusTimer() = focusTimerManager?.dismiss()
+    fun acknowledgeFocusDone() = focusTimerManager?.acknowledgeCompletion()
+
+    private var readingSessionStartedAtMs: Long = 0L
+    private var readingSessionStartPage: Int = 0
+    private var readingSessionLastPage: Int = 0
+    private val readingSessionVisitedPages = LinkedHashSet<Int>()
+
+    private val readAloudController: ReadAloudController? = speechEngine?.let { engineRef ->
+        ReadAloudController(
+            speechEngine = engineRef,
+            scope = viewModelScope,
+            pageContentProvider = { pageIndex ->
+                val rawText = pageTextFor(pageIndex) ?: return@ReadAloudController null
+                val blocks = (session?.pageTextBlocks(pageIndex) as? AppResult.Ok)?.value.orEmpty()
+                ReadAloudPageContent(pageIndex = pageIndex, rawText = rawText, blocks = blocks)
+            },
+            onNavigateToPage = { pageIndex ->
+                session?.navigation()?.goToPage(pageIndex)
+            },
+            onNoTextMessage = { cachedStrings.reader.nav.readAloudNoTextOnPage },
+        )
+    }
+
+    val readAloudState: StateFlow<ReadAloudState> =
+        readAloudController?.state ?: MutableStateFlow(ReadAloudState()).asStateFlow()
+
     init {
         viewModelScope.launch {
             preferencesStore.preferences.collect { prefs ->
                 cachedStrings = AppStrings.forLanguage(prefs.appLanguage)
-                val current = _uiState.value
-                if (current is UiState.Ready && !current.hasAppearanceOverride) {
-                    val globalAppearance = ReadingAppearance.byId(prefs.globalAppearanceId)
-                    if (current.appearance != globalAppearance) {
-                        _uiState.value = current.copy(appearance = globalAppearance)
-                    }
-                }
+                readAloudController?.configureVoicePreferences(
+                    speechRate = prefs.ttsSpeechRate,
+                    preferredVoiceEn = prefs.ttsPreferredVoiceEn,
+                    preferredVoiceTr = prefs.ttsPreferredVoiceTr,
+                )
+                applyReactiveGlobalAppearance(prefs)
+            }
+        }
+    }
+
+    fun updateEffectiveDarkTheme(isDarkUi: Boolean) {
+        if (effectiveDarkUi == isDarkUi) return
+        effectiveDarkUi = isDarkUi
+        viewModelScope.launch {
+            applyReactiveGlobalAppearance(preferencesStore.preferences.first())
+        }
+    }
+
+    private fun resolveGlobalAppearanceId(prefs: UserPreferences): String =
+        if (effectiveDarkUi && !prefs.autoNightAppearanceId.isNullOrBlank()) {
+            prefs.autoNightAppearanceId!!
+        } else {
+            prefs.globalAppearanceId
+        }
+
+    private fun applyReactiveGlobalAppearance(prefs: UserPreferences) {
+        val current = _uiState.value
+        if (current is UiState.Ready && !current.hasAppearanceOverride) {
+            val targetAppearance = ReadingAppearance.byId(resolveGlobalAppearanceId(prefs))
+            if (current.appearance != targetAppearance) {
+                _uiState.value = current.copy(appearance = targetAppearance)
             }
         }
     }
@@ -903,7 +1142,7 @@ class ReaderViewModel @Inject constructor(
                 val resolvedStrings = AppStrings.forLanguage(prefs.appLanguage)
                 cachedStrings = resolvedStrings
                 val overrideId = doc?.appearanceOverrideId
-                val appearanceId = overrideId ?: prefs.globalAppearanceId
+                val appearanceId = overrideId ?: resolveGlobalAppearanceId(prefs)
                 val targetPage = (pendingJumpToPage ?: position?.pageIndex ?: 0)
                     .coerceIn(0, (pdfSession.pageCount - 1).coerceAtLeast(0))
                 val targetOffsetFraction = if (pendingJumpToPage != null) {
@@ -916,7 +1155,23 @@ class ReaderViewModel @Inject constructor(
                 } else {
                     0f
                 }
-                repository.markOpened(DocumentId(id), timeProvider.nowMillis())
+                val now = timeProvider.nowMillis()
+                repository.markOpened(DocumentId(id), now)
+                currentDocContentHash = runCatching { database.documentDao().getById(id)?.contentHash }.getOrNull()
+                loadAndTouchDocumentMetadata(id, now)
+                pageLinksCache.clear()
+                pageLayoutCache.clear()
+                navigationHistory.clear()
+                _returnPillTarget.value = null
+                _citationPeek.value = CitationPeekUi.Hidden
+                _showCompletePrompt.value = false
+                completionPromptShownForSession = false
+                readingSessionStartedAtMs = now
+                readingSessionStartPage = targetPage
+                readingSessionLastPage = targetPage
+                readingSessionVisitedPages.clear()
+                readingSessionVisitedPages.add(targetPage)
+
                 _uiState.value = UiState.Ready(
                     documentId = id,
                     title = doc?.title ?: resolvedStrings.reader.documentFallbackTitle,
@@ -929,8 +1184,677 @@ class ReaderViewModel @Inject constructor(
                     initialZoom = position?.zoom ?: 1f,
                 )
                 pendingJumpToPage = null
+                startBookmarkObservation(id)
+                loadTableOfContents(id, source, currentDocContentHash.orEmpty(), pdfSession.pageCount)
             }
         }
+    }
+
+    private fun startBookmarkObservation(docId: String) {
+        bookmarksJob?.cancel()
+        bookmarksJob = viewModelScope.launch {
+            runCatching {
+                database.documentBookmarkDao().observeForDocument(docId).collect { entities ->
+                    _bookmarks.value = entities.map { e ->
+                        DocumentBookmark(
+                            bookmarkId = e.bookmarkId,
+                            documentId = e.documentId,
+                            pageIndex = e.pageIndex,
+                            pageOffsetFraction = e.pageOffsetFraction,
+                            label = e.label,
+                            colorArgb = e.colorArgb,
+                            createdAt = e.createdAt,
+                            updatedAt = e.updatedAt,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadTableOfContents(
+        docId: String,
+        source: DocumentSource,
+        contentHash: String,
+        pageCount: Int,
+    ) {
+        tocJob?.cancel()
+        tocJob = viewModelScope.launch {
+            _tocLoading.value = true
+            try {
+                val cached = runCatching { database.documentTocCacheDao().get(docId) }.getOrNull()
+                if (cached != null && cached.contentHash == contentHash) {
+                    val decoded = runCatching { tocJson.decodeFromString<List<TocEntry>>(cached.entriesJson) }.getOrNull()
+                    val tocSource = runCatching { TocSource.valueOf(cached.source) }.getOrDefault(TocSource.PDF_OUTLINE)
+                    if (decoded != null) {
+                        _toc.value = DocumentToc(entries = decoded, source = tocSource)
+                        return@launch
+                    }
+                }
+
+                val ctx = appContext
+                val parsedOutlines = if (ctx != null) {
+                    withContext(Dispatchers.IO) {
+                        PdfCatalogParser.parse(ctx, source).outlines
+                    }
+                } else {
+                    emptyList()
+                }
+
+                val resolved = if (parsedOutlines.isNotEmpty()) {
+                    DocumentToc(entries = parsedOutlines, source = TocSource.PDF_OUTLINE)
+                } else {
+                    val heuristic = HeuristicTocExtractor.extract(pageCount = pageCount) { p ->
+                        pageTextFor(p)
+                    }
+                    DocumentToc(entries = heuristic, source = TocSource.HEURISTIC)
+                }
+
+                _toc.value = resolved
+                runCatching {
+                    database.documentTocCacheDao().upsert(
+                        DocumentTocCacheEntity(
+                            documentId = docId,
+                            contentHash = contentHash,
+                            source = resolved.source.name,
+                            entriesJson = tocJson.encodeToString(resolved.entries),
+                            extractedAt = timeProvider.nowMillis(),
+                        ),
+                    )
+                }
+            } finally {
+                _tocLoading.value = false
+            }
+        }
+    }
+
+    fun toggleBookmarkOnPage(
+        pageIndex: Int,
+        offsetFraction: Float = 0f,
+        onCompleted: (added: Boolean) -> Unit = {},
+    ) {
+        val id = documentId ?: return
+        viewModelScope.launch {
+            val existing = runCatching {
+                database.documentBookmarkDao().forDocumentPage(id, pageIndex)
+            }.getOrDefault(emptyList())
+            if (existing.isNotEmpty()) {
+                existing.forEach { database.documentBookmarkDao().delete(it.bookmarkId) }
+                onCompleted(false)
+            } else {
+                val now = timeProvider.nowMillis()
+                val label = cachedStrings.reader.nav.bookmarkDefaultLabel(pageIndex + 1)
+                database.documentBookmarkDao().upsert(
+                    DocumentBookmarkEntity(
+                        bookmarkId = UUID.randomUUID().toString(),
+                        documentId = id,
+                        pageIndex = pageIndex,
+                        pageOffsetFraction = offsetFraction.coerceIn(0f, 1f),
+                        label = label,
+                        colorArgb = BOOKMARK_COLORS.first(),
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                )
+                onCompleted(true)
+            }
+        }
+    }
+
+    fun addBookmark(
+        pageIndex: Int,
+        offsetFraction: Float = 0f,
+        label: String? = null,
+        colorArgb: Int = BOOKMARK_COLORS.first(),
+    ) {
+        val id = documentId ?: return
+        viewModelScope.launch {
+            val now = timeProvider.nowMillis()
+            database.documentBookmarkDao().upsert(
+                DocumentBookmarkEntity(
+                    bookmarkId = UUID.randomUUID().toString(),
+                    documentId = id,
+                    pageIndex = pageIndex,
+                    pageOffsetFraction = offsetFraction.coerceIn(0f, 1f),
+                    label = label?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: cachedStrings.reader.nav.bookmarkDefaultLabel(pageIndex + 1),
+                    colorArgb = colorArgb,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+        }
+    }
+
+    fun updateBookmark(bookmarkId: String, label: String, colorArgb: Int) {
+        viewModelScope.launch {
+            val existing = database.documentBookmarkDao().byId(bookmarkId) ?: return@launch
+            database.documentBookmarkDao().upsert(
+                existing.copy(
+                    label = label.trim().ifEmpty { existing.label },
+                    colorArgb = colorArgb,
+                    updatedAt = timeProvider.nowMillis(),
+                ),
+            )
+        }
+    }
+
+    fun deleteBookmark(bookmarkId: String) {
+        viewModelScope.launch {
+            database.documentBookmarkDao().delete(bookmarkId)
+        }
+    }
+
+    suspend fun loadThumbnail(pageIndex: Int): Bitmap? {
+        val gen = thumbnailGenerator ?: return null
+        val id = documentId ?: return null
+        val pdfSession = session as? AndroidxPdfSession ?: return null
+        return gen.thumbnailFor(id, currentDocContentHash, pdfSession, pageIndex)
+    }
+
+    suspend fun loadHighResPageBitmap(pageIndex: Int): Bitmap? {
+        val pdfSession = session as? AndroidxPdfSession ?: return null
+        return withContext(Dispatchers.IO) {
+            pdfSession.renderPageBitmap(pageIndex)
+        }
+    }
+
+    suspend fun pageLinksFor(pageIndex: Int): PageLinks {
+        pageLinksCache[pageIndex]?.let { return it }
+        val current = session ?: return PageLinks()
+        if (current.isClosed) return PageLinks()
+        val loaded = (current.pageLinks(pageIndex) as? AppResult.Ok)?.value ?: PageLinks()
+        pageLinksCache[pageIndex] = loaded
+        while (pageLinksCache.size > 16) {
+            pageLinksCache.remove(pageLinksCache.keys.first())
+        }
+        return loaded
+    }
+
+    suspend fun findInternalLinkAt(pageIndex: Int, pdfX: Float, pdfY: Float): GotoLink? {
+        val links = pageLinksFor(pageIndex)
+        return links.gotoLinks.firstOrNull { link ->
+            link.bounds.any { it.contains(pdfX, pdfY) }
+        }
+    }
+
+    suspend fun findExternalLinkAt(pageIndex: Int, pdfX: Float, pdfY: Float): ExternalLink? {
+        val links = pageLinksFor(pageIndex)
+        return links.externalLinks.firstOrNull { link ->
+            link.bounds.any { it.contains(pdfX, pdfY) }
+        }
+    }
+
+    suspend fun pageHeightPoints(pageIndex: Int): Float {
+        val current = session ?: return 0f
+        if (current.isClosed || pageIndex !in 0 until current.pageCount) return 0f
+        return runCatching { current.pageSizePoints(pageIndex).heightPoints }.getOrDefault(0f)
+    }
+
+    // ---- Citation & Figure Peek ------------------------------------------------
+
+    /**
+     * Checks whether a tapped internal [link] targets a bibliography reference, figure, table,
+     * or equation. If so, opens [citationPeek] and returns `true`; otherwise returns `false`
+     * so standard GoTo navigation jumps immediately.
+     */
+    suspend fun tryPeekFromGotoLink(
+        link: GotoLink,
+        sourcePageIndex: Int,
+        tapX: Float,
+        tapY: Float,
+    ): Boolean {
+        val current = session ?: return false
+        if (current.isClosed) return false
+        val contextHint = extractTapContextAround(sourcePageIndex, tapX, tapY)
+        val target = CitationPeekResolver.resolveFromGotoLink(
+            link = link,
+            sourceContextText = contextHint,
+            pageCount = current.pageCount,
+            pageTextProvider = { p -> pageTextFor(p) },
+            pageBlocksProvider = { p -> (current.pageTextBlocks(p) as? AppResult.Ok)?.value.orEmpty() },
+            pageSizeProvider = { p -> runCatching { current.pageSizePoints(p) }.getOrNull() },
+        ) ?: return false
+
+        val cropped = renderPeekCropBitmap(target)
+        _citationPeek.value = CitationPeekUi.Ready(target = target, croppedBitmap = cropped)
+        return true
+    }
+
+    /** Attempts to resolve a citation/figure pattern tapped directly on text without a PDF link. */
+    suspend fun tryPeekAtTapPoint(pageIndex: Int, tapX: Float, tapY: Float): Boolean {
+        val current = session ?: return false
+        if (current.isClosed) return false
+        val hint = extractTapContextAround(pageIndex, tapX, tapY) ?: return false
+        if (CitationPeekResolver.detectPattern(hint) == null) return false
+        val target = CitationPeekResolver.resolveFromText(
+            referenceText = hint,
+            pageCount = current.pageCount,
+            currentPageIndex = pageIndex,
+            pageTextProvider = { p -> pageTextFor(p) },
+            pageBlocksProvider = { p -> (current.pageTextBlocks(p) as? AppResult.Ok)?.value.orEmpty() },
+            pageSizeProvider = { p -> runCatching { current.pageSizePoints(p) }.getOrNull() },
+        ) ?: return false
+        val cropped = renderPeekCropBitmap(target)
+        _citationPeek.value = CitationPeekUi.Ready(target = target, croppedBitmap = cropped)
+        return true
+    }
+
+    /** Explicit peek triggered from a text selection matching `[14]`, `(Author, 2023)`, `Fig. 3`, etc. */
+    fun peekFromSelectedText(selectedText: String, currentPageIndex: Int) {
+        val current = session ?: return
+        if (current.isClosed) return
+        peekJob?.cancel()
+        _citationPeek.value = CitationPeekUi.Loading
+        peekJob = viewModelScope.launch {
+            val target = CitationPeekResolver.resolveFromText(
+                referenceText = selectedText,
+                pageCount = current.pageCount,
+                currentPageIndex = currentPageIndex,
+                pageTextProvider = { p -> pageTextFor(p) },
+                pageBlocksProvider = { p -> (current.pageTextBlocks(p) as? AppResult.Ok)?.value.orEmpty() },
+                pageSizeProvider = { p -> runCatching { current.pageSizePoints(p) }.getOrNull() },
+            )
+            if (target == null) {
+                _citationPeek.value = CitationPeekUi.NotFound(cachedStrings.reader.workspace.peekNotFoundMessage)
+            } else {
+                val cropped = renderPeekCropBitmap(target)
+                _citationPeek.value = CitationPeekUi.Ready(target = target, croppedBitmap = cropped)
+            }
+        }
+    }
+
+    fun dismissCitationPeek() {
+        peekJob?.cancel()
+        _citationPeek.value = CitationPeekUi.Hidden
+    }
+
+    private suspend fun renderPeekCropBitmap(target: CitationPeekTarget): Bitmap? {
+        val rect = target.cropRectPoints ?: return null
+        val pdfSession = session as? AndroidxPdfSession ?: return null
+        return withContext(Dispatchers.IO) {
+            pdfSession.renderRegionBitmap(target.targetPageIndex, rect)
+        }
+    }
+
+    // ---- Phase 4: Figure Excerpt Clipping & Send to Synthesis Matrix --------
+
+    private val _matrixDetailsForSend = MutableStateFlow<List<SynthesisMatrixDetail>>(emptyList())
+    val matrixDetailsForSend: StateFlow<List<SynthesisMatrixDetail>> = _matrixDetailsForSend.asStateFlow()
+
+    /** Loads all synthesis matrices with their columns so the reader can send highlights to a cell. */
+    fun refreshMatricesForSend() {
+        val repo = synthesisMatrixRepository ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val matrices = repo.allMatrices()
+            val details = matrices.mapNotNull { repo.detail(it.id) }
+            _matrixDetailsForSend.value = details
+        }
+    }
+
+    /** Creates a default literature synthesis matrix with localized academic columns and returns its detail. */
+    fun createDefaultMatrixForSend(onCreated: (SynthesisMatrixDetail) -> Unit) {
+        val repo = synthesisMatrixRepository ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val w2 = preferencesStore.currentStrings().research.workspace2
+            val columns = listOf(
+                w2.defaultColResearchQuestion to MatrixColumnType.TEXT,
+                w2.defaultColMethodology to MatrixColumnType.TEXT,
+                w2.defaultColDataset to MatrixColumnType.TEXT,
+                w2.defaultColKeyFindings to MatrixColumnType.TEXT,
+                w2.defaultColLimitations to MatrixColumnType.TEXT,
+                w2.defaultColMyNotes to MatrixColumnType.TEXT,
+            )
+            val created = repo.createMatrix(
+                title = w2.defaultMatrixTitle,
+                description = null,
+                collectionId = null,
+                initialColumns = columns,
+                createdAt = timeProvider.nowMillis(),
+            ).getOrNull() ?: return@launch
+            val refreshed = repo.allMatrices().mapNotNull { repo.detail(it.id) }
+            _matrixDetailsForSend.value = refreshed
+            withContext(Dispatchers.Main) { onCreated(created) }
+        }
+    }
+
+    /** Appends a quote/highlight snippet with optional annotation link into a synthesis matrix cell. */
+    fun sendSnippetToMatrix(
+        matrixId: MatrixId,
+        columnId: MatrixColumnId,
+        snippet: String,
+        annotationId: String?,
+        onResult: (Boolean) -> Unit,
+    ) {
+        val repo = synthesisMatrixRepository ?: run {
+            onResult(false)
+            return
+        }
+        val docId = documentId ?: run {
+            onResult(false)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = repo.appendHighlightToCell(
+                matrixId = matrixId,
+                documentId = DocumentId(docId),
+                columnId = columnId,
+                snippet = snippet,
+                annotationId = annotationId,
+                updatedAt = timeProvider.nowMillis(),
+            ) is AppResult.Ok
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
+
+    /** Saves the current lasso-selected PDF region as a persistent PNG [FigureExcerpt]. */
+    fun saveFigureExcerptFromLasso(
+        region: com.lexpira.core.ink.LassoRegion,
+        ocrText: String?,
+        caption: String?,
+        onSaved: (FigureExcerpt?) -> Unit,
+    ) {
+        val repo = figureExcerptRepository ?: run {
+            onSaved(null)
+            return
+        }
+        val pdfSession = session as? AndroidxPdfSession ?: run {
+            onSaved(null)
+            return
+        }
+        val docId = documentId ?: run {
+            onSaved(null)
+            return
+        }
+        val docTitle = (uiState.value as? UiState.Ready)?.title ?: docId
+        viewModelScope.launch(Dispatchers.IO) {
+            val cropRect = PageRect(
+                left = region.bounds.left,
+                top = region.bounds.top,
+                right = region.bounds.right,
+                bottom = region.bounds.bottom,
+            )
+            val bitmap = pdfSession.renderRegionBitmap(region.pageIndex, cropRect)
+            if (bitmap == null) {
+                withContext(Dispatchers.Main) { onSaved(null) }
+                return@launch
+            }
+            val bytes = try {
+                ByteArrayOutputStream().use { baos ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                    baos.toByteArray()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            val effectiveCaption = caption?.trim()?.takeIf { it.isNotEmpty() }
+                ?: ocrText?.trim()?.lineSequence()?.firstOrNull()?.take(80)?.takeIf { it.isNotBlank() }
+                ?: "$docTitle · p. ${region.pageIndex + 1}"
+            val saved = repo.saveExcerpt(
+                documentId = DocumentId(docId),
+                documentTitleSnapshot = docTitle,
+                pageIndex = region.pageIndex,
+                cropRect = cropRect,
+                pngBytes = bytes,
+                caption = effectiveCaption,
+                ocrText = ocrText?.trim()?.takeIf { it.isNotEmpty() },
+                createdAt = timeProvider.nowMillis(),
+            ).getOrNull()
+            withContext(Dispatchers.Main) { onSaved(saved) }
+        }
+    }
+
+    /** Saves a cropped [CitationPeekTarget] bitmap as a persistent PNG [FigureExcerpt]. */
+    fun saveFigureExcerptFromPeek(
+        target: CitationPeekTarget,
+        bitmap: Bitmap?,
+        onSaved: (FigureExcerpt?) -> Unit,
+    ) {
+        val repo = figureExcerptRepository
+        val docId = documentId
+        if (repo == null || docId == null || bitmap == null || bitmap.isRecycled) {
+            onSaved(null)
+            return
+        }
+        val docTitle = (uiState.value as? UiState.Ready)?.title ?: docId
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = runCatching {
+                ByteArrayOutputStream().use { baos ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                    baos.toByteArray()
+                }
+            }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                withContext(Dispatchers.Main) { onSaved(null) }
+                return@launch
+            }
+            val saved = repo.saveExcerpt(
+                documentId = DocumentId(docId),
+                documentTitleSnapshot = docTitle,
+                pageIndex = target.targetPageIndex,
+                cropRect = target.cropRectPoints,
+                pngBytes = bytes,
+                caption = target.label,
+                ocrText = target.excerptText.takeIf { it.isNotBlank() },
+                createdAt = timeProvider.nowMillis(),
+            ).getOrNull()
+            withContext(Dispatchers.Main) { onSaved(saved) }
+        }
+    }
+
+    private suspend fun extractTapContextAround(pageIndex: Int, tapX: Float, tapY: Float): String? {
+        val current = session ?: return null
+        val hit = (current.textSelection().wordAt(pageIndex, tapX, tapY) as? AppResult.Ok)?.value ?: return null
+        if (hit.charStart >= 0) {
+            val pageText = pageTextFor(pageIndex)
+            if (!pageText.isNullOrBlank()) {
+                val from = (hit.charStart - 24).coerceAtLeast(0)
+                val to = (hit.charEnd + 28).coerceAtMost(pageText.length)
+                if (to > from) {
+                    val window = pageText.substring(from, to)
+                    CitationPeekResolver.detectPattern(window)?.let { return it.raw }
+                }
+            }
+        }
+        return hit.word
+    }
+
+    // ---- Reading metadata & lifecycle session flush ----------------------------
+
+    private suspend fun loadAndTouchDocumentMetadata(docId: String, now: Long) {
+        runCatching {
+            val existing = database.documentMetadataDao().getByDocumentId(docId)
+            currentDocDomainHint = existing?.domainHint
+            val status = existing?.readingStatus?.let {
+                runCatching { ReadingStatus.valueOf(it) }.getOrNull()
+            } ?: ReadingStatus.TO_READ
+            if (status == ReadingStatus.TO_READ) {
+                currentDocReadingStatus = ReadingStatus.READING
+                if (existing != null) {
+                    database.documentMetadataDao().updateReadingStatus(docId, ReadingStatus.READING.name, now)
+                } else {
+                    database.documentMetadataDao().upsert(
+                        DocumentMetadataEntity(
+                            documentId = docId,
+                            readingStatus = ReadingStatus.READING.name,
+                            updatedAt = now,
+                        ),
+                    )
+                }
+            } else {
+                currentDocReadingStatus = status
+            }
+        }
+    }
+
+    fun markDocumentCompleted() {
+        val id = documentId ?: return
+        _showCompletePrompt.value = false
+        currentDocReadingStatus = ReadingStatus.COMPLETED
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val now = timeProvider.nowMillis()
+                val existing = database.documentMetadataDao().getByDocumentId(id)
+                if (existing != null) {
+                    database.documentMetadataDao().updateReadingStatus(id, ReadingStatus.COMPLETED.name, now)
+                } else {
+                    database.documentMetadataDao().upsert(
+                        DocumentMetadataEntity(
+                            documentId = id,
+                            readingStatus = ReadingStatus.COMPLETED.name,
+                            updatedAt = now,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissCompletePrompt() {
+        _showCompletePrompt.value = false
+    }
+
+    /** Persists the current reading session on backgrounding and optionally starts a fresh window. */
+    fun flushReadingSession(restartAfterFlush: Boolean = false) {
+        persistReadingSessionIfMeaningful()
+        if (restartAfterFlush && documentId != null) {
+            val now = timeProvider.nowMillis()
+            readingSessionStartedAtMs = now
+            readingSessionStartPage = readingSessionLastPage
+            readingSessionVisitedPages.clear()
+            readingSessionVisitedPages.add(readingSessionLastPage)
+        }
+    }
+
+    suspend fun analyzePageLayout(pageIndex: Int): PageColumnAnalysis {
+        pageLayoutCache[pageIndex]?.let { return it }
+        val current = session ?: return PageColumnAnalysis(null, null, null)
+        if (current.isClosed || pageIndex !in 0 until current.pageCount) {
+            return PageColumnAnalysis(null, null, null)
+        }
+        val size = runCatching { current.pageSizePoints(pageIndex) }.getOrNull()
+            ?: return PageColumnAnalysis(null, null, null)
+        val blocks = (current.pageTextBlocks(pageIndex) as? AppResult.Ok)?.value.orEmpty()
+        val analysis = PageLayoutAnalyzer.analyze(size.widthPoints, size.heightPoints, blocks)
+        pageLayoutCache[pageIndex] = analysis
+        while (pageLayoutCache.size > 12) {
+            pageLayoutCache.remove(pageLayoutCache.keys.first())
+        }
+        return analysis
+    }
+
+    // ---- Navigation history & floating return pill -----------------------------
+
+    fun recordNavigationJump(
+        fromPage: Int,
+        fromOffset: Float,
+        toPage: Int,
+        reason: NavJumpReason = NavJumpReason.EXPLICIT_JUMP,
+        explicitJump: Boolean = true,
+    ) {
+        val recorded = navigationHistory.recordJump(fromPage, fromOffset, toPage, reason, explicitJump)
+        if (recorded) {
+            showReturnPill(navigationHistory.latestBackTarget)
+        }
+    }
+
+    fun navigateBack(currentPage: Int, currentOffset: Float = 0f): NavHistoryEntry? {
+        val target = navigationHistory.goBack(currentPage, currentOffset) ?: return null
+        dismissReturnPill()
+        return target
+    }
+
+    fun navigateForward(currentPage: Int, currentOffset: Float = 0f): NavHistoryEntry? {
+        val target = navigationHistory.goForward(currentPage, currentOffset) ?: return null
+        dismissReturnPill()
+        return target
+    }
+
+    fun dismissReturnPill() {
+        returnPillJob?.cancel()
+        _returnPillTarget.value = null
+    }
+
+    private fun showReturnPill(entry: NavHistoryEntry?) {
+        returnPillJob?.cancel()
+        _returnPillTarget.value = entry
+        if (entry != null) {
+            returnPillJob = viewModelScope.launch {
+                delay(RETURN_PILL_TIMEOUT_MS)
+                _returnPillTarget.value = null
+            }
+        }
+    }
+
+    // ---- Reader layout, ruler & Read-Aloud actions -----------------------------
+
+    fun setReaderLayoutMode(mode: ReaderLayoutMode) {
+        viewModelScope.launch { preferencesStore.setReaderLayoutMode(mode) }
+    }
+
+    fun setLockHorizontalPan(locked: Boolean) {
+        viewModelScope.launch { preferencesStore.setLockHorizontalPan(locked) }
+    }
+
+    fun setReadingRulerEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesStore.setReadingRulerEnabled(enabled) }
+    }
+
+    fun setReadingRulerHeightDp(heightDp: Float) {
+        viewModelScope.launch { preferencesStore.setReadingRulerHeightDp(heightDp) }
+    }
+
+    fun setReadingRulerDimAlpha(alpha: Float) {
+        viewModelScope.launch { preferencesStore.setReadingRulerDimAlpha(alpha) }
+    }
+
+    fun setReadingRulerFollowHover(follow: Boolean) {
+        viewModelScope.launch { preferencesStore.setReadingRulerFollowHover(follow) }
+    }
+
+    fun startReadAloud(pageIndex: Int, selectedText: String? = null) {
+        val controller = readAloudController ?: return
+        val ready = _uiState.value as? UiState.Ready ?: return
+        val defaultLang = if (cachedStrings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) "tr" else "en"
+        if (!selectedText.isNullOrBlank()) {
+            controller.startFromSelection(pageIndex, ready.pageCount, selectedText, defaultLang)
+        } else {
+            controller.startFromPage(pageIndex, ready.pageCount, defaultLang)
+        }
+    }
+
+    fun toggleReadAloudPlayPause() {
+        readAloudController?.playPause()
+    }
+
+    fun nextReadAloudSentence() {
+        readAloudController?.nextSentence()
+    }
+
+    fun previousReadAloudSentence() {
+        readAloudController?.previousSentence()
+    }
+
+    fun setReadAloudSpeed(rate: Float) {
+        readAloudController?.setSpeed(rate)
+        viewModelScope.launch {
+            preferencesStore.setTtsSpeechRate(rate)
+            runCatching {
+                val existing = database.learningSettingsDao().get() ?: return@runCatching
+                database.learningSettingsDao().upsert(
+                    existing.copy(ttsSpeechRate = rate, updatedAt = timeProvider.nowMillis()),
+                )
+            }
+        }
+    }
+
+    fun toggleReadAloudStripCitations() {
+        val cur = readAloudState.value.stripCitations
+        readAloudController?.setStripCitations(!cur)
+    }
+
+    fun stopReadAloud() {
+        readAloudController?.stop()
     }
 
     fun setAppearance(appearanceId: String) {
@@ -955,7 +1879,7 @@ class ReaderViewModel @Inject constructor(
             val current = _uiState.value
             if (current is UiState.Ready) {
                 _uiState.value = current.copy(
-                    appearance = ReadingAppearance.byId(prefs.globalAppearanceId),
+                    appearance = ReadingAppearance.byId(resolveGlobalAppearanceId(prefs)),
                     hasAppearanceOverride = false,
                 )
             }
@@ -965,6 +1889,18 @@ class ReaderViewModel @Inject constructor(
     /** Called on viewport changes; persists the reading position with debounce. */
     fun onViewportChanged(pageIndex: Int, pageOffsetFraction: Float, zoom: Float) {
         val id = documentId ?: return
+        readingSessionLastPage = pageIndex
+        readingSessionVisitedPages.add(pageIndex)
+        val totalPages = session?.pageCount ?: 0
+        if (
+            totalPages > 1 &&
+            pageIndex == totalPages - 1 &&
+            currentDocReadingStatus != ReadingStatus.COMPLETED &&
+            !completionPromptShownForSession
+        ) {
+            completionPromptShownForSession = true
+            _showCompletePrompt.value = true
+        }
         positionSaveJob?.cancel()
         positionSaveJob = viewModelScope.launch {
             delay(POSITION_SAVE_DEBOUNCE_MS)
@@ -1176,7 +2112,7 @@ class ReaderViewModel @Inject constructor(
                 sourceSentence = boundedSentence,
                 sourceLanguage = null,
                 targetLanguage = prefs.responseLanguage,
-                domainHint = null,
+                domainHint = currentDocDomainHint,
                 providerId = prefs.providerId,
                 modelId = prefs.effectiveModelIdFor(prefs.providerId),
             )
@@ -1368,10 +2304,46 @@ class ReaderViewModel @Inject constructor(
     override fun onCleared() {
         positionSaveJob?.cancel()
         searchJob?.cancel()
+        bookmarksJob?.cancel()
+        tocJob?.cancel()
+        peekJob?.cancel()
+        returnPillJob?.cancel()
+        readAloudController?.stop()
+        persistReadingSessionIfMeaningful()
         sessionPassword = null
         hoverOrchestrator.clearSessionCaches()
         session?.close()
         super.onCleared()
+    }
+
+    @Suppress("OPT_IN_USAGE")
+    private fun persistReadingSessionIfMeaningful() {
+        val id = documentId ?: return
+        val started = readingSessionStartedAtMs
+        if (started <= 0L) return
+        val ended = timeProvider.nowMillis()
+        val duration = ended - started
+        if (duration < MIN_READING_SESSION_MS) return
+        val startPage = readingSessionStartPage
+        val endPage = readingSessionLastPage
+        val pagesRead = readingSessionVisitedPages.size.coerceAtLeast(1)
+        readingSessionStartedAtMs = 0L
+        GlobalScope.launch(Dispatchers.IO) {
+            runCatching {
+                database.readingSessionDao().upsert(
+                    ReadingSessionEntity(
+                        sessionId = UUID.randomUUID().toString(),
+                        documentId = id,
+                        startedAt = started,
+                        endedAt = ended,
+                        durationMs = duration,
+                        pagesRead = pagesRead,
+                        startPage = startPage,
+                        endPage = endPage,
+                    ),
+                )
+            }
+        }
     }
 
     private fun AppError.toUiError(strings: AppStrings): UiState = when (this) {
@@ -1412,7 +2384,10 @@ class ReaderViewModel @Inject constructor(
     companion object {
         private const val POSITION_SAVE_DEBOUNCE_MS = 800L
         internal const val SEARCH_DEBOUNCE_MS = 250L
+        private const val RETURN_PILL_TIMEOUT_MS = 6_000L
+        private const val MIN_READING_SESSION_MS = 5_000L
         const val MAX_SELECTION_CHARS = 3000
         const val MAX_SENTENCE_CHARS = 1500
+        private val tocJson = Json { ignoreUnknownKeys = true }
     }
 }
