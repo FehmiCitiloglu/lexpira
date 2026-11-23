@@ -27,8 +27,10 @@ import com.lexpira.core.database.dao.SynthesisMatrixDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.dao.CardSchedulingStateDao
 import com.lexpira.core.database.dao.CardTemplateDao
+import com.lexpira.core.database.dao.IncrementalReadingDao
 import com.lexpira.core.database.dao.LearningDeckDao
 import com.lexpira.core.database.dao.LearningNoteDao
+import com.lexpira.core.database.dao.LearningNoteTagDao
 import com.lexpira.core.database.dao.LearningSettingsDao
 import com.lexpira.core.database.dao.PracticeAttemptDao
 import com.lexpira.core.database.dao.ReviewEventDao
@@ -149,4 +151,10 @@ object DatabaseModule {
 
     @Provides
     fun provideSynthesisMatrixDao(db: LexpiraDatabase): SynthesisMatrixDao = db.synthesisMatrixDao()
+
+    @Provides
+    fun provideLearningNoteTagDao(db: LexpiraDatabase): LearningNoteTagDao = db.learningNoteTagDao()
+
+    @Provides
+    fun provideIncrementalReadingDao(db: LexpiraDatabase): IncrementalReadingDao = db.incrementalReadingDao()
 }

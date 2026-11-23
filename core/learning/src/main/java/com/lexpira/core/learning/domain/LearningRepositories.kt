@@ -69,6 +69,7 @@ interface DeckRepository {
     suspend fun allPresets(): List<SchedulerPreset>
     suspend fun presetById(presetId: String): SchedulerPreset?
     suspend fun savePreset(preset: SchedulerPreset): AppResult<SchedulerPreset>
+    suspend fun deleteNonDefaultPreset(presetId: String): AppResult<Unit>
     suspend fun assignPresetToDeck(deckId: String, presetId: String, replayHistory: Boolean = false): AppResult<Int>
 }
 
@@ -117,6 +118,7 @@ enum class ExportFormat {
     ANKI_TEXT_BASIC,
     ANKI_TEXT_REVERSED,
     ANKI_TEXT_CLOZE,
+    ANKI_APKG,
     JSON_BACKUP,
 }
 
@@ -128,6 +130,8 @@ data class DeckExportResult(
     val noteCount: Int,
     val cardCount: Int,
     val warnings: List<String> = emptyList(),
+    val binaryContent: ByteArray? = null,
+    val mediaCount: Int = 0,
 )
 
 data class DeckImportResult(
@@ -145,6 +149,16 @@ interface DeckImportService {
     suspend fun importDelimited(
         content: String,
         delimiter: Char,
+        targetDeckId: String,
+    ): AppResult<DeckImportResult>
+
+    suspend fun importApkg(
+        archiveBytes: ByteArray,
+        targetDeckId: String,
+    ): AppResult<DeckImportResult>
+
+    suspend fun importAnkiHeaderedTsv(
+        content: String,
         targetDeckId: String,
     ): AppResult<DeckImportResult>
 }

@@ -176,6 +176,7 @@ fun ReaderWorkspaceScreen(
     onOpenResearch: () -> Unit,
     onOpenVocabulary: () -> Unit,
     onOpenAiSettings: () -> Unit = onOpenSettings,
+    onOpenImageOcclusion: ((excerptId: String) -> Unit)? = null,
     library: WorkspaceLibraryViewModel = hiltViewModel(),
 ) {
     val documents by library.documents.collectAsState()
@@ -618,6 +619,7 @@ fun ReaderWorkspaceScreen(
                                         secondaryIncomingSync = System.nanoTime() to fraction
                                     }
                                 },
+                                onOpenImageOcclusion = onOpenImageOcclusion,
                             )
                         }
                     }
@@ -675,6 +677,7 @@ fun ReaderWorkspaceScreen(
                                             primaryIncomingSync = System.nanoTime() to fraction
                                         }
                                     },
+                                    onOpenImageOcclusion = onOpenImageOcclusion,
                                 )
                             }
 
@@ -1047,6 +1050,7 @@ private fun ReaderPane(
     syncScrollEnabled: Boolean = false,
     externalSyncScrollFraction: Pair<Long, Float>? = null,
     onReportScrollFraction: ((Float) -> Unit)? = null,
+    onOpenImageOcclusion: ((excerptId: String) -> Unit)? = null,
 ) {
     DocumentPaneHost(controller, id) { documentId ->
         ReaderScreen(
@@ -1067,6 +1071,7 @@ private fun ReaderPane(
             syncScrollEnabled = syncScrollEnabled,
             externalSyncScrollFraction = externalSyncScrollFraction,
             onReportScrollFraction = onReportScrollFraction,
+            onOpenImageOcclusion = onOpenImageOcclusion,
         )
     }
 }

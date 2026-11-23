@@ -939,6 +939,114 @@ object LexpiraMigrations {
         }
     }
 
+    val MIGRATION_9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Phase 6: Extend learning_notes for non-lexical cards (concepts, cloze passages, formulas, image occlusion)
+            // and research annotation provenance.
+            db.execSQL("ALTER TABLE `learning_notes` ADD COLUMN `noteKind` TEXT NOT NULL DEFAULT 'VOCABULARY'")
+            db.execSQL("ALTER TABLE `learning_notes` ADD COLUMN `promptFront` TEXT")
+            db.execSQL("ALTER TABLE `learning_notes` ADD COLUMN `answerBack` TEXT")
+            db.execSQL("ALTER TABLE `learning_notes` ADD COLUMN `formulaLatex` TEXT")
+            db.execSQL("ALTER TABLE `learning_notes` ADD COLUMN `imageExcerptId` TEXT")
+            db.execSQL("ALTER TABLE `learning_notes` ADD COLUMN `occlusionMasksJson` TEXT NOT NULL DEFAULT '[]'")
+            db.execSQL("ALTER TABLE `learning_notes` ADD COLUMN `sourceAnnotationId` TEXT")
+
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_notes_noteKind` ON `learning_notes` (`noteKind`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_notes_imageExcerptId` ON `learning_notes` (`imageExcerptId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_notes_sourceAnnotationId` ON `learning_notes` (`sourceAnnotationId`)")
+
+            // Unified tag bridge between `learning_notes` and Research `tags`.
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `learning_note_tags` (
+                    `noteId` TEXT NOT NULL,
+                    `tagId` TEXT NOT NULL,
+                    PRIMARY KEY(`noteId`, `tagId`),
+                    FOREIGN KEY(`noteId`) REFERENCES `learning_notes`(`noteId`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`tagId`) REFERENCES `tags`(`tagId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_note_tags_tagId` ON `learning_note_tags` (`tagId`)")
+
+            // Losslessly backfill existing learning_notes.tagsJson into unified `tags` + `learning_note_tags`.
+            val existingTagIdsByNormalized = HashMap<String, String>()
+            db.query("SELECT `tagId`, `normalizedName` FROM `tags`").use { cursor ->
+                while (cursor.moveToNext()) {
+                    existingTagIdsByNormalized[cursor.getString(1)] = cursor.getString(0)
+                }
+            }
+            val whitespaceRegex = Regex("\\s+")
+            db.query(
+                "SELECT `noteId`, `tagsJson`, `createdAt` FROM `learning_notes` WHERE `tagsJson` IS NOT NULL AND `tagsJson` != '' AND `tagsJson` != '[]'",
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val noteId = cursor.getString(0)
+                    val tagsJson = cursor.getString(1) ?: continue
+                    val createdAt = cursor.getLong(2)
+                    val array = try {
+                        org.json.JSONArray(tagsJson)
+                    } catch (_: Exception) {
+                        continue
+                    }
+                    for (i in 0 until array.length()) {
+                        val rawTag = array.optString(i, "")
+                        val display = rawTag.trim().replace(whitespaceRegex, " ")
+                        if (display.isEmpty()) continue
+                        val normalized = java.text.Normalizer.normalize(display, java.text.Normalizer.Form.NFKC)
+                            .lowercase(java.util.Locale.ROOT)
+                        val tagId = existingTagIdsByNormalized[normalized] ?: run {
+                            val newTagId = "tag-${java.util.UUID.randomUUID()}"
+                            db.execSQL(
+                                "INSERT OR IGNORE INTO `tags` (`tagId`, `name`, `normalizedName`, `colorArgb`, `createdAt`) VALUES (?, ?, ?, NULL, ?)",
+                                arrayOf<Any?>(newTagId, display, normalized, createdAt),
+                            )
+                            val resolved = db.query(
+                                "SELECT `tagId` FROM `tags` WHERE `normalizedName` = ?",
+                                arrayOf(normalized),
+                            ).use { tc ->
+                                if (tc.moveToFirst()) tc.getString(0) else newTagId
+                            }
+                            existingTagIdsByNormalized[normalized] = resolved
+                            resolved
+                        }
+                        db.execSQL(
+                            "INSERT OR IGNORE INTO `learning_note_tags` (`noteId`, `tagId`) VALUES (?, ?)",
+                            arrayOf<Any?>(noteId, tagId),
+                        )
+                    }
+                }
+            }
+
+            // Incremental reading queue for TO_REVIEW / QUESTION notes and academic passages.
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `incremental_reading_items` (
+                    `itemId` TEXT NOT NULL,
+                    `documentId` TEXT,
+                    `documentTitleSnapshot` TEXT NOT NULL,
+                    `annotationId` TEXT,
+                    `pageIndex` INTEGER NOT NULL,
+                    `excerptText` TEXT NOT NULL,
+                    `priority` INTEGER NOT NULL,
+                    `stability` REAL NOT NULL,
+                    `difficulty` REAL NOT NULL,
+                    `dueAt` INTEGER NOT NULL,
+                    `lastReviewedAt` INTEGER,
+                    `status` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`itemId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_incremental_reading_items_status` ON `incremental_reading_items` (`status`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_incremental_reading_items_dueAt` ON `incremental_reading_items` (`dueAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_incremental_reading_items_documentId` ON `incremental_reading_items` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_incremental_reading_items_annotationId` ON `incremental_reading_items` (`annotationId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_incremental_reading_items_status_dueAt` ON `incremental_reading_items` (`status`, `dueAt`)")
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -948,5 +1056,6 @@ object LexpiraMigrations {
         MIGRATION_6_7,
         MIGRATION_7_8,
         MIGRATION_8_9,
+        MIGRATION_9_10,
     )
 }

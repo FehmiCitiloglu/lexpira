@@ -58,6 +58,10 @@ data class CardEditorUiState(
     val academicDomain: AcademicDomain? = null,
     val sourceSentenceUnlocked: Boolean = false,
     val sourceSentenceDraft: String = "",
+    // Phase 6 non-lexical editable fields
+    val promptFront: String = "",
+    val answerBack: String = "",
+    val formulaLatex: String = "",
     // Cloze resolution preview
     val clozeResolution: ClozeResolution? = null,
     // Optional EVREN AI assist state
@@ -121,6 +125,9 @@ class CardEditorViewModel @Inject constructor(
                     academicDomain = note.academicDomain,
                     sourceSentenceDraft = note.sourceSentence,
                     sourceSentenceUnlocked = false,
+                    promptFront = note.promptFront.orEmpty(),
+                    answerBack = note.answerBack.orEmpty(),
+                    formulaLatex = note.formulaLatex.orEmpty(),
                     clozeResolution = clozeRes,
                 )
             }
@@ -137,6 +144,9 @@ class CardEditorViewModel @Inject constructor(
     fun setAcademicDomain(domain: AcademicDomain?) = _state.update { it.copy(academicDomain = domain) }
     fun unlockSourceSentence() = _state.update { it.copy(sourceSentenceUnlocked = true) }
     fun updateSourceSentenceDraft(value: String) = _state.update { it.copy(sourceSentenceDraft = value) }
+    fun updatePromptFront(value: String) = _state.update { it.copy(promptFront = value) }
+    fun updateAnswerBack(value: String) = _state.update { it.copy(answerBack = value) }
+    fun updateFormulaLatex(value: String) = _state.update { it.copy(formulaLatex = value) }
 
     /**
      * Saves edits to the [LearningNote] without EVER losing card scheduling states or review history!
@@ -176,6 +186,9 @@ class CardEditorViewModel @Inject constructor(
             partOfSpeech = s.partOfSpeech,
             academicDomain = s.academicDomain,
             sourceSentence = sentence,
+            promptFront = s.promptFront.trim().takeIf { it.isNotEmpty() },
+            answerBack = s.answerBack.trim().takeIf { it.isNotEmpty() },
+            formulaLatex = s.formulaLatex.trim().takeIf { it.isNotEmpty() },
             userEditedFields = edited,
             updatedAt = clock.nowMillis(),
         )

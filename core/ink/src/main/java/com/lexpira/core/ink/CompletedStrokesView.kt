@@ -3,15 +3,20 @@ package com.lexpira.core.ink
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.View
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.rendering.android.view.ViewStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.lexpira.core.common.preferences.ExtendedMarginPref
+import com.lexpira.core.common.preferences.ExtendedMarginSide
+import com.lexpira.core.common.preferences.MarginPaperPattern
 
 /**
- * Renders completed strokes as vector data above the PDF page layer, in z-order.
+ * Renders completed strokes as vector data above the PDF page layer, in z-order, plus
+ * any enabled Extended Virtual Margin paper guide attached to visible PDF page edges.
  *
  * Rendering passes are separate from the PDF bitmap pass by construction (sibling of
  * the engine view), so the reading-appearance engine can never recolor annotations.
@@ -36,6 +41,7 @@ class CompletedStrokesView @JvmOverloads constructor(
     private val drawMatrix = Matrix()
     private val matrixValues = FloatArray(9)
     private val clipRect = Rect()
+    private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
 
     private var cachedSourceStrokes: List<InkStroke> = emptyList()
     private var sortedStrokes: List<InkStroke> = emptyList()
@@ -43,6 +49,49 @@ class CompletedStrokesView @JvmOverloads constructor(
     private var previewSelectedIds: Set<String> = emptySet()
     private var previewViewDx: Float = 0f
     private var previewViewDy: Float = 0f
+    private var previewRotatePivotX: Float = 0f
+    private var previewRotatePivotY: Float = 0f
+    private var previewRotateDegrees: Float = 0f
+
+    private val marginFillPaint = Paint().apply { style = Paint.Style.FILL }
+    private val marginDividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+    }
+    private val marginGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 0.9f * density
+    }
+    private val marginDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    /** Active document's extended virtual margin configuration. */
+    var extendedMarginConfig: ExtendedMarginPref = ExtendedMarginPref()
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** Known PDF page dimensions in points (`pageIndex -> (widthPt, heightPt)`). */
+    var pageSizesPoints: Map<Int, Pair<Float, Float>> = emptyMap()
+        set(value) {
+            if (field == value) return
+            field = value
+            if (extendedMarginConfig.isEnabled) invalidate()
+        }
+
+    /** Fallback page dimensions when a page size hasn't been cached yet. */
+    var defaultPageSizePoints: Pair<Float, Float> = 612f to 792f
+
+    /** Theme-matched background paper tint for the extended virtual margin strip. */
+    var marginPaperColorArgb: Int = DEFAULT_LIGHT_MARGIN_PAPER
+        set(value) {
+            if (field == value) return
+            field = value
+            if (extendedMarginConfig.isEnabled) invalidate()
+        }
 
     private data class DrawItem(val domain: InkStroke, val transform: InkAffineTransform)
 
@@ -161,7 +210,7 @@ class CompletedStrokesView @JvmOverloads constructor(
     fun updateTransforms(transforms: Map<Int, InkAffineTransform>) {
         if (transforms == pageTransforms) return
         pageTransforms = transforms
-        if (sortedStrokes.isEmpty() && items.isEmpty()) return
+        if (sortedStrokes.isEmpty() && items.isEmpty() && !extendedMarginConfig.isEnabled) return
         rebuildVisibleItems()
     }
 
@@ -169,13 +218,38 @@ class CompletedStrokesView @JvmOverloads constructor(
     fun setDragPreviewOffset(selectedIds: Set<String>, viewDx: Float, viewDy: Float) {
         if (previewSelectedIds == selectedIds &&
             previewViewDx == viewDx &&
-            previewViewDy == viewDy
+            previewViewDy == viewDy &&
+            previewRotateDegrees == 0f
         ) {
             return
         }
         previewSelectedIds = selectedIds
         previewViewDx = viewDx
         previewViewDy = viewDy
+        previewRotateDegrees = 0f
+        invalidate()
+    }
+
+    /** Temporarily rotates selected strokes around `(pivotViewX, pivotViewY)` during a lasso rotation drag. */
+    fun setRotationPreview(
+        selectedIds: Set<String>,
+        pivotViewX: Float,
+        pivotViewY: Float,
+        angleDegrees: Float,
+    ) {
+        if (previewSelectedIds == selectedIds &&
+            previewRotatePivotX == pivotViewX &&
+            previewRotatePivotY == pivotViewY &&
+            previewRotateDegrees == angleDegrees
+        ) {
+            return
+        }
+        previewSelectedIds = selectedIds
+        previewViewDx = 0f
+        previewViewDy = 0f
+        previewRotatePivotX = pivotViewX
+        previewRotatePivotY = pivotViewY
+        previewRotateDegrees = angleDegrees
         invalidate()
     }
 
@@ -191,7 +265,7 @@ class CompletedStrokesView @JvmOverloads constructor(
                 }
             }
         }
-        if (hadItems || items.isNotEmpty()) {
+        if (hadItems || items.isNotEmpty() || extendedMarginConfig.isEnabled) {
             invalidate()
         }
     }
@@ -206,14 +280,22 @@ class CompletedStrokesView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val hasClip = canvas.getClipBounds(clipRect)
+        if (extendedMarginConfig.isEnabled && pageTransforms.isNotEmpty()) {
+            drawExtendedMargins(canvas, hasClip)
+        }
         val drawItems = items
         if (drawItems.isEmpty()) return
-        val hasClip = canvas.getClipBounds(clipRect)
         val drawOverride = onDrawStrokeOverride
         if (drawOverride != null) {
             for (item in drawItems) {
-                if (hasClip && !isVisibleInClip(item, clipRect)) continue
-                writeMatrix(item.transform, drawMatrix, applyDragPreview(item.domain.id))
+                if (hasClip && !applyRotationPreview(item.domain.id) && !isVisibleInClip(item, clipRect)) continue
+                writeMatrix(
+                    transform = item.transform,
+                    target = drawMatrix,
+                    applyDrag = applyDragPreview(item.domain.id),
+                    applyRotate = applyRotationPreview(item.domain.id),
+                )
                 val saveCount = canvas.save()
                 try {
                     canvas.concat(drawMatrix)
@@ -227,9 +309,14 @@ class CompletedStrokesView @JvmOverloads constructor(
 
         viewStrokeRenderer.drawWithStrokes(canvas) { scope ->
             for (item in drawItems) {
-                if (hasClip && !isVisibleInClip(item, clipRect)) continue
+                if (hasClip && !applyRotationPreview(item.domain.id) && !isVisibleInClip(item, clipRect)) continue
                 val stroke = cachedInkStroke(item.domain) ?: continue
-                writeMatrix(item.transform, drawMatrix, applyDragPreview(item.domain.id))
+                writeMatrix(
+                    transform = item.transform,
+                    target = drawMatrix,
+                    applyDrag = applyDragPreview(item.domain.id),
+                    applyRotate = applyRotationPreview(item.domain.id),
+                )
                 val saveCount = canvas.save()
                 try {
                     canvas.concat(drawMatrix)
@@ -241,8 +328,89 @@ class CompletedStrokesView @JvmOverloads constructor(
         }
     }
 
+    private fun drawExtendedMargins(canvas: Canvas, hasClip: Boolean) {
+        val config = extendedMarginConfig
+        val paperColor = if (darkAppearance && luminanceOf(marginPaperColorArgb) > 0.35f) {
+            DEFAULT_DARK_MARGIN_PAPER
+        } else {
+            marginPaperColorArgb
+        }
+        marginFillPaint.color = paperColor
+        val isDarkPaper = luminanceOf(paperColor) < 0.35f
+        marginDividerPaint.color = if (isDarkPaper) 0x44CBD5E1 else 0x3364748B
+        marginGuidePaint.color = if (isDarkPaper) 0x26CBD5E1 else 0x2464748B
+        marginDotPaint.color = if (isDarkPaper) 0x38CBD5E1 else 0x3664748B
+
+        for ((pageIndex, transform) in pageTransforms) {
+            val (pw, ph) = pageSizesPoints[pageIndex] ?: defaultPageSizePoints
+            val rect = ExtendedMarginGeometry.marginRectViewport(pw, ph, transform, config) ?: continue
+            if (hasClip && (
+                rect.right < clipRect.left ||
+                    rect.left > clipRect.right ||
+                    rect.bottom < clipRect.top ||
+                    rect.top > clipRect.bottom
+                )
+            ) {
+                continue
+            }
+
+            canvas.drawRect(rect.left, rect.top, rect.right, rect.bottom, marginFillPaint)
+            val seamX = if (config.side == ExtendedMarginSide.RIGHT) rect.left else rect.right
+            canvas.drawLine(seamX, rect.top, seamX, rect.bottom, marginDividerPaint)
+
+            when (config.pattern) {
+                MarginPaperPattern.PLAIN -> Unit
+                MarginPaperPattern.RULED -> {
+                    val spacingPx = (ExtendedMarginGeometry.DEFAULT_RULED_LINE_SPACING_PT * transform.scaleY)
+                        .coerceAtLeast(10f * density)
+                    val startY = if (hasClip && rect.top < clipRect.top) {
+                        val skip = ((clipRect.top - rect.top) / spacingPx).toInt().coerceAtLeast(1)
+                        rect.top + skip * spacingPx
+                    } else {
+                        rect.top + spacingPx
+                    }
+                    val endY = if (hasClip) minOf(rect.bottom, clipRect.bottom.toFloat()) else rect.bottom
+                    val padX = 6f * density
+                    var y = startY
+                    while (y < endY) {
+                        canvas.drawLine(rect.left + padX, y, rect.right - padX, y, marginGuidePaint)
+                        y += spacingPx
+                    }
+                }
+                MarginPaperPattern.DOTTED -> {
+                    val stepX = (ExtendedMarginGeometry.DEFAULT_DOT_SPACING_PT * transform.scaleX)
+                        .coerceAtLeast(10f * density)
+                    val stepY = (ExtendedMarginGeometry.DEFAULT_DOT_SPACING_PT * transform.scaleY)
+                        .coerceAtLeast(10f * density)
+                    val dotR = (1.1f * density).coerceIn(1f, 2.2f * density)
+                    val startY = if (hasClip && rect.top < clipRect.top) {
+                        val skip = ((clipRect.top - rect.top) / stepY).toInt().coerceAtLeast(1)
+                        rect.top + skip * stepY
+                    } else {
+                        rect.top + stepY
+                    }
+                    val endY = if (hasClip) minOf(rect.bottom, clipRect.bottom.toFloat()) else rect.bottom
+                    val startX = rect.left + stepX * 0.5f
+                    val endX = rect.right - stepX * 0.3f
+                    var y = startY
+                    while (y < endY) {
+                        var x = startX
+                        while (x < endX) {
+                            canvas.drawCircle(x, y, dotR, marginDotPaint)
+                            x += stepX
+                        }
+                        y += stepY
+                    }
+                }
+            }
+        }
+    }
+
     private fun applyDragPreview(strokeId: String): Boolean =
         (previewViewDx != 0f || previewViewDy != 0f) && strokeId in previewSelectedIds
+
+    private fun applyRotationPreview(strokeId: String): Boolean =
+        previewRotateDegrees != 0f && strokeId in previewSelectedIds
 
     private fun isVisibleInClip(item: DrawItem, clip: Rect): Boolean {
         val t = item.transform
@@ -258,7 +426,12 @@ class CompletedStrokesView @JvmOverloads constructor(
         return right >= clip.left && left <= clip.right && bottom >= clip.top && top <= clip.bottom
     }
 
-    private fun writeMatrix(transform: InkAffineTransform, target: Matrix, applyDrag: Boolean) {
+    private fun writeMatrix(
+        transform: InkAffineTransform,
+        target: Matrix,
+        applyDrag: Boolean,
+        applyRotate: Boolean = false,
+    ) {
         val dx = if (applyDrag) previewViewDx else 0f
         val dy = if (applyDrag) previewViewDy else 0f
         matrixValues[0] = transform.scaleX
@@ -271,6 +444,9 @@ class CompletedStrokesView @JvmOverloads constructor(
         matrixValues[7] = 0f
         matrixValues[8] = 1f
         target.setValues(matrixValues)
+        if (applyRotate) {
+            target.postRotate(previewRotateDegrees, previewRotatePivotX, previewRotatePivotY)
+        }
     }
 
     private fun cachedInkStroke(domain: InkStroke): Stroke? {
@@ -304,6 +480,8 @@ class CompletedStrokesView @JvmOverloads constructor(
     companion object {
         private const val DARK_LUMINANCE_THRESHOLD = 0.4f
         internal const val DARK_HIGHLIGHTER_MAX_OPACITY = 0.28f
+        private const val DEFAULT_LIGHT_MARGIN_PAPER = 0xFFFAF9F5.toInt()
+        private const val DEFAULT_DARK_MARGIN_PAPER = 0xFF181C24.toInt()
 
         internal fun contrastAdjustedColor(argb: Int, darkAppearance: Boolean): Int {
             if (!darkAppearance) return argb

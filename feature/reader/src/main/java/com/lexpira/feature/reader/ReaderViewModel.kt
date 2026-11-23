@@ -18,6 +18,14 @@ import com.lexpira.core.annotation.model.MatrixId
 import com.lexpira.core.annotation.model.SynthesisMatrixDetail
 import com.lexpira.core.annotation.repository.FigureExcerptRepository
 import com.lexpira.core.annotation.repository.SynthesisMatrixRepository
+import com.lexpira.core.dictionary.domain.LexicalProvenance
+import com.lexpira.core.learning.ai.AiCardSuggestionPreview
+import com.lexpira.core.learning.ai.ProposedCardItem
+import com.lexpira.core.learning.bridge.LearningCaptureBridge
+import com.lexpira.core.learning.bridge.QuickCardRequest
+import com.lexpira.core.learning.domain.LearningDeck
+import com.lexpira.feature.research.QuickCardAiUiState
+import com.lexpira.feature.research.QuickFsrsCardSeed
 import com.lexpira.core.document.PageRect
 import java.io.ByteArrayOutputStream
 import com.lexpira.core.common.AppError
@@ -86,6 +94,7 @@ private data class ReaderRuntimeServices(
     val focusTimerManager: FocusTimerManager? = null,
     val figureExcerptRepository: FigureExcerptRepository? = null,
     val synthesisMatrixRepository: SynthesisMatrixRepository? = null,
+    val learningCaptureBridge: LearningCaptureBridge? = null,
 )
 
 @HiltViewModel
@@ -112,6 +121,7 @@ class ReaderViewModel private constructor(
     private val focusTimerManager: FocusTimerManager? get() = runtimeServices.focusTimerManager
     private val figureExcerptRepository: FigureExcerptRepository? get() = runtimeServices.figureExcerptRepository
     private val synthesisMatrixRepository: SynthesisMatrixRepository? get() = runtimeServices.synthesisMatrixRepository
+    private val learningCaptureBridge: LearningCaptureBridge? get() = runtimeServices.learningCaptureBridge
 
     @Inject
     constructor(
@@ -133,6 +143,7 @@ class ReaderViewModel private constructor(
         focusTimerManager: FocusTimerManager,
         figureExcerptRepository: FigureExcerptRepository,
         synthesisMatrixRepository: SynthesisMatrixRepository,
+        learningCaptureBridge: LearningCaptureBridge,
         @ApplicationContext appContext: Context,
     ) : this(
         repository = repository,
@@ -155,6 +166,7 @@ class ReaderViewModel private constructor(
             focusTimerManager = focusTimerManager,
             figureExcerptRepository = figureExcerptRepository,
             synthesisMatrixRepository = synthesisMatrixRepository,
+            learningCaptureBridge = learningCaptureBridge,
         ),
     )
 
@@ -1642,6 +1654,12 @@ class ReaderViewModel private constructor(
         }
     }
 
+    /** Resolves the PDF word hit at `(pageX, pageY)` on [pageIndex], or null outside text. */
+    suspend fun wordAt(pageIndex: Int, pageX: Float, pageY: Float): com.lexpira.core.document.WordHit? {
+        val current = session ?: return null
+        return (current.textSelection().wordAt(pageIndex, pageX, pageY) as? AppResult.Ok)?.value
+    }
+
     private suspend fun extractTapContextAround(pageIndex: Int, tapX: Float, tapY: Float): String? {
         val current = session ?: return null
         val hit = (current.textSelection().wordAt(pageIndex, tapX, tapY) as? AppResult.Ok)?.value ?: return null
@@ -1810,6 +1828,11 @@ class ReaderViewModel private constructor(
 
     fun setReadingRulerFollowHover(follow: Boolean) {
         viewModelScope.launch { preferencesStore.setReadingRulerFollowHover(follow) }
+    }
+
+    fun setDocumentExtendedMargin(pref: com.lexpira.core.common.preferences.ExtendedMarginPref) {
+        val id = documentId ?: return
+        viewModelScope.launch { preferencesStore.setDocumentExtendedMargin(id, pref) }
     }
 
     fun startReadAloud(pageIndex: Int, selectedText: String? = null) {
@@ -2342,6 +2365,124 @@ class ReaderViewModel private constructor(
                         endPage = endPage,
                     ),
                 )
+            }
+        }
+    }
+
+    private val _learningDecks = MutableStateFlow<List<LearningDeck>>(emptyList())
+    val learningDecks: StateFlow<List<LearningDeck>> = _learningDecks.asStateFlow()
+
+    private val _quickCardAi = MutableStateFlow(QuickCardAiUiState())
+    val quickCardAi: StateFlow<QuickCardAiUiState> = _quickCardAi.asStateFlow()
+
+    fun refreshLearningDecks() {
+        val bridge = learningCaptureBridge ?: return
+        viewModelScope.launch {
+            runCatching { _learningDecks.value = bridge.availableDecks() }
+        }
+    }
+
+    fun createQuickFsrsCard(
+        request: QuickCardRequest,
+        onResult: (message: String) -> Unit,
+    ) {
+        val bridge = learningCaptureBridge ?: return
+        viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            when (val res = bridge.createQuickCard(request)) {
+                is AppResult.Ok -> {
+                    _quickCardAi.value = QuickCardAiUiState()
+                    onResult(strings.learning.ecosystem.fsrsCardCreatedToast(res.value.cards.size))
+                }
+                is AppResult.Err -> onResult(strings.learning.common.msgNoteSaveFailed)
+            }
+        }
+    }
+
+    fun previewQuickCardAiProposals(sourceText: String, title: String) {
+        val bridge = learningCaptureBridge ?: return
+        viewModelScope.launch {
+            _quickCardAi.value = QuickCardAiUiState(loading = true)
+            val preview = bridge.previewAiProposals(sourceText = sourceText, title = title)
+            _quickCardAi.value = QuickCardAiUiState(loading = false, preview = preview)
+        }
+    }
+
+    fun confirmQuickCardAiProposals(preview: AiCardSuggestionPreview, documentId: String?) {
+        val bridge = learningCaptureBridge ?: return
+        viewModelScope.launch {
+            _quickCardAi.value = _quickCardAi.value.copy(loading = true, error = null)
+            when (val res = bridge.requestAiProposals(preview, documentId, explicitConsent = true)) {
+                is AppResult.Ok -> _quickCardAi.value = QuickCardAiUiState(loading = false, result = res.value)
+                is AppResult.Err -> {
+                    val strings = preferencesStore.currentStrings()
+                    _quickCardAi.value = QuickCardAiUiState(
+                        loading = false,
+                        error = res.error.toUserMessage(strings),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissQuickCardAi() {
+        _quickCardAi.value = QuickCardAiUiState()
+    }
+
+    fun createQuickCardsFromAiProposals(
+        proposals: List<ProposedCardItem>,
+        deckId: String?,
+        seed: QuickFsrsCardSeed,
+        provenance: LexicalProvenance.AiGenerated,
+        onResult: (message: String) -> Unit,
+    ) {
+        val bridge = learningCaptureBridge ?: return
+        viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            when (
+                val res = bridge.createCardsFromAiProposals(
+                    proposals = proposals,
+                    deckId = deckId,
+                    documentId = seed.documentId,
+                    documentTitle = seed.documentTitle,
+                    pageIndex = seed.pageIndex,
+                    sourceAnnotationId = seed.sourceAnnotationId,
+                    sourceLanguage = "en",
+                    targetLanguage = "en",
+                    provenance = provenance,
+                )
+            ) {
+                is AppResult.Ok -> {
+                    _quickCardAi.value = QuickCardAiUiState()
+                    onResult(strings.learning.ecosystem.fsrsCardCreatedToast(res.value))
+                }
+                is AppResult.Err -> onResult(strings.learning.common.msgNoteSaveFailed)
+            }
+        }
+    }
+
+    fun addExcerptToIncrementalReading(
+        documentId: String,
+        documentTitle: String,
+        pageIndex: Int,
+        excerptText: String,
+        annotationId: String? = null,
+        onResult: (message: String) -> Unit,
+    ) {
+        val bridge = learningCaptureBridge ?: return
+        viewModelScope.launch {
+            val strings = preferencesStore.currentStrings()
+            when (
+                bridge.addToIncrementalReading(
+                    documentId = documentId,
+                    documentTitle = documentTitle,
+                    annotationId = annotationId,
+                    pageIndex = pageIndex,
+                    excerptText = excerptText,
+                )
+            ) {
+                is AppResult.Ok -> onResult(strings.learning.ecosystem.addedToIncrementalReadingToast)
+                is AppResult.Err -> onResult(strings.annotate.operationFailed)
             }
         }
     }

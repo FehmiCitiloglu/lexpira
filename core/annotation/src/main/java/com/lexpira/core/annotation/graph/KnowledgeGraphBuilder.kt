@@ -246,6 +246,21 @@ object KnowledgeGraphBuilder {
                     inDegree = inDeg[key] ?: 0,
                     outDegree = outDeg[key] ?: 0,
                 )
+                RefType.LEARNING_NOTE -> GraphNode(
+                    refType = RefType.LEARNING_NOTE,
+                    id = id,
+                    label = id,
+                    subtitle = "FSRS",
+                    documentId = null,
+                    pageIndex = null,
+                    noteType = null,
+                    isStandalone = false,
+                    isDangling = false,
+                    x = posX[idx],
+                    y = posY[idx],
+                    inDegree = inDeg[key] ?: 0,
+                    outDegree = outDeg[key] ?: 0,
+                )
             }
         }
 

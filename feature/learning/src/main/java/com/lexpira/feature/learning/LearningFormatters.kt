@@ -4,6 +4,7 @@ import com.lexpira.core.common.AppError
 import com.lexpira.core.common.i18n.AppStrings
 import com.lexpira.core.learning.domain.AnswerMatchKind
 import com.lexpira.core.learning.domain.CardType
+import com.lexpira.core.learning.domain.LearningNoteKind
 import com.lexpira.core.learning.domain.LearningStatusFilter
 import com.lexpira.core.learning.domain.PracticeMode
 import com.lexpira.core.learning.scheduler.LearningState
@@ -61,6 +62,7 @@ object LearningFormatters {
 
     fun cardTypeLabel(type: CardType, strings: AppStrings = AppStrings.en): String {
         val c = strings.learning.common
+        val eco = strings.learning.ecosystem
         return when (type) {
             CardType.WORD_RECOGNITION -> c.cardTypeWordRecognition
             CardType.REVERSE_TRANSLATION -> c.cardTypeReverseTranslation
@@ -68,6 +70,22 @@ object LearningFormatters {
             CardType.LISTENING_RECOGNITION -> c.cardTypeListening
             CardType.MEANING_DISAMBIGUATION -> c.cardTypeDisambiguation
             CardType.SYNONYM_RECOGNITION -> c.cardTypeSynonyms
+            CardType.CONCEPT_QA -> eco.cardTypeConceptQa
+            CardType.MULTI_CLOZE_PASSAGE -> eco.cardTypeMultiCloze
+            CardType.FORMULA_RECALL -> eco.cardTypeFormulaRecall
+            CardType.IMAGE_OCCLUSION_ONE -> eco.cardTypeImageOcclusionOne
+            CardType.IMAGE_OCCLUSION_ALL -> eco.cardTypeImageOcclusionAll
+        }
+    }
+
+    fun noteKindLabel(kind: LearningNoteKind, strings: AppStrings = AppStrings.en): String {
+        val eco = strings.learning.ecosystem
+        return when (kind) {
+            LearningNoteKind.VOCABULARY -> eco.noteKindVocabulary
+            LearningNoteKind.CONCEPT_QA -> eco.noteKindConceptQa
+            LearningNoteKind.PASSAGE_CLOZE -> eco.noteKindPassageCloze
+            LearningNoteKind.FORMULA -> eco.noteKindFormula
+            LearningNoteKind.IMAGE_OCCLUSION -> eco.noteKindImageOcclusion
         }
     }
 

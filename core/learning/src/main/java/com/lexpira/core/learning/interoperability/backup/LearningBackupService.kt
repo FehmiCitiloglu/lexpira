@@ -1,9 +1,14 @@
 package com.lexpira.core.learning.interoperability.backup
 
+import android.content.Context
 import androidx.room.withTransaction
+import com.lexpira.core.annotation.repository.FigureExcerptRepository
+import com.lexpira.core.annotation.repository.TagNormalizer
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.database.LexpiraDatabase
+import com.lexpira.core.database.entity.LearningNoteTagEntity
+import com.lexpira.core.database.entity.TagEntity
 import com.lexpira.core.learning.domain.CardTemplate
 import com.lexpira.core.learning.domain.CardTemplateRepository
 import com.lexpira.core.learning.domain.CardType
@@ -13,14 +18,18 @@ import com.lexpira.core.learning.domain.DeckImportResult
 import com.lexpira.core.learning.domain.DeckImportService
 import com.lexpira.core.learning.domain.DeckRepository
 import com.lexpira.core.learning.domain.ExportFormat
+import com.lexpira.core.learning.domain.IncrementalReadingItem
 import com.lexpira.core.learning.domain.LearningDeck
 import com.lexpira.core.learning.domain.LearningEntityMappers
 import com.lexpira.core.learning.domain.LearningNote
+import com.lexpira.core.learning.domain.LearningNoteKind
 import com.lexpira.core.learning.domain.LearningSettings
 import com.lexpira.core.learning.domain.LearningSettingsRepository
+import com.lexpira.core.learning.domain.NoteExtractionSource
 import com.lexpira.core.learning.domain.ReviewEvent
 import com.lexpira.core.learning.domain.StudyCard
 import com.lexpira.core.learning.interoperability.anki.AnkiTextExporter
+import com.lexpira.core.learning.interoperability.anki.ApkgCodec
 import com.lexpira.core.learning.interoperability.csv.CsvTsvCodec
 import com.lexpira.core.learning.scheduler.LearningState
 import com.lexpira.core.learning.scheduler.SchedulerMemoryState
@@ -30,10 +39,15 @@ import com.lexpira.core.learning.scheduler.SpacedRepetitionScheduler
 import com.lexpira.core.learning.scheduler.StudyDayClock
 import com.lexpira.core.learning.templates.BuiltInCardTemplates
 import com.lexpira.core.learning.templates.CardGenerationService
+import com.lexpira.core.learning.templates.ClozeEngine
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.Locale
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -77,6 +91,7 @@ data class LearningBackupData(
     val schedulingStates: List<CardSchedulingBackupEntry> = emptyList(),
     val reviewEvents: List<ReviewEvent> = emptyList(),
     val settings: LearningSettings? = null,
+    val incrementalReadingItems: List<IncrementalReadingItem> = emptyList(),
 )
 
 @Serializable
@@ -165,6 +180,11 @@ class LearningBackupService @Inject constructor(
             .map(LearningEntityMappers::toDomain)
         val filteredDecks = if (deckId != null) allDecks.filter { it.id == deckId } else allDecks
         val currentSettings = settingsRepo.getSettings()
+        val irItems = if (deckId == null) {
+            db.incrementalReadingDao().all().map(LearningEntityMappers::toDomain)
+        } else {
+            emptyList()
+        }
 
         return LearningBackupEnvelope(
             exportedAtMillis = clock.nowMillis(),
@@ -177,6 +197,7 @@ class LearningBackupService @Inject constructor(
                 schedulingStates = states,
                 reviewEvents = events,
                 settings = currentSettings,
+                incrementalReadingItems = irItems,
             ),
         )
     }
@@ -352,11 +373,14 @@ class LearningBackupService @Inject constructor(
             }
 
             val existingNoteIds = db.learningNoteDao().all().map { it.noteId }.toHashSet()
+            val tagDao = db.tagDao()
+            val noteTagDao = db.learningNoteTagDao()
             for (n in data.notes) {
                 if (policy == RestoreConflictPolicy.SKIP_EXISTING && n.id in existingNoteIds) {
                     skippedExisting++; continue
                 }
                 db.learningNoteDao().upsert(LearningEntityMappers.toEntity(n))
+                syncUnifiedNoteTags(tagDao, noteTagDao, n.id, n.tags, clock.nowMillis())
                 existingNoteIds += n.id
                 restoredNotes++
             }
@@ -423,6 +447,14 @@ class LearningBackupService @Inject constructor(
                 }
             }
 
+            if (data.incrementalReadingItems.isNotEmpty()) {
+                val existingIrIds = db.incrementalReadingDao().all().map { it.itemId }.toHashSet()
+                for (ir in data.incrementalReadingItems) {
+                    if (policy == RestoreConflictPolicy.SKIP_EXISTING && ir.id in existingIrIds) continue
+                    db.incrementalReadingDao().upsert(LearningEntityMappers.toEntity(ir))
+                }
+            }
+
             BackupRestoreSummary(
                 restoredPresets = restoredPresets,
                 restoredDecks = restoredDecks,
@@ -445,15 +477,92 @@ class LearningBackupService @Inject constructor(
     }
 }
 
+internal suspend fun syncUnifiedNoteTags(
+    tagDao: com.lexpira.core.database.dao.TagDao,
+    noteTagDao: com.lexpira.core.database.dao.LearningNoteTagDao,
+    noteId: String,
+    tagNames: List<String>,
+    nowMillis: Long,
+) {
+    noteTagDao.clearForNote(noteId)
+    val seen = LinkedHashSet<String>()
+    for (raw in tagNames) {
+        val display = TagNormalizer.displayName(raw)
+        if (display.isEmpty()) continue
+        val normalized = TagNormalizer.normalize(display)
+        if (normalized.isEmpty() || !seen.add(normalized)) continue
+        val existing = tagDao.byNormalizedName(normalized)
+        val tagId = if (existing != null) {
+            existing.tagId
+        } else {
+            val createdId = "tag-${UUID.randomUUID()}"
+            tagDao.insertIgnore(
+                TagEntity(
+                    tagId = createdId,
+                    name = display,
+                    normalizedName = normalized,
+                    colorArgb = null,
+                    createdAt = nowMillis,
+                ),
+            )
+            tagDao.byNormalizedName(normalized)?.tagId ?: createdId
+        }
+        noteTagDao.assign(LearningNoteTagEntity(noteId = noteId, tagId = tagId))
+    }
+}
+
 @Singleton
-class DefaultDeckExportImportService @Inject constructor(
+class DefaultDeckExportImportService private constructor(
     private val db: LexpiraDatabase,
     private val decks: DeckRepository,
     private val templates: CardTemplateRepository,
     private val cardGenerator: CardGenerationService,
     private val backupService: LearningBackupService,
     private val clock: StudyDayClock,
+    private val figureExcerptRepository: FigureExcerptRepository?,
+    private val workDirProvider: () -> File,
 ) : DeckExportService, DeckImportService {
+
+    @Inject
+    constructor(
+        db: LexpiraDatabase,
+        decks: DeckRepository,
+        templates: CardTemplateRepository,
+        cardGenerator: CardGenerationService,
+        backupService: LearningBackupService,
+        clock: StudyDayClock,
+        figureExcerptRepository: FigureExcerptRepository,
+        @ApplicationContext appContext: Context,
+    ) : this(
+        db = db,
+        decks = decks,
+        templates = templates,
+        cardGenerator = cardGenerator,
+        backupService = backupService,
+        clock = clock,
+        figureExcerptRepository = figureExcerptRepository as FigureExcerptRepository?,
+        workDirProvider = { appContext.cacheDir },
+    )
+
+    constructor(
+        db: LexpiraDatabase,
+        decks: DeckRepository,
+        templates: CardTemplateRepository,
+        cardGenerator: CardGenerationService,
+        backupService: LearningBackupService,
+        clock: StudyDayClock,
+        figureExcerptRepository: FigureExcerptRepository? = null,
+        workDir: File? = null,
+    ) : this(
+        db = db,
+        decks = decks,
+        templates = templates,
+        cardGenerator = cardGenerator,
+        backupService = backupService,
+        clock = clock,
+        figureExcerptRepository = figureExcerptRepository,
+        workDirProvider = { workDir ?: File(System.getProperty("java.io.tmpdir") ?: ".") },
+    )
 
     override suspend fun export(format: ExportFormat, deckId: String?): AppResult<DeckExportResult> = try {
         val allDecks = db.learningDeckDao().all().map(LearningEntityMappers::toDomain)
@@ -522,6 +631,44 @@ class DefaultDeckExportImportService @Inject constructor(
                 )
             }
 
+            ExportFormat.ANKI_APKG -> {
+                val states = db.cardSchedulingStateDao().all()
+                    .associate { it.cardId to LearningEntityMappers.toDomain(it) }
+                val excerptFileById = HashMap<String, File>()
+                val figRepo = figureExcerptRepository
+                if (figRepo != null) {
+                    for (ex in figRepo.all()) {
+                        figRepo.resolveImageFile(ex)?.let { f -> excerptFileById[ex.id.value] = f }
+                    }
+                }
+                val filteredNotes = if (deckId != null) {
+                    val ids = cards.mapTo(HashSet()) { it.learningNoteId }
+                    notesById.values.filter { it.id in ids }
+                } else {
+                    notesById.values.toList()
+                }
+                val out = ApkgCodec.exportToApkg(
+                    notes = filteredNotes,
+                    cards = cards,
+                    decks = allDecks,
+                    schedulingStates = states,
+                    resolveImageFile = { exId -> excerptFileById[exId] },
+                    workDir = workDirProvider(),
+                    nowMillis = clock.nowMillis(),
+                    deckTitleOverride = singleDeckName,
+                )
+                DeckExportResult(
+                    format = format,
+                    suggestedFileName = out.suggestedFileName,
+                    mimeType = "application/octet-stream",
+                    content = "",
+                    noteCount = out.noteCount,
+                    cardCount = out.cardCount,
+                    binaryContent = out.bytes,
+                    mediaCount = out.mediaCount,
+                )
+            }
+
             ExportFormat.JSON_BACKUP -> {
                 when (val jsonRes = backupService.createBackupJson(deckId)) {
                     is AppResult.Ok -> DeckExportResult(
@@ -547,53 +694,254 @@ class DefaultDeckExportImportService @Inject constructor(
         content: String,
         delimiter: Char,
         targetDeckId: String,
+    ): AppResult<DeckImportResult> {
+        val trimmedStart = content.trimStart()
+        if (trimmedStart.startsWith("#separator:", ignoreCase = true) ||
+            trimmedStart.startsWith("#notetype:", ignoreCase = true) ||
+            trimmedStart.startsWith("#columns:", ignoreCase = true)
+        ) {
+            return importAnkiHeaderedTsv(content, targetDeckId)
+        }
+        return try {
+            val (defaultDeck, defaultPreset) = decks.ensureDefaults()
+            val activeTemplates = templates.ensureDefaultTemplates()
+            val rows = CsvTsvCodec.parse(content, delimiter)
+            if (rows.isEmpty()) {
+                return AppResult.err(AppError.InvalidResponse("No valid vocabulary rows found in file."))
+            }
+            val now = clock.nowMillis()
+            val warnings = mutableListOf<String>()
+            var importedNotes = 0
+            var importedCards = 0
+            var skippedDuplicates = 0
+
+            db.withTransaction {
+                val deck = db.learningDeckDao().byId(targetDeckId)?.let(LearningEntityMappers::toDomain) ?: defaultDeck
+                val presetId = deck.schedulerPresetId.ifBlank { defaultPreset.id }
+
+                for (row in rows) {
+                    val existingCard = db.studyCardDao().byId(row.stableId)
+                    if (existingCard != null) {
+                        skippedDuplicates++
+                        continue
+                    }
+                    val note = CsvTsvCodec.rowToNote(row, now)
+                    if (db.learningNoteDao().byId(note.id) == null) {
+                        db.learningNoteDao().upsert(LearningEntityMappers.toEntity(note))
+                        syncUnifiedNoteTags(db.tagDao(), db.learningNoteTagDao(), note.id, note.tags, now)
+                        importedNotes++
+                    }
+                    val requestedType = runCatching { CardType.valueOf(row.cardType.uppercase()) }.getOrNull()
+                    val report = cardGenerator.generateCards(
+                        note = note,
+                        deckId = deck.id,
+                        enabledTemplates = activeTemplates,
+                        requestedTypes = requestedType?.let(::setOf) ?: setOf(CardType.WORD_RECOGNITION),
+                        existingCardTypes = emptySet(),
+                        nowMillis = now,
+                        idFactory = { row.stableId },
+                    )
+                    val cardsToSave = if (report.cards.isNotEmpty()) {
+                        report.cards
+                    } else {
+                        listOf(
+                            StudyCard(
+                                id = row.stableId,
+                                learningNoteId = note.id,
+                                cardType = CardType.WORD_RECOGNITION,
+                                templateId = BuiltInCardTemplates.ID_WORD_RECOGNITION,
+                                deckId = deck.id,
+                                siblingGroupId = note.id,
+                                createdAt = now,
+                                updatedAt = now,
+                            ),
+                        )
+                    }
+                    for (card in cardsToSave) {
+                        db.studyCardDao().upsert(LearningEntityMappers.toEntity(card))
+                        val state = SchedulerMemoryState(
+                            learningState = LearningState.NEW,
+                            dueAtMillis = now,
+                            schedulerPresetId = presetId,
+                            updatedAtMillis = now,
+                        )
+                        db.cardSchedulingStateDao().upsert(LearningEntityMappers.toEntity(card.id, state))
+                        importedCards++
+                    }
+                }
+            }
+
+            AppResult.ok(
+                DeckImportResult(
+                    importedNotes = importedNotes,
+                    importedCards = importedCards,
+                    skippedDuplicates = skippedDuplicates,
+                    warnings = warnings,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppResult.err(AppError.Storage("Could not import delimited vocabulary file", e))
+        }
+    }
+
+    override suspend fun importApkg(
+        archiveBytes: ByteArray,
+        targetDeckId: String,
     ): AppResult<DeckImportResult> = try {
+        val payload = ApkgCodec.parseApkg(archiveBytes, workDirProvider())
+        if (payload.notes.isEmpty()) {
+            return AppResult.err(AppError.InvalidResponse("APKG archive contained no importable notes."))
+        }
+        persistImportedAnkiNotes(
+            notes = payload.notes,
+            mediaByFileName = payload.mediaByFileName,
+            initialWarnings = payload.warnings,
+            targetDeckId = targetDeckId,
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IllegalArgumentException) {
+        AppResult.err(AppError.InvalidResponse(e.message ?: "Invalid or unsafe APKG archive"))
+    } catch (e: Exception) {
+        AppResult.err(AppError.Storage("Could not import APKG archive", e))
+    }
+
+    override suspend fun importAnkiHeaderedTsv(
+        content: String,
+        targetDeckId: String,
+    ): AppResult<DeckImportResult> = try {
+        val parsed = ApkgCodec.parseAnkiHeaderedTsv(content)
+        if (parsed.isEmpty()) {
+            return AppResult.err(AppError.InvalidResponse("No valid Anki rows found in TSV file."))
+        }
+        persistImportedAnkiNotes(
+            notes = parsed,
+            mediaByFileName = emptyMap(),
+            initialWarnings = emptyList(),
+            targetDeckId = targetDeckId,
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppResult.err(AppError.Storage("Could not import Anki TSV file", e))
+    }
+
+    private suspend fun persistImportedAnkiNotes(
+        notes: List<ApkgCodec.ImportedApkgNote>,
+        mediaByFileName: Map<String, ApkgCodec.ImportedMediaFile>,
+        initialWarnings: List<String>,
+        targetDeckId: String,
+    ): AppResult<DeckImportResult> {
         val (defaultDeck, defaultPreset) = decks.ensureDefaults()
         val activeTemplates = templates.ensureDefaultTemplates()
-        val rows = CsvTsvCodec.parse(content, delimiter)
-        if (rows.isEmpty()) {
-            return AppResult.err(AppError.InvalidResponse("No valid vocabulary rows found in file."))
-        }
         val now = clock.nowMillis()
-        val warnings = mutableListOf<String>()
+        val warnings = initialWarnings.toMutableList()
         var importedNotes = 0
         var importedCards = 0
         var skippedDuplicates = 0
+
+        // Save any image media files into FigureExcerptRepository before the Room transaction.
+        val savedExcerptIdByFileName = HashMap<String, String>()
+        val figRepo = figureExcerptRepository
+        if (figRepo != null) {
+            for (item in notes) {
+                val imgName = item.imageFileName ?: continue
+                if (imgName in savedExcerptIdByFileName) continue
+                val media = mediaByFileName[imgName] ?: continue
+                val saved = figRepo.saveExcerpt(
+                    documentId = null,
+                    documentTitleSnapshot = item.deckName.ifBlank { "Anki Import" },
+                    pageIndex = 0,
+                    cropRect = null,
+                    pngBytes = media.bytes,
+                    caption = item.promptFront.take(80).ifBlank { imgName },
+                    ocrText = null,
+                    createdAt = now,
+                )
+                if (saved is AppResult.Ok) {
+                    savedExcerptIdByFileName[imgName] = saved.value.id.value
+                }
+            }
+        }
 
         db.withTransaction {
             val deck = db.learningDeckDao().byId(targetDeckId)?.let(LearningEntityMappers::toDomain) ?: defaultDeck
             val presetId = deck.schedulerPresetId.ifBlank { defaultPreset.id }
 
-            for (row in rows) {
-                val existingCard = db.studyCardDao().byId(row.stableId)
-                if (existingCard != null) {
+            for (item in notes) {
+                val stableNoteId = if (item.externalGuid.startsWith("note-")) {
+                    item.externalGuid
+                } else {
+                    "note-anki-${item.externalGuid}"
+                }
+                if (db.learningNoteDao().byId(stableNoteId) != null) {
                     skippedDuplicates++
                     continue
                 }
-                val note = CsvTsvCodec.rowToNote(row, now)
-                if (db.learningNoteDao().byId(note.id) == null) {
-                    db.learningNoteDao().upsert(LearningEntityMappers.toEntity(note))
-                    importedNotes++
+
+                val surface = when (item.noteKind) {
+                    LearningNoteKind.PASSAGE_CLOZE -> ClozeEngine.stripMultiClozeMarkup(item.promptFront).take(120)
+                    else -> item.promptFront.take(120)
+                }.ifBlank { "Imported card" }
+                val resolvedExcerptId = item.imageFileName?.let { savedExcerptIdByFileName[it] }
+                val note = LearningNote(
+                    id = stableNoteId,
+                    lemma = surface.take(100),
+                    normalizedLemma = surface.take(100).lowercase(Locale.ROOT),
+                    surfaceForm = surface,
+                    sourceLanguage = "en",
+                    targetLanguage = "en",
+                    contextualMeaning = item.answerBack.ifBlank { surface },
+                    sourceSentence = item.sourceSentence.ifBlank { item.promptFront },
+                    tags = item.tags,
+                    extractionMethod = NoteExtractionSource.MANUAL,
+                    createdAt = now,
+                    updatedAt = now,
+                    noteKind = item.noteKind,
+                    promptFront = item.promptFront,
+                    answerBack = item.answerBack,
+                    formulaLatex = item.formulaLatex,
+                    imageExcerptId = resolvedExcerptId,
+                    occlusionMasks = item.occlusionMasks,
+                )
+
+                db.learningNoteDao().upsert(LearningEntityMappers.toEntity(note))
+                syncUnifiedNoteTags(db.tagDao(), db.learningNoteTagDao(), note.id, note.tags, now)
+                importedNotes++
+
+                val requestedTypes: Set<CardType>? = when (item.noteKind) {
+                    LearningNoteKind.IMAGE_OCCLUSION -> setOf(
+                        if (item.hideAllOcclusion) CardType.IMAGE_OCCLUSION_ALL else CardType.IMAGE_OCCLUSION_ONE,
+                    )
+                    LearningNoteKind.PASSAGE_CLOZE -> setOf(CardType.MULTI_CLOZE_PASSAGE)
+                    LearningNoteKind.FORMULA -> setOf(CardType.FORMULA_RECALL)
+                    LearningNoteKind.CONCEPT_QA -> setOf(CardType.CONCEPT_QA)
+                    LearningNoteKind.VOCABULARY -> if (item.reversedAlso) {
+                        setOf(CardType.WORD_RECOGNITION, CardType.REVERSE_TRANSLATION)
+                    } else {
+                        setOf(CardType.WORD_RECOGNITION)
+                    }
                 }
-                val requestedType = runCatching { CardType.valueOf(row.cardType.uppercase()) }.getOrNull()
+
                 val report = cardGenerator.generateCards(
                     note = note,
                     deckId = deck.id,
                     enabledTemplates = activeTemplates,
-                    requestedTypes = requestedType?.let(::setOf) ?: setOf(CardType.WORD_RECOGNITION),
+                    requestedTypes = requestedTypes,
                     existingCardTypes = emptySet(),
                     nowMillis = now,
-                    idFactory = { row.stableId },
                 )
                 val cardsToSave = if (report.cards.isNotEmpty()) {
                     report.cards
                 } else {
                     listOf(
                         StudyCard(
-                            id = row.stableId,
+                            id = "card-anki-${UUID.randomUUID()}",
                             learningNoteId = note.id,
-                            cardType = CardType.WORD_RECOGNITION,
-                            templateId = BuiltInCardTemplates.ID_WORD_RECOGNITION,
+                            cardType = CardType.CONCEPT_QA,
+                            templateId = BuiltInCardTemplates.ID_CONCEPT_QA,
                             deckId = deck.id,
                             siblingGroupId = note.id,
                             createdAt = now,
@@ -601,6 +949,7 @@ class DefaultDeckExportImportService @Inject constructor(
                         ),
                     )
                 }
+
                 for (card in cardsToSave) {
                     db.studyCardDao().upsert(LearningEntityMappers.toEntity(card))
                     val state = SchedulerMemoryState(
@@ -615,7 +964,7 @@ class DefaultDeckExportImportService @Inject constructor(
             }
         }
 
-        AppResult.ok(
+        return AppResult.ok(
             DeckImportResult(
                 importedNotes = importedNotes,
                 importedCards = importedCards,
@@ -623,9 +972,5 @@ class DefaultDeckExportImportService @Inject constructor(
                 warnings = warnings,
             ),
         )
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        AppResult.err(AppError.Storage("Could not import delimited vocabulary file", e))
     }
 }

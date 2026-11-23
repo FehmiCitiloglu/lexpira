@@ -7,14 +7,17 @@ import androidx.room.Query
 import androidx.room.Upsert
 import com.lexpira.core.database.entity.CardSchedulingStateEntity
 import com.lexpira.core.database.entity.CardTemplateEntity
+import com.lexpira.core.database.entity.IncrementalReadingItemEntity
 import com.lexpira.core.database.entity.LearningDeckEntity
 import com.lexpira.core.database.entity.LearningNoteEntity
+import com.lexpira.core.database.entity.LearningNoteTagEntity
 import com.lexpira.core.database.entity.LearningSettingsEntity
 import com.lexpira.core.database.entity.PracticeAttemptEntity
 import com.lexpira.core.database.entity.ReviewEventEntity
 import com.lexpira.core.database.entity.SchedulerPresetEntity
 import com.lexpira.core.database.entity.StudyCardEntity
 import com.lexpira.core.database.entity.StudySessionEntity
+import com.lexpira.core.database.entity.TagEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -84,6 +87,12 @@ interface LearningNoteDao {
 
     @Query("SELECT * FROM learning_notes WHERE documentId = :documentId ORDER BY pageIndex ASC, updatedAt DESC")
     suspend fun byDocumentId(documentId: String): List<LearningNoteEntity>
+
+    @Query("SELECT * FROM learning_notes WHERE sourceAnnotationId = :annotationId ORDER BY updatedAt DESC")
+    suspend fun bySourceAnnotationId(annotationId: String): List<LearningNoteEntity>
+
+    @Query("SELECT * FROM learning_notes WHERE noteKind = :noteKind ORDER BY updatedAt DESC")
+    suspend fun byNoteKind(noteKind: String): List<LearningNoteEntity>
 
     @Query("SELECT COUNT(*) FROM learning_notes")
     suspend fun count(): Int
@@ -285,4 +294,84 @@ interface LearningSettingsDao {
 
     @Upsert
     suspend fun upsert(settings: LearningSettingsEntity)
+}
+
+@Dao
+interface LearningNoteTagDao {
+    @Query(
+        """
+        SELECT t.* FROM tags t
+        INNER JOIN learning_note_tags lnt ON lnt.tagId = t.tagId
+        WHERE lnt.noteId = :noteId
+        ORDER BY t.name ASC
+        """,
+    )
+    suspend fun tagsForNote(noteId: String): List<TagEntity>
+
+    @Query(
+        """
+        SELECT t.* FROM tags t
+        INNER JOIN learning_note_tags lnt ON lnt.tagId = t.tagId
+        WHERE lnt.noteId = :noteId
+        ORDER BY t.name ASC
+        """,
+    )
+    fun observeTagsForNote(noteId: String): Flow<List<TagEntity>>
+
+    @Query("SELECT * FROM learning_note_tags")
+    fun observeAllMappings(): Flow<List<LearningNoteTagEntity>>
+
+    @Query("SELECT * FROM learning_note_tags")
+    suspend fun allMappings(): List<LearningNoteTagEntity>
+
+    @Query("SELECT noteId FROM learning_note_tags WHERE tagId = :tagId")
+    suspend fun noteIdsForTag(tagId: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun assign(mapping: LearningNoteTagEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun assignAll(mappings: List<LearningNoteTagEntity>)
+
+    @Query("DELETE FROM learning_note_tags WHERE noteId = :noteId AND tagId = :tagId")
+    suspend fun unassign(noteId: String, tagId: String)
+
+    @Query("DELETE FROM learning_note_tags WHERE noteId = :noteId")
+    suspend fun clearForNote(noteId: String)
+}
+
+@Dao
+interface IncrementalReadingDao {
+    @Query("SELECT * FROM incremental_reading_items ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 WHEN status = 'EXTRACTED' THEN 1 ELSE 2 END, priority DESC, dueAt ASC")
+    fun observeAll(): Flow<List<IncrementalReadingItemEntity>>
+
+    @Query("SELECT * FROM incremental_reading_items WHERE status = 'ACTIVE' ORDER BY dueAt ASC, priority DESC")
+    fun observeActive(): Flow<List<IncrementalReadingItemEntity>>
+
+    @Query("SELECT * FROM incremental_reading_items ORDER BY priority DESC, dueAt ASC")
+    suspend fun all(): List<IncrementalReadingItemEntity>
+
+    @Query("SELECT * FROM incremental_reading_items WHERE itemId = :itemId")
+    suspend fun byId(itemId: String): IncrementalReadingItemEntity?
+
+    @Query("SELECT * FROM incremental_reading_items WHERE annotationId = :annotationId LIMIT 1")
+    suspend fun byAnnotationId(annotationId: String): IncrementalReadingItemEntity?
+
+    @Query("SELECT * FROM incremental_reading_items WHERE documentId = :documentId ORDER BY pageIndex ASC, priority DESC")
+    suspend fun byDocumentId(documentId: String): List<IncrementalReadingItemEntity>
+
+    @Query("SELECT COUNT(*) FROM incremental_reading_items WHERE status = 'ACTIVE' AND dueAt <= :nowMillis")
+    suspend fun countDue(nowMillis: Long): Int
+
+    @Upsert
+    suspend fun upsert(item: IncrementalReadingItemEntity)
+
+    @Upsert
+    suspend fun upsertAll(items: List<IncrementalReadingItemEntity>)
+
+    @Query("DELETE FROM incremental_reading_items WHERE itemId = :itemId")
+    suspend fun delete(itemId: String)
+
+    @Query("DELETE FROM incremental_reading_items")
+    suspend fun deleteAll()
 }

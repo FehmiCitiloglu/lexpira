@@ -90,12 +90,14 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -152,9 +154,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -167,9 +172,13 @@ import com.lexpira.core.designsystem.LanguageSelectorPill
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.document.ReadingAppearance
 import com.lexpira.core.document.SearchHit
+import com.lexpira.core.ink.ExtendedMarginGeometry
 import com.lexpira.core.ink.InkOverlayView
 import com.lexpira.core.ink.InkToolStateMachine
+import com.lexpira.core.input.SpenAirActionBridge
 import com.lexpira.core.pdf.PdfViewInkBridge
+import com.lexpira.core.pdf.TextMarkPdfExportService
+import com.lexpira.core.pdf.UnifiedExportOptions
 import com.lexpira.feature.annotate.AnnotationToolbar
 import com.lexpira.feature.annotate.AnnotationViewModel
 import com.lexpira.feature.annotate.text.ActiveSelectionOverlay
@@ -207,6 +216,8 @@ import com.lexpira.feature.dictionary.DictionarySheet
 import com.lexpira.feature.dictionary.DictionaryLanguageActions
 import com.lexpira.feature.dictionary.SystemTranslateLauncher
 import com.lexpira.feature.dictionary.selectionDictionaryRequest
+import com.lexpira.feature.research.QuickFsrsCardSeed
+import com.lexpira.feature.research.QuickFsrsCardSheet
 import kotlinx.coroutines.launch
 
 /**
@@ -234,6 +245,7 @@ fun ReaderScreen(
     syncScrollEnabled: Boolean = false,
     externalSyncScrollFraction: Pair<Long, Float>? = null,
     onReportScrollFraction: ((Float) -> Unit)? = null,
+    onOpenImageOcclusion: ((excerptId: String) -> Unit)? = null,
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -248,6 +260,13 @@ fun ReaderScreen(
     val sourceTarget by viewModel.sourceTarget.collectAsState()
     val shareState by viewModel.shareState.collectAsState()
     val summaryState by viewModel.summary.collectAsState()
+    val learningDecks by viewModel.learningDecks.collectAsState()
+    val quickCardAi by viewModel.quickCardAi.collectAsState()
+    var quickCardSeed by remember { mutableStateOf<QuickFsrsCardSeed?>(null) }
+    val openQuickCardSheet: (QuickFsrsCardSeed) -> Unit = { seed ->
+        viewModel.refreshLearningDecks()
+        quickCardSeed = seed
+    }
     val context = LocalContext.current
     val focus = paneFocusRequester ?: remember { FocusRequester() }
     val readerMode by viewModel.readerMode.collectAsState()
@@ -297,6 +316,12 @@ fun ReaderScreen(
     val showCompletePrompt by viewModel.showCompletePrompt.collectAsState()
     val focusTimerState by viewModel.focusTimerState.collectAsState()
     var showFocusTimer by remember { mutableStateOf(false) }
+    var showExtendedMarginDialog by remember { mutableStateOf(false) }
+    var showUnifiedExportDialog by remember { mutableStateOf(false) }
+    var pendingUnifiedExportOptions by remember { mutableStateOf<UnifiedExportOptions?>(null) }
+    var dexContextMenuPos by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    val extendedMarginPref = userPrefs.extendedMarginFor(documentId)
+    val spenAirBridge = remember { SpenAirActionBridge() }
     val isSystemDark = isSystemInDarkTheme()
     val effectiveDarkUi = when (userPrefs.appThemeMode) {
         AppThemeMode.SYSTEM -> isSystemDark
@@ -349,6 +374,56 @@ fun ReaderScreen(
     val latestOnReportScrollFraction by rememberUpdatedState(onReportScrollFraction)
     val latestPageCount by rememberUpdatedState((state as? ReaderViewModel.UiState.Ready)?.pageCount ?: 0)
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    val unifiedExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        val options = pendingUnifiedExportOptions
+        pendingUnifiedExportOptions = null
+        if (uri != null && options != null) {
+            val exportMarks = textState.annotations
+                .filter { it.type.isTextMark }
+                .flatMap { annotation ->
+                    annotation.anchors.flatMap { anchor ->
+                        anchor.pageGeometry.map { page ->
+                            TextMarkPdfExportService.TextMark(
+                                annotationId = annotation.id.value,
+                                pageIndex = page.pageIndex,
+                                type = when (annotation.type) {
+                                    com.lexpira.core.annotation.model.AnnotationType.TEXT_UNDERLINE ->
+                                        TextMarkPdfExportService.TextMarkType.UNDERLINE
+                                    com.lexpira.core.annotation.model.AnnotationType.TEXT_STRIKETHROUGH ->
+                                        TextMarkPdfExportService.TextMarkType.STRIKETHROUGH
+                                    else -> TextMarkPdfExportService.TextMarkType.HIGHLIGHT
+                                },
+                                colorArgb = annotation.colorArgb,
+                                quads = page.quads.map { q ->
+                                    TextMarkPdfExportService.MarkQuad(q.left, q.top, q.right, q.bottom)
+                                },
+                            )
+                        }
+                    }
+                }
+            annotationViewModel.exportUnified(uri, options, exportMarks)
+        }
+    }
+
+    LaunchedEffect(annotationState.message) {
+        val msg = annotationState.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+        annotationViewModel.clearMessage()
+    }
+
+    // Optional Samsung S Pen Air Actions lifecycle hook (no-op on unsupported devices).
+    DisposableEffect(userPrefs.sPenAirActionsEnabled) {
+        spenAirBridge.start(context, enabled = userPrefs.sPenAirActionsEnabled) { airAction ->
+            when (airAction) {
+                SpenAirActionBridge.AirAction.NEXT_PAGE -> viewModel.nextPage()
+                SpenAirActionBridge.AirAction.PREVIOUS_PAGE -> viewModel.previousPage()
+            }
+        }
+        onDispose { spenAirBridge.stop() }
+    }
 
     // Persist reading sessions when app moves to background and open a fresh session on resume.
     DisposableEffect(lifecycleOwner) {
@@ -852,9 +927,30 @@ fun ReaderScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         modifier = Modifier.fillMaxSize().onSizeChanged { paneSize = it }.onKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount != 0) false
-            else ReaderShortcuts.resolve(event.nativeKeyEvent.keyCode, event.isCtrlPressed || event.isMetaPressed,
-                event.isShiftPressed, event.isAltPressed)?.let { command(it); true } ?: false
+            if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount != 0) {
+                false
+            } else {
+                val airAction = spenAirBridge.handleKeyEvent(
+                    keyCode = event.nativeKeyEvent.keyCode,
+                    action = event.nativeKeyEvent.action,
+                    eventTimeMs = event.nativeKeyEvent.eventTime,
+                    enabled = userPrefs.sPenAirActionsEnabled,
+                )
+                if (airAction != null) {
+                    when (airAction) {
+                        SpenAirActionBridge.AirAction.NEXT_PAGE -> command(ReaderCommand.NEXT_PAGE)
+                        SpenAirActionBridge.AirAction.PREVIOUS_PAGE -> command(ReaderCommand.PREVIOUS_PAGE)
+                    }
+                    true
+                } else {
+                    ReaderShortcuts.resolve(
+                        event.nativeKeyEvent.keyCode,
+                        event.isCtrlPressed || event.isMetaPressed,
+                        event.isShiftPressed,
+                        event.isAltPressed,
+                    )?.let { command(it); true } ?: false
+                }
+            }
         }.onFocusChanged { if (it.hasFocus) onActivatePane() }.focusRequester(focus).focusable(),
         topBar = {
             if (!isImmersive) {
@@ -1173,6 +1269,11 @@ fun ReaderScreen(
                                     onClick = { action { viewModel.setReadingRulerEnabled(!userPrefs.readingRulerEnabled) } },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text(strings.annotate.extendedMarginMenuLabel) },
+                                    leadingIcon = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
+                                    onClick = { action { showExtendedMarginDialog = true } },
+                                )
+                                DropdownMenuItem(
                                     text = { Text(strings.reader.nav.immersiveToggleLabel) },
                                     leadingIcon = {
                                         Icon(
@@ -1239,6 +1340,11 @@ fun ReaderScreen(
                                     text = { Text(strings.reader.shareAnnotatedPdf) },
                                     leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
                                     onClick = { action { shareConfirmation = true } },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.annotate.unifiedExportMenuLabel) },
+                                    leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
+                                    onClick = { action { showUnifiedExportDialog = true } },
                                 )
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
@@ -1337,6 +1443,9 @@ fun ReaderScreen(
                                     pendingExternalUrl = url
                                     true
                                 }
+                                onSecondaryClick = { vx, vy ->
+                                    dexContextMenuPos = androidx.compose.ui.geometry.Offset(vx, vy)
+                                }
                                 onHoverEvent = { event ->
                                     if (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE || event.actionMasked == MotionEvent.ACTION_HOVER_ENTER) {
                                         lastHoverY = event.y
@@ -1429,15 +1538,18 @@ fun ReaderScreen(
                                     currentPageNumber = pageIndex + 1
                                     viewportTick = viewportTick + 1
                                     val strokes = annotationViewModel.uiState.value.strokes
-                                    if (strokes.isEmpty()) {
+                                    val visiblePages = visiblePageIndices()
+                                    val pagesNeeded = LinkedHashSet<Int>(strokes.size + visiblePages.size)
+                                    for (s in strokes) pagesNeeded.add(s.pageIndex)
+                                    pagesNeeded.addAll(visiblePages)
+                                    inkOverlay?.pageSizesPoints = pageSizesSnapshot()
+                                    if (pagesNeeded.isEmpty()) {
                                         inkOverlay?.updateTransforms(emptyMap())
                                     } else {
                                         val bridge = PdfViewInkBridge(this)
-                                        val transforms = strokes.asSequence()
-                                            .map { it.pageIndex }
-                                            .distinct()
-                                            .mapNotNull { p -> bridge.pageTransform(p)?.let { p to it } }
-                                            .toMap()
+                                        val transforms = pagesNeeded.mapNotNull { p ->
+                                            bridge.pageTransform(p)?.let { p to it }
+                                        }.toMap()
                                         inkOverlay?.updateTransforms(transforms)
                                     }
                                 }
@@ -1584,6 +1696,7 @@ fun ReaderScreen(
                             view.suppressNativeSelectionMenu = true
                             view.setLayoutMode(userPrefs.readerLayoutMode, currentPageIndex)
                             view.setLockHorizontalPan(userPrefs.lockHorizontalPan)
+                            view.setExtendedMargin(extendedMarginPref)
                             if (sessionRef == null) {
                                 // Session is created by the ViewModel; fetch it via engine binding.
                                 viewModel.sessionFor(ready)?.let { session ->
@@ -1722,6 +1835,13 @@ fun ReaderScreen(
                                         annotationViewModel.onStrokesEraseRequested(strokeIds)
                                     }
 
+                                    override fun onPartialEraseCommitted(
+                                        removedOriginals: List<com.lexpira.core.ink.InkStroke>,
+                                        addedFragments: List<com.lexpira.core.ink.InkStroke>,
+                                    ) {
+                                        annotationViewModel.onPartialEraseCommitted(removedOriginals, addedFragments)
+                                    }
+
                                     override fun onLassoSelection(
                                         lassoPagePoints: List<com.lexpira.core.ink.InkPagePoint>,
                                         strokeIds: List<String>,
@@ -1747,6 +1867,10 @@ fun ReaderScreen(
                                     override fun onSelectionResized(pageIndex: Int, scale: Float) {
                                         annotationViewModel.resizeSelection(scale)
                                     }
+
+                                    override fun onSelectionRotated(pageIndex: Int, angleRadians: Float) {
+                                        annotationViewModel.rotateSelection(angleRadians)
+                                    }
                                 }
                             }
                         },
@@ -1758,6 +1882,41 @@ fun ReaderScreen(
                             overlay.allowFingerDrawing = allowFingerDrawing
                             overlay.setMode(annotationState.mode)
                             overlay.darkAppearance = isDarkAppearance
+                            overlay.holdToSnapEnabled = annotationState.holdToSnapEnabled
+                            overlay.straightHighlighterEnabled = annotationState.straightHighlighterEnabled
+                            overlay.eraserMode = annotationState.eraserMode
+                            overlay.eraserHighlighterOnly = annotationState.eraserHighlighterOnly
+                            overlay.setEraserDiameterDp(annotationState.eraserDiameterDp)
+                            overlay.sPenButtonAction = userPrefs.sPenButtonAction
+                            overlay.extendedMarginConfig = extendedMarginPref
+                            readerView?.let { rv ->
+                                overlay.pageSizesPoints = rv.pageSizesSnapshot()
+                            }
+                            val activePageTint = (state as? ReaderViewModel.UiState.Ready)?.appearance?.pageTint
+                            overlay.marginPaperColorArgb = activePageTint ?: if (isDarkAppearance) 0xFF181C24.toInt() else 0xFFFAF9F5.toInt()
+                            overlay.onStylusToggleLastBrush = annotationViewModel::toggleLastBrush
+                            overlay.onStylusQuickTranslate = { vx, vy ->
+                                val pt = readerView?.viewToPdf(vx, vy)
+                                if (pt != null) {
+                                    scope.launch {
+                                        val wordHit = viewModel.wordAt(pt.pageNum, pt.x, pt.y)
+                                        if (wordHit != null && wordHit.word.isNotBlank()) {
+                                            dictionaryViewModel.translateSelection(
+                                                selectionDictionaryRequest(
+                                                    documentId = documentId,
+                                                    pageIndex = wordHit.pageIndex,
+                                                    text = wordHit.word,
+                                                    pageText = viewModel.pageTextFor(wordHit.pageIndex),
+                                                    anchor = null,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            overlay.onSecondaryClick = { vx, vy ->
+                                dexContextMenuPos = androidx.compose.ui.geometry.Offset(vx, vy)
+                            }
                             overlay.setSelectedStrokeIds(annotationState.selection)
                             overlay.setSelectedArea(annotationState.lassoRegion)
                             if (overlay.onHoverMotionEvent !== hoverForwarder) {
@@ -1775,17 +1934,20 @@ fun ReaderScreen(
                                 // annotationState so a lagging Compose frame can never roll back strokes
                                 // just handed off asynchronously by InkOverlayView.onStrokesFinished.
                                 val latestState = annotationViewModel.uiState.value
-                                val syncKey = Triple(latestState.revision, latestState.strokes.size, bridge)
+                                val syncKey = listOf(latestState.revision, latestState.strokes.size, bridge, extendedMarginPref)
                                 if (overlay.tag != syncKey) {
                                     overlay.tag = syncKey
-                                    val alreadySynced = overlay.hasSameSubmittedStrokes(latestState.strokes) &&
+                                    val visiblePages = readerView?.visiblePageIndices().orEmpty()
+                                    val alreadySynced = !extendedMarginPref.isEnabled &&
+                                        overlay.hasSameSubmittedStrokes(latestState.strokes) &&
                                         overlay.hasTransformsForAll(latestState.strokes)
                                     if (!alreadySynced) {
-                                        val transforms = latestState.strokes.asSequence()
-                                            .map { it.pageIndex }
-                                            .distinct()
-                                            .mapNotNull { page -> bridge.pageTransform(page)?.let { page to it } }
-                                            .toMap()
+                                        val allPages = LinkedHashSet<Int>(latestState.strokes.size + visiblePages.size)
+                                        for (s in latestState.strokes) allPages.add(s.pageIndex)
+                                        allPages.addAll(visiblePages)
+                                        val transforms = allPages.mapNotNull { page ->
+                                            bridge.pageTransform(page)?.let { page to it }
+                                        }.toMap()
                                         overlay.submitStrokes(latestState.strokes, transforms)
                                     }
                                 }
@@ -1961,6 +2123,21 @@ fun ReaderScreen(
                                     annotationId = overlappingMarks.firstOrNull()?.id?.value,
                                 )
                             },
+                            onCreateStudyCard = {
+                                val cleanText = selection.text.trim()
+                                openQuickCardSheet(
+                                    QuickFsrsCardSeed(
+                                        promptFront = cleanText,
+                                        answerBack = "",
+                                        sourceSentence = cleanText,
+                                        documentId = documentId,
+                                        documentTitle = current.title,
+                                        documentAnchorId = selection.anchor?.id?.value,
+                                        sourceAnnotationId = overlappingMarks.firstOrNull()?.id?.value,
+                                        pageIndex = selectionFirstPage,
+                                    ),
+                                )
+                            },
                             onExplain = {
                                 val page = selection.regions.firstOrNull()?.pageIndex ?: 0
                                 viewModel.onExplainSelection(
@@ -2036,6 +2213,21 @@ fun ReaderScreen(
                             onOpacityChange = annotationViewModel::setOpacity,
                             onPressureChange = annotationViewModel::setPressureSensitivity,
                             onTiltChange = annotationViewModel::setTiltSensitivity,
+                            onSlantChange = annotationViewModel::setSlantDegrees,
+                            onPinchChange = annotationViewModel::setPinch,
+                            onTipScaleXChange = annotationViewModel::setTipScaleX,
+                            onTipScaleYChange = annotationViewModel::setTipScaleY,
+                            onHoldToSnapChange = annotationViewModel::setHoldToSnapEnabled,
+                            onStraightHighlighterChange = annotationViewModel::setStraightHighlighterEnabled,
+                            onEraserModeChange = annotationViewModel::setEraserMode,
+                            onEraserHighlighterOnlyChange = annotationViewModel::setEraserHighlighterOnly,
+                            onEraserDiameterChange = annotationViewModel::setEraserDiameterDp,
+                            onCopySelection = annotationViewModel::copySelection,
+                            onCutSelection = annotationViewModel::cutSelection,
+                            onPasteClipboard = {
+                                annotationViewModel.pasteClipboard(targetPageIndex = currentPageIndex)
+                            },
+                            onOpenUnifiedExport = { showUnifiedExportDialog = true },
                             onPinFavorite = { annotationViewModel.pinCurrentBrushAsFavorite() },
                             onDeleteFavorite = annotationViewModel::deleteFavoritePreset,
                             onSelectionColorChange = { argb -> annotationViewModel.changeSelectionStyle(colorArgb = argb) },
@@ -2244,6 +2436,19 @@ fun ReaderScreen(
                                 },
                             )
                         },
+                        onCreateStudyCard = { result ->
+                            openQuickCardSheet(
+                                QuickFsrsCardSeed(
+                                    promptFront = result.explanation.word.ifBlank { result.sourceQuote.take(180) },
+                                    answerBack = result.explanation.explanationText,
+                                    sourceSentence = result.sourceQuote.ifBlank { result.explanation.word },
+                                    documentId = documentId,
+                                    documentTitle = current.title,
+                                    documentAnchorId = result.sourceAnchor?.id?.value,
+                                    pageIndex = result.sourcePageIndex,
+                                ),
+                            )
+                        },
                         modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
                     )
 
@@ -2289,6 +2494,24 @@ fun ReaderScreen(
                                     initialSnippet = markQuote,
                                     pageIndex = markPage,
                                     annotationId = mark.id.value,
+                                )
+                            },
+                            onCreateStudyCard = { mark ->
+                                val markQuote = mark.anchors.firstOrNull()?.selectedText?.takeIf { it.isNotBlank() }
+                                    ?: mark.content.orEmpty()
+                                val markPage = mark.anchors.firstOrNull()?.startPageIndex ?: currentPageIndex
+                                inspectedMarkIds = emptyList()
+                                openQuickCardSheet(
+                                    QuickFsrsCardSeed(
+                                        promptFront = markQuote.ifBlank { mark.title.orEmpty() },
+                                        answerBack = mark.content.orEmpty(),
+                                        sourceSentence = markQuote,
+                                        documentId = documentId,
+                                        documentTitle = current.title,
+                                        documentAnchorId = mark.anchors.firstOrNull()?.id?.value,
+                                        sourceAnnotationId = mark.id.value,
+                                        pageIndex = markPage,
+                                    ),
                                 )
                             },
                             onDismiss = { inspectedMarkIds = emptyList() },
@@ -2405,6 +2628,23 @@ fun ReaderScreen(
                             onReanchorNote = { note ->
                                 textAnnotationViewModel.reanchorToCurrentSelection(note)
                             },
+                            onCreateStudyCard = { note ->
+                                val noteQuote = note.anchors.firstOrNull()?.selectedText.orEmpty().trim()
+                                val noteBody = note.content.orEmpty().trim()
+                                openQuickCardSheet(
+                                    QuickFsrsCardSeed(
+                                        promptFront = note.title?.takeIf { it.isNotBlank() }
+                                            ?: noteQuote.ifBlank { noteBody.take(180) },
+                                        answerBack = noteBody.ifBlank { noteQuote },
+                                        sourceSentence = noteQuote.ifBlank { noteBody },
+                                        documentId = documentId,
+                                        documentTitle = current.title,
+                                        documentAnchorId = note.anchors.firstOrNull()?.id?.value,
+                                        sourceAnnotationId = note.id.value,
+                                        pageIndex = note.anchors.firstOrNull()?.startPageIndex ?: currentPageIndex,
+                                    ),
+                                )
+                            },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .padding(
@@ -2412,6 +2652,74 @@ fun ReaderScreen(
                                     bottom = if (showPenDock) 88.dp else 8.dp,
                                 ),
                         )
+                    }
+
+                    // ---- Phase 5: Extended Virtual Margin quick pill -------------
+                    if (extendedMarginPref.isEnabled && !showSearch) {
+                        ExtendedMarginStatusPill(
+                            config = extendedMarginPref,
+                            onClick = { showExtendedMarginDialog = true },
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp),
+                        )
+                    }
+
+                    // ---- Phase 5: DeX / Desktop mouse right-click context menu ----
+                    dexContextMenuPos?.let { clickPos ->
+                        val offsetDp = with(density) { DpOffset(clickPos.x.toDp(), clickPos.y.toDp()) }
+                        DropdownMenu(
+                            expanded = true,
+                            onDismissRequest = { dexContextMenuPos = null },
+                            offset = offsetDp,
+                        ) {
+                            if (annotationState.clipboardCount > 0) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.annotate.dexContextPasteInk) },
+                                    leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null) },
+                                    onClick = {
+                                        val pt = readerView?.viewToPdf(clickPos.x, clickPos.y)
+                                        dexContextMenuPos = null
+                                        annotationViewModel.pasteClipboard(
+                                            targetPageIndex = pt?.pageNum ?: currentPageIndex,
+                                            targetCenter = pt?.let { com.lexpira.core.ink.InkPagePoint(it.x, it.y) },
+                                        )
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(strings.annotate.dexContextAddBookmark) },
+                                leadingIcon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
+                                onClick = {
+                                    dexContextMenuPos = null
+                                    command(ReaderCommand.TOGGLE_BOOKMARK)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.annotate.dexContextToggleStudy) },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                onClick = {
+                                    dexContextMenuPos = null
+                                    command(ReaderCommand.STUDY)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.annotate.dexContextExtendedMargin) },
+                                leadingIcon = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
+                                onClick = {
+                                    dexContextMenuPos = null
+                                    showExtendedMarginDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.annotate.dexContextUnifiedExport) },
+                                leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null) },
+                                onClick = {
+                                    dexContextMenuPos = null
+                                    showUnifiedExportDialog = true
+                                },
+                            )
+                        }
                     }
 
                     // ---- Phase 2: Reading Ruler Overlay -------------------------
@@ -2894,6 +3202,49 @@ fun ReaderScreen(
     if (showShortcuts) AlertDialog(onDismissRequest = { showShortcuts = false }, title = { Text(strings.reader.shortcutsTitle) },
         text = { Text(strings.reader.shortcutsBody) },
         confirmButton = { TextButton(onClick = { showShortcuts = false }) { Text(strings.common.close) } })
+    if (showExtendedMarginDialog) {
+        ExtendedMarginConfigDialog(
+            config = extendedMarginPref,
+            onUpdate = viewModel::setDocumentExtendedMargin,
+            onDismiss = { showExtendedMarginDialog = false },
+        )
+    }
+    if (showUnifiedExportDialog) {
+        val ready = state as? ReaderViewModel.UiState.Ready
+        val totalPages = ready?.pageCount ?: 1
+        val highlightCount = textState.annotations.count {
+            it.type == com.lexpira.core.annotation.model.AnnotationType.TEXT_HIGHLIGHT
+        }
+        val approxCount = textState.annotations.count {
+            it.type == com.lexpira.core.annotation.model.AnnotationType.TEXT_UNDERLINE ||
+                it.type == com.lexpira.core.annotation.model.AnnotationType.TEXT_STRIKETHROUGH
+        }
+        val defaultPageW = readerView?.defaultPageSizePoints()?.first ?: 612f
+        val hasOverflowStrokes = ExtendedMarginGeometry.hasOverflowMarginStrokes(
+            strokes = annotationState.strokes,
+            pageWidthPoints = defaultPageW,
+        )
+        UnifiedPdfExportDialog(
+            pageCount = totalPages,
+            currentPageIndex = currentPageIndex,
+            inkStrokeCount = annotationState.strokes.size,
+            highlightCount = highlightCount,
+            approximationCount = approxCount,
+            extendedMarginConfig = extendedMarginPref,
+            hasMarginOverflowStrokes = hasOverflowStrokes,
+            password = viewModel.activeDocumentPassword(),
+            onConfirm = { options ->
+                showUnifiedExportDialog = false
+                pendingUnifiedExportOptions = options
+                val safeTitle = (ready?.title ?: "tomevo-export")
+                    .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+                    .trim('_')
+                    .ifBlank { "tomevo-export" }
+                unifiedExportLauncher.launch("$safeTitle-annotated.pdf")
+            },
+            onDismiss = { showUnifiedExportDialog = false },
+        )
+    }
     if (shareConfirmation) AlertDialog(onDismissRequest = { shareConfirmation = false }, title = { Text(strings.reader.shareAnnotatedTitle) },
         text = { Text(strings.reader.shareAnnotatedBody) },
         confirmButton = { TextButton(onClick = { shareConfirmation = false; viewModel.prepareShare(true) }) { Text(strings.reader.preparePdfBtn) } },
@@ -2922,6 +3273,7 @@ fun ReaderScreen(
         onSaveCustom = { meaning, synonyms, alternatives ->
             dictionaryViewModel.saveCustom(meaning, synonyms, alternatives)
         },
+        onToggleDirectFsrs = dictionaryViewModel::setCreateFsrsCardDirectly,
     )
     if (showOcr) com.lexpira.feature.dictionary.OcrPageSheet(ocrState.loading, ocrState.result, ocrState.message,
         onWord = { word -> viewModel.ocrRequest(word)?.let(dictionaryViewModel::lookup); showOcr = false },
@@ -3022,6 +3374,46 @@ fun ReaderScreen(
                     }
                 }
             },
+            onCreateStudyCard = { text ->
+                val page = (regionOcrState as? ReaderViewModel.RegionOcrUi.Ready)?.region?.pageIndex ?: currentPageIndex
+                val anchor = viewModel.regionOcrAnchor(textOverride = text)
+                viewModel.dismissRegionOcr()
+                openQuickCardSheet(
+                    QuickFsrsCardSeed(
+                        promptFront = text,
+                        answerBack = "",
+                        sourceSentence = text,
+                        documentId = documentId,
+                        documentTitle = (state as? ReaderViewModel.UiState.Ready)?.title,
+                        documentAnchorId = anchor?.id?.value,
+                        pageIndex = page,
+                        extractionMethod = com.lexpira.core.learning.domain.NoteExtractionSource.OCR_TEXT,
+                    ),
+                )
+            },
+            onCreateImageOcclusion = if (onOpenImageOcclusion != null) {
+                {
+                    val region = when (val s = regionOcrState) {
+                        is ReaderViewModel.RegionOcrUi.Ready -> s.region
+                        is ReaderViewModel.RegionOcrUi.Empty -> s.region
+                        else -> null
+                    }
+                    if (region != null) {
+                        viewModel.saveFigureExcerptFromLasso(
+                            region = region,
+                            ocrText = null,
+                            caption = null,
+                        ) { excerpt ->
+                            viewModel.dismissRegionOcr()
+                            if (excerpt != null) {
+                                onOpenImageOcclusion(excerpt.id.value)
+                            }
+                        }
+                    }
+                }
+            } else {
+                null
+            },
         )
     }
     pendingMatrixSend?.let { pending ->
@@ -3050,6 +3442,65 @@ fun ReaderScreen(
                 }
             },
             onDismiss = { pendingMatrixSend = null },
+        )
+    }
+    quickCardSeed?.let { seed ->
+        QuickFsrsCardSheet(
+            seed = seed,
+            decks = learningDecks,
+            aiState = quickCardAi,
+            onCreateCard = { req ->
+                viewModel.createQuickFsrsCard(req) { msg ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = msg,
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                }
+                quickCardSeed = null
+                textAnnotationViewModel.clearSelection()
+                readerView?.clearNativeSelectionVisual()
+            },
+            onPreviewAiProposals = { sourceText, title ->
+                viewModel.previewQuickCardAiProposals(sourceText, title)
+            },
+            onConfirmAiProposals = { preview ->
+                viewModel.confirmQuickCardAiProposals(preview, seed.documentId)
+            },
+            onDismissAiState = viewModel::dismissQuickCardAi,
+            onCreateAiProposals = { proposals, deckId, provenance ->
+                viewModel.createQuickCardsFromAiProposals(proposals, deckId, seed, provenance) { msg ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = msg,
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                }
+                quickCardSeed = null
+            },
+            onAddToIncrementalReading = { excerpt ->
+                viewModel.addExcerptToIncrementalReading(
+                    documentId = seed.documentId ?: documentId,
+                    documentTitle = seed.documentTitle ?: (state as? ReaderViewModel.UiState.Ready)?.title.orEmpty(),
+                    pageIndex = seed.pageIndex,
+                    excerptText = excerpt,
+                    annotationId = seed.sourceAnnotationId,
+                ) { msg ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = msg,
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                }
+                quickCardSeed = null
+            },
+            onDismiss = {
+                quickCardSeed = null
+                viewModel.dismissQuickCardAi()
+            },
         )
     }
 }
@@ -4033,6 +4484,7 @@ internal fun ExplanationCard(
     onDismiss: () -> Unit,
     onSaveAsResearchNote: (ReaderViewModel.ExplanationUi.Result) -> Unit = {},
     onOpenResearch: () -> Unit = {},
+    onCreateStudyCard: ((ReaderViewModel.ExplanationUi.Result) -> Unit)? = null,
     modifier: Modifier = Modifier,
     providerName: String = "EVREN",
     currentLanguageCode: String? = null,
@@ -4318,6 +4770,11 @@ internal fun ExplanationCard(
                         ) {
                             Text(if (state.savedAsResearchNote) strings.common.savedWithCheck else strings.reader.saveAsResearchNote)
                         }
+                        if (onCreateStudyCard != null) {
+                            OutlinedButton(onClick = { onCreateStudyCard(state) }) {
+                                Text(strings.learning.ecosystem.createFsrsCardAction)
+                            }
+                        }
                         if (state.savedAsResearchNote) {
                             TextButton(onClick = onOpenResearch) {
                                 Text(strings.reader.researchNotebook)
@@ -4567,6 +5024,7 @@ internal fun MarkInspectorCard(
     onRemoveAll: () -> Unit,
     onOpenResearchNote: (com.lexpira.core.annotation.model.Annotation) -> Unit,
     onSendToMatrix: ((com.lexpira.core.annotation.model.Annotation) -> Unit)? = null,
+    onCreateStudyCard: ((com.lexpira.core.annotation.model.Annotation) -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -4696,6 +5154,11 @@ internal fun MarkInspectorCard(
                 if (onSendToMatrix != null) {
                     TextButton(onClick = { onSendToMatrix(primary) }) {
                         Text(strings.annotate.sendToMatrix)
+                    }
+                }
+                if (onCreateStudyCard != null) {
+                    TextButton(onClick = { onCreateStudyCard(primary) }) {
+                        Text(strings.learning.ecosystem.createFsrsCardAction)
                     }
                 }
                 if (marks.size > 1) {

@@ -38,6 +38,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(project(":core:annotation"))
     implementation(project(":core:dictionary"))
+    implementation(project(":core:learning"))
     implementation(project(":feature:dictionary"))
     implementation(project(":core:designsystem"))
     implementation(platform(libs.compose.bom))

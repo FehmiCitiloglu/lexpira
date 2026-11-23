@@ -2,6 +2,8 @@ package com.lexpira.feature.learning
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lexpira.core.annotation.model.FigureExcerptId
+import com.lexpira.core.annotation.repository.FigureExcerptRepository
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.UserPreferenceSource
@@ -50,13 +52,18 @@ data class StudySessionUiState(
     val pendingEventId: String = UUID.randomUUID().toString(),
     val cardShownAtMillis: Long = 0L,
     val message: String? = null,
+    val currentImageFile: java.io.File? = null,
 ) {
     val isComplete: Boolean
         get() = session != null && (session.status == StudySessionStatus.COMPLETED || session.status == StudySessionStatus.TERMINATED || currentCard == null)
 }
 
+private data class StudySessionMediaServices(
+    val figureExcerptRepository: FigureExcerptRepository? = null,
+)
+
 @HiltViewModel
-class StudySessionViewModel @Inject constructor(
+class StudySessionViewModel private constructor(
     private val sessionManager: LearningSessionManager,
     private val renderer: CardTemplateRenderer,
     private val evaluator: AnswerEvaluationEngine,
@@ -64,7 +71,50 @@ class StudySessionViewModel @Inject constructor(
     private val settingsRepository: LearningSettingsRepository,
     private val preferencesSource: UserPreferenceSource,
     private val clock: StudyDayClock,
+    private val mediaServices: StudySessionMediaServices,
 ) : ViewModel() {
+
+    private val figureExcerptRepository: FigureExcerptRepository? get() = mediaServices.figureExcerptRepository
+
+    @Inject
+    constructor(
+        sessionManager: LearningSessionManager,
+        renderer: CardTemplateRenderer,
+        evaluator: AnswerEvaluationEngine,
+        documentRepository: DocumentRepository,
+        settingsRepository: LearningSettingsRepository,
+        preferencesSource: UserPreferenceSource,
+        clock: StudyDayClock,
+        figureExcerptRepository: FigureExcerptRepository,
+    ) : this(
+        sessionManager = sessionManager,
+        renderer = renderer,
+        evaluator = evaluator,
+        documentRepository = documentRepository,
+        settingsRepository = settingsRepository,
+        preferencesSource = preferencesSource,
+        clock = clock,
+        mediaServices = StudySessionMediaServices(figureExcerptRepository),
+    )
+
+    constructor(
+        sessionManager: LearningSessionManager,
+        renderer: CardTemplateRenderer,
+        evaluator: AnswerEvaluationEngine,
+        documentRepository: DocumentRepository,
+        settingsRepository: LearningSettingsRepository,
+        preferencesSource: UserPreferenceSource,
+        clock: StudyDayClock,
+    ) : this(
+        sessionManager = sessionManager,
+        renderer = renderer,
+        evaluator = evaluator,
+        documentRepository = documentRepository,
+        settingsRepository = settingsRepository,
+        preferencesSource = preferencesSource,
+        clock = clock,
+        mediaServices = StudySessionMediaServices(null),
+    )
 
     private val _state = MutableStateFlow(StudySessionUiState())
     val state: StateFlow<StudySessionUiState> = _state.asStateFlow()
@@ -121,6 +171,12 @@ class StudySessionViewModel @Inject constructor(
         val doc = details?.note?.documentId?.let { documentRepository.get(com.lexpira.core.document.DocumentId(it)).getOrNull() }
         val docAvailable = doc != null && !doc.accessRevoked
         val docTitle = doc?.title ?: details?.note?.documentTitleSnapshot
+        val figRepo = figureExcerptRepository
+        val imageFile = details?.note?.imageExcerptId?.takeIf { it.isNotBlank() }?.let { excerptId ->
+            figRepo?.get(FigureExcerptId(excerptId))?.let { excerpt ->
+                figRepo.resolveImageFile(excerpt)
+            }
+        }
 
         _state.update {
             it.copy(
@@ -134,6 +190,7 @@ class StudySessionViewModel @Inject constructor(
                 canUndo = session.reviewsCompleted > 0,
                 sourceDocumentAvailable = docAvailable,
                 sourceDocumentTitle = docTitle,
+                currentImageFile = imageFile,
                 typedAnswer = "",
                 typedEvaluation = null,
                 settings = settings,
@@ -171,6 +228,31 @@ class StudySessionViewModel @Inject constructor(
                 CardType.WORD_RECOGNITION, CardType.MEANING_DISAMBIGUATION -> Triple(
                     current.renderedCard?.back?.primaryText ?: note.contextualMeaning,
                     (card.frontConfig.acceptedAnswers + note.alternativeMeanings).distinct(),
+                    note.targetLanguage,
+                )
+                CardType.CONCEPT_QA -> Triple(
+                    note.answerBack?.takeIf { it.isNotBlank() } ?: note.contextualMeaning,
+                    card.frontConfig.acceptedAnswers,
+                    note.targetLanguage,
+                )
+                CardType.MULTI_CLOZE_PASSAGE -> Triple(
+                    card.frontConfig.acceptedAnswers.firstOrNull()
+                        ?: card.frontConfig.clozeTargetText
+                        ?: current.renderedCard?.back?.primaryText
+                        ?: note.contextualMeaning,
+                    card.frontConfig.acceptedAnswers,
+                    note.sourceLanguage,
+                )
+                CardType.FORMULA_RECALL -> Triple(
+                    note.formulaLatex?.takeIf { it.isNotBlank() }
+                        ?: current.renderedCard?.back?.primaryText
+                        ?: note.contextualMeaning,
+                    (card.frontConfig.acceptedAnswers + listOfNotNull(note.formulaLatex, current.renderedCard?.back?.primaryText)).distinct(),
+                    "en",
+                )
+                CardType.IMAGE_OCCLUSION_ONE, CardType.IMAGE_OCCLUSION_ALL -> Triple(
+                    current.renderedCard?.back?.primaryText ?: note.answerBack ?: note.contextualMeaning,
+                    card.frontConfig.acceptedAnswers,
                     note.targetLanguage,
                 )
             }

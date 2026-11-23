@@ -31,6 +31,7 @@ import com.lexpira.core.database.dao.CollectionDao
 import com.lexpira.core.database.dao.CommentDao
 import com.lexpira.core.database.dao.DocumentDao
 import com.lexpira.core.database.dao.FigureExcerptDao
+import com.lexpira.core.database.dao.LearningNoteDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
 import com.lexpira.core.database.dao.SynthesisMatrixDao
@@ -125,7 +126,8 @@ object AnnotationModule {
     fun provideResearchLinkRepository(
         relationDao: RelationDao,
         annotationDao: AnnotationDao,
-    ): ResearchLinkRepository = DefaultResearchLinkRepository(relationDao, annotationDao)
+        learningNoteDao: LearningNoteDao,
+    ): ResearchLinkRepository = DefaultResearchLinkRepository(relationDao, annotationDao, learningNoteDao)
 
     @Provides
     @Singleton

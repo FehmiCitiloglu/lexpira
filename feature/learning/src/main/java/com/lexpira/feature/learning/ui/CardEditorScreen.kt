@@ -64,6 +64,7 @@ import com.lexpira.core.dictionary.domain.PartOfSpeech
 import com.lexpira.core.learning.ai.AiCardAssistTask
 import com.lexpira.core.learning.domain.CardType
 import com.lexpira.core.learning.domain.LearningDeck
+import com.lexpira.core.learning.domain.LearningNoteKind
 import com.lexpira.core.learning.domain.StudyCard
 import com.lexpira.core.learning.scheduler.LearningState
 import com.lexpira.core.learning.templates.ClozeResolution
@@ -75,6 +76,7 @@ import com.lexpira.feature.learning.LearningFormatters
 fun CardEditorScreen(
     noteId: String,
     onBack: () -> Unit,
+    onEditImageOcclusion: (String) -> Unit = {},
     viewModel: CardEditorViewModel = hiltViewModel(),
 ) {
     val strings = LocalAppStrings.current
@@ -158,6 +160,37 @@ fun CardEditorScreen(
                             ),
                             style = MaterialTheme.typography.titleLarge,
                         )
+                        if (note.noteKind != LearningNoteKind.VOCABULARY) {
+                            AssistChip(
+                                onClick = {},
+                                label = { Text(LearningFormatters.noteKindLabel(note.noteKind, strings)) },
+                            )
+                            OutlinedTextField(
+                                value = state.promptFront,
+                                onValueChange = viewModel::updatePromptFront,
+                                label = { Text(strings.learning.ecosystem.promptFrontLabel) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = state.answerBack,
+                                onValueChange = viewModel::updateAnswerBack,
+                                label = { Text(strings.learning.ecosystem.answerBackLabel) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (note.noteKind == LearningNoteKind.FORMULA) {
+                                OutlinedTextField(
+                                    value = state.formulaLatex,
+                                    onValueChange = viewModel::updateFormulaLatex,
+                                    label = { Text(strings.learning.ecosystem.formulaLatexLabel) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (note.noteKind == LearningNoteKind.IMAGE_OCCLUSION) {
+                                OutlinedButton(onClick = { onEditImageOcclusion(note.id) }) {
+                                    Text(strings.learning.ecosystem.editImageOcclusionBtn)
+                                }
+                            }
+                        }
                         OutlinedTextField(
                             value = state.contextualMeaning,
                             onValueChange = viewModel::updateContextualMeaning,

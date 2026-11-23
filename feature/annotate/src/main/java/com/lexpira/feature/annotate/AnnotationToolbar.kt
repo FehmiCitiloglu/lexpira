@@ -11,9 +11,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -38,36 +42,50 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PanToolAlt
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.core.ink.BrushSpec
 import com.lexpira.core.ink.BuiltInBrushPresets
+import com.lexpira.core.ink.EraserMode
 import com.lexpira.core.ink.InkToolKind
 import com.lexpira.core.ink.InkToolStateMachine
 import com.lexpira.core.pdf.AnnotationExportService
@@ -84,6 +103,7 @@ import kotlin.math.roundToInt
 private enum class StudioPopover {
     NONE,
     PEN_STUDIO,
+    ERASER_STUDIO,
     COLOR_PALETTE,
     FAVORITES,
     EXPORT_MENU,
@@ -116,6 +136,19 @@ fun AnnotationToolbar(
     onOpacityChange: (Float) -> Unit = {},
     onPressureChange: (Float) -> Unit = {},
     onTiltChange: (Float) -> Unit = {},
+    onSlantChange: (Float) -> Unit = {},
+    onPinchChange: (Float) -> Unit = {},
+    onTipScaleXChange: (Float) -> Unit = {},
+    onTipScaleYChange: (Float) -> Unit = {},
+    onHoldToSnapChange: (Boolean) -> Unit = {},
+    onStraightHighlighterChange: (Boolean) -> Unit = {},
+    onEraserModeChange: (EraserMode) -> Unit = {},
+    onEraserHighlighterOnlyChange: (Boolean) -> Unit = {},
+    onEraserDiameterChange: (Float) -> Unit = {},
+    onCopySelection: () -> Unit = {},
+    onCutSelection: () -> Unit = {},
+    onPasteClipboard: (() -> Unit)? = null,
+    onOpenUnifiedExport: (() -> Unit)? = null,
     onPinFavorite: () -> Unit = {},
     onDeleteFavorite: (String) -> Unit = {},
     onSelectionColorChange: (Int) -> Unit = {},
@@ -147,6 +180,8 @@ fun AnnotationToolbar(
                 count = state.selection.size,
                 hasArea = hasArea,
                 onRecolor = onSelectionColorChange,
+                onCut = onCutSelection,
+                onCopy = onCopySelection,
                 onDuplicate = onDuplicateSelection,
                 onDelete = onDeleteSelection,
                 onClear = onClearSelection,
@@ -154,7 +189,7 @@ fun AnnotationToolbar(
             )
         }
 
-        // ---- Contextual Studio Popover (Pen Tuner / Palette / Favorites / Export) -
+        // ---- Contextual Studio Popover (Pen / Eraser / Palette / Favorites / Export) -
         AnimatedVisibility(
             visible = activePopover != StudioPopover.NONE,
             enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
@@ -165,13 +200,31 @@ fun AnnotationToolbar(
                     spec = state.brushSpec,
                     recentColors = state.recentColors,
                     darkAppearance = darkAppearance || darkSurface,
+                    holdToSnapEnabled = state.holdToSnapEnabled,
+                    straightHighlighterEnabled = state.straightHighlighterEnabled,
                     onThicknessChange = onThicknessChange,
                     onOpacityChange = onOpacityChange,
                     onPressureChange = onPressureChange,
                     onTiltChange = onTiltChange,
+                    onSlantChange = onSlantChange,
+                    onPinchChange = onPinchChange,
+                    onTipScaleXChange = onTipScaleXChange,
+                    onTipScaleYChange = onTipScaleYChange,
+                    onHoldToSnapChange = onHoldToSnapChange,
+                    onStraightHighlighterChange = onStraightHighlighterChange,
                     onColorChange = onColorChange,
                     onOpenFullPalette = { activePopover = StudioPopover.COLOR_PALETTE },
                     onPinFavorite = onPinFavorite,
+                    onClose = { activePopover = StudioPopover.NONE },
+                )
+
+                StudioPopover.ERASER_STUDIO -> EraserStudioPopoverCard(
+                    mode = state.eraserMode,
+                    highlighterOnly = state.eraserHighlighterOnly,
+                    diameterDp = state.eraserDiameterDp,
+                    onModeChange = onEraserModeChange,
+                    onHighlighterOnlyChange = onEraserHighlighterOnlyChange,
+                    onDiameterChange = onEraserDiameterChange,
                     onClose = { activePopover = StudioPopover.NONE },
                 )
 
@@ -200,6 +253,12 @@ fun AnnotationToolbar(
                 )
 
                 StudioPopover.EXPORT_MENU -> ExportAndSessionPopoverCard(
+                    onOpenUnifiedExport = onOpenUnifiedExport?.let { open ->
+                        {
+                            activePopover = StudioPopover.NONE
+                            open()
+                        }
+                    },
                     onExportVector = {
                         exportMode = AnnotationExportService.Mode.VECTOR_PATHS
                         activePopover = StudioPopover.NONE
@@ -350,8 +409,16 @@ fun AnnotationToolbar(
                     icon = Icons.Default.AutoFixHigh,
                     selected = state.mode == InkToolStateMachine.InkMode.ERASE,
                     onClick = {
-                        activePopover = StudioPopover.NONE
-                        onModeChange(InkToolStateMachine.InkMode.ERASE)
+                        if (state.mode == InkToolStateMachine.InkMode.ERASE) {
+                            activePopover = if (activePopover == StudioPopover.ERASER_STUDIO) {
+                                StudioPopover.NONE
+                            } else {
+                                StudioPopover.ERASER_STUDIO
+                            }
+                        } else {
+                            activePopover = StudioPopover.NONE
+                            onModeChange(InkToolStateMachine.InkMode.ERASE)
+                        }
                     },
                 )
                 DockModePill(
@@ -363,6 +430,28 @@ fun AnnotationToolbar(
                         onModeChange(InkToolStateMachine.InkMode.LASSO)
                     },
                 )
+
+                if (state.clipboardCount > 0 && onPasteClipboard != null) {
+                    DockModePill(
+                        label = strings.annotate.pasteWithCount(state.clipboardCount),
+                        icon = Icons.Default.ContentPaste,
+                        selected = false,
+                        onClick = {
+                            activePopover = StudioPopover.NONE
+                            onPasteClipboard()
+                        },
+                    )
+                }
+
+                // Quick Straight-Line Highlighter Lock toggle when Highlighter is active
+                if (state.mode == InkToolStateMachine.InkMode.WRITE && state.brushSpec.kind == InkToolKind.HIGHLIGHTER) {
+                    DockModePill(
+                        label = strings.annotate.straightHighlighterLabel,
+                        icon = Icons.Default.Straighten,
+                        selected = state.straightHighlighterEnabled,
+                        onClick = { onStraightHighlighterChange(!state.straightHighlighterEnabled) },
+                    )
+                }
 
                 // Finger policy toggle (kept concise + deterministic label for accessibility)
                 if (onAllowFingerDrawingChange != null) {
@@ -659,16 +748,25 @@ private fun PenStudioPopoverCard(
     spec: BrushSpec,
     recentColors: List<Int>,
     darkAppearance: Boolean,
+    holdToSnapEnabled: Boolean,
+    straightHighlighterEnabled: Boolean,
     onThicknessChange: (Float) -> Unit,
     onOpacityChange: (Float) -> Unit,
     onPressureChange: (Float) -> Unit,
     onTiltChange: (Float) -> Unit,
+    onSlantChange: (Float) -> Unit,
+    onPinchChange: (Float) -> Unit,
+    onTipScaleXChange: (Float) -> Unit,
+    onTipScaleYChange: (Float) -> Unit,
+    onHoldToSnapChange: (Boolean) -> Unit,
+    onStraightHighlighterChange: (Boolean) -> Unit,
     onColorChange: (Int) -> Unit,
     onOpenFullPalette: () -> Unit,
     onPinFavorite: () -> Unit,
     onClose: () -> Unit,
 ) {
     val isHighlighter = spec.kind == InkToolKind.HIGHLIGHTER
+    var showAdvancedNib by remember { mutableStateOf(false) }
     val thicknessPresets = if (isHighlighter) {
         listOf(6f, 9f, 11.5f, 16f, 22f)
     } else {
@@ -693,7 +791,9 @@ private fun PenStudioPopoverCard(
         modifier = Modifier.widthIn(min = 320.dp, max = 440.dp),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val strings = LocalAppStrings.current
@@ -835,6 +935,81 @@ private fun PenStudioPopoverCard(
                 )
             }
 
+            // Assist toggles: Hold-to-Snap & Straight-Line Highlighter Lock
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = holdToSnapEnabled,
+                    onClick = { onHoldToSnapChange(!holdToSnapEnabled) },
+                    label = { Text(strings.annotate.holdToSnapLabel, style = MaterialTheme.typography.labelSmall) },
+                )
+                if (isHighlighter) {
+                    FilterChip(
+                        selected = straightHighlighterEnabled,
+                        onClick = { onStraightHighlighterChange(!straightHighlighterEnabled) },
+                        label = { Text(strings.annotate.straightHighlighterLabel, style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
+            }
+
+            // Collapsible Advanced Calligraphy / Nib Geometry section
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showAdvancedNib = !showAdvancedNib }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = strings.annotate.advancedNibTitle,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Icon(
+                    imageVector = if (showAdvancedNib) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AnimatedVisibility(visible = showAdvancedNib) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StudioSliderRow(
+                        label = strings.annotate.nibSlantLabel,
+                        valueText = "${spec.slantDegrees.roundToInt()}°",
+                        value = spec.slantDegrees.coerceIn(-90f, 90f),
+                        valueRange = -90f..90f,
+                        onValueChange = onSlantChange,
+                    )
+                    StudioSliderRow(
+                        label = strings.annotate.nibPinchLabel,
+                        valueText = "${(spec.pinch * 100f).roundToInt()}%",
+                        value = spec.pinch.coerceIn(0f, 1f),
+                        valueRange = 0f..1f,
+                        onValueChange = onPinchChange,
+                    )
+                    StudioSliderRow(
+                        label = strings.annotate.nibScaleXLabel,
+                        valueText = String.format(strings.locale, "%.2fx", spec.tipScaleX),
+                        value = spec.tipScaleX.coerceIn(0.15f, 2.5f),
+                        valueRange = 0.15f..2.5f,
+                        onValueChange = onTipScaleXChange,
+                    )
+                    StudioSliderRow(
+                        label = strings.annotate.nibScaleYLabel,
+                        valueText = String.format(strings.locale, "%.2fx", spec.tipScaleY),
+                        value = spec.tipScaleY.coerceIn(0.15f, 2.5f),
+                        valueRange = 0.15f..2.5f,
+                        onValueChange = onTipScaleYChange,
+                    )
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
             // Quick color strip + more colors
@@ -898,6 +1073,106 @@ private fun StudioSliderRow(
 }
 
 @Composable
+private fun EraserStudioPopoverCard(
+    mode: EraserMode,
+    highlighterOnly: Boolean,
+    diameterDp: Float,
+    onModeChange: (EraserMode) -> Unit,
+    onHighlighterOnlyChange: (Boolean) -> Unit,
+    onDiameterChange: (Float) -> Unit,
+    onClose: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 10.dp,
+        shadowElevation = 14.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.widthIn(min = 300.dp, max = 380.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = strings.annotate.eraserSettingsTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                )
+                IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = strings.common.close, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = mode == EraserMode.WHOLE_STROKE,
+                    onClick = { onModeChange(EraserMode.WHOLE_STROKE) },
+                    label = { Text(strings.annotate.eraserWholeStroke) },
+                )
+                FilterChip(
+                    selected = mode == EraserMode.PARTIAL,
+                    onClick = { onModeChange(EraserMode.PARTIAL) },
+                    label = { Text(strings.annotate.eraserPartial) },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = strings.annotate.eraserHighlighterOnly,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Switch(
+                    checked = highlighterOnly,
+                    onCheckedChange = onHighlighterOnlyChange,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    val previewSize = diameterDp.coerceIn(8f, 48f).dp
+                    Box(
+                        modifier = Modifier
+                            .size(previewSize)
+                            .clip(CircleShape)
+                            .background(Color(0x22DC2626))
+                            .border(1.5.dp, Color(0xFFDC2626), CircleShape),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.annotate.eraserDiameterLabel(diameterDp.roundToInt()),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Slider(
+                        value = diameterDp.coerceIn(8f, 48f),
+                        onValueChange = onDiameterChange,
+                        valueRange = 8f..48f,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun InkPalettePopoverCard(
     activeSpec: BrushSpec,
     recentColors: List<Int>,
@@ -914,6 +1189,21 @@ private fun InkPalettePopoverCard(
     } else {
         HIGHLIGHTER_STUDIO_SWATCHES
     }
+    var customTab by remember { mutableStateOf(false) }
+
+    val initialHsv = remember(activeSpec.colorArgb) {
+        FloatArray(3).also { android.graphics.Color.colorToHSV(activeSpec.colorArgb, it) }
+    }
+    var hue by remember(activeSpec.colorArgb) { mutableFloatStateOf(initialHsv[0]) }
+    var sat by remember(activeSpec.colorArgb) { mutableFloatStateOf(initialHsv[1]) }
+    var value by remember(activeSpec.colorArgb) { mutableFloatStateOf(initialHsv[2]) }
+    var hexInput by remember(activeSpec.colorArgb) {
+        mutableStateOf(String.format(Locale.US, "#%06X", activeSpec.colorArgb and 0xFFFFFF))
+    }
+
+    val currentCustomArgb = remember(hue, sat, value) {
+        android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))
+    }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -921,10 +1211,12 @@ private fun InkPalettePopoverCard(
         tonalElevation = 10.dp,
         shadowElevation = 14.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        modifier = Modifier.widthIn(min = 290.dp, max = 380.dp),
+        modifier = Modifier.widthIn(min = 300.dp, max = 380.dp),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val strings = LocalAppStrings.current
@@ -942,45 +1234,177 @@ private fun InkPalettePopoverCard(
                 }
             }
 
-            if (recentColors.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !customTab,
+                    onClick = { customTab = false },
+                    label = { Text(strings.annotate.swatchesTab) },
+                )
+                FilterChip(
+                    selected = customTab,
+                    onClick = { customTab = true },
+                    label = { Text(strings.annotate.customColorTab) },
+                )
+            }
+
+            if (!customTab) {
+                if (recentColors.isNotEmpty()) {
+                    Text(
+                        text = strings.annotate.recentColors,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        recentColors.forEach { argb ->
+                            SwatchCircle(
+                                argb = argb,
+                                selected = activeSpec.colorArgb == argb,
+                                onClick = { onColorSelect(argb) },
+                            )
+                        }
+                    }
+                }
+
                 Text(
-                    text = strings.annotate.recentColors,
+                    text = if (activeSpec.kind == InkToolKind.HIGHLIGHTER) strings.annotate.highlighterTints else strings.annotate.studyInks,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    recentColors.forEach { argb ->
-                        SwatchCircle(
-                            argb = argb,
-                            selected = activeSpec.colorArgb == argb,
-                            onClick = { onColorSelect(argb) },
-                        )
+                SwatchGrid(
+                    swatches = primaryGroup,
+                    selectedArgb = activeSpec.colorArgb,
+                    onSelect = onColorSelect,
+                )
+
+                Text(
+                    text = if (activeSpec.kind == InkToolKind.HIGHLIGHTER) strings.annotate.standardInks else strings.annotate.highlightPastels,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SwatchGrid(
+                    swatches = secondaryGroup,
+                    selectedArgb = activeSpec.colorArgb,
+                    onSelect = onColorSelect,
+                )
+            } else {
+                // Interactive 2D Saturation / Value square
+                val pureHueColor = remember(hue) {
+                    Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f)))
+                }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                        .pointerInput(hue) {
+                            detectTapGestures { offset ->
+                                sat = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                value = (1f - offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))
+                                hexInput = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
+                            }
+                        }
+                        .pointerInput(hue) {
+                            detectDragGestures { change, _ ->
+                                change.consume()
+                                sat = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                value = (1f - change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))
+                                hexInput = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
+                            }
+                        },
+                ) {
+                    drawRect(brush = Brush.horizontalGradient(listOf(Color.White, pureHueColor)))
+                    drawRect(brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+                    val cx = sat * size.width
+                    val cy = (1f - value) * size.height
+                    drawCircle(color = Color.White, radius = 9.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 2.5.dp.toPx()))
+                    drawCircle(color = Color.Black, radius = 7.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
+                }
+
+                // Hue spectrum bar + slider
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Red,
+                                    Color.Yellow,
+                                    Color.Green,
+                                    Color.Cyan,
+                                    Color.Blue,
+                                    Color.Magenta,
+                                    Color.Red,
+                                ),
+                            ),
+                        ),
+                )
+                StudioSliderRow(
+                    label = strings.annotate.hueLabel,
+                    valueText = "${hue.roundToInt()}°",
+                    value = hue,
+                    valueRange = 0f..360f,
+                    onValueChange = { nextHue ->
+                        hue = nextHue
+                        val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))
+                        hexInput = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
+                    },
+                )
+
+                // Hex input + preview + apply
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(currentCustomArgb))
+                            .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                    )
+                    OutlinedTextField(
+                        value = hexInput,
+                        onValueChange = { raw ->
+                            hexInput = raw.take(9)
+                            parseHexColorOrNull(raw)?.let { parsed ->
+                                val parsedHsv = FloatArray(3)
+                                android.graphics.Color.colorToHSV(parsed, parsedHsv)
+                                hue = parsedHsv[0]
+                                sat = parsedHsv[1]
+                                value = parsedHsv[2]
+                            }
+                        },
+                        label = { Text(strings.annotate.hexColorLabel) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            val chosen = parseHexColorOrNull(hexInput) ?: currentCustomArgb
+                            onColorSelect(chosen)
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(strings.annotate.applyColorBtn)
                     }
                 }
             }
-
-            Text(
-                text = if (activeSpec.kind == InkToolKind.HIGHLIGHTER) strings.annotate.highlighterTints else strings.annotate.studyInks,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SwatchGrid(
-                swatches = primaryGroup,
-                selectedArgb = activeSpec.colorArgb,
-                onSelect = onColorSelect,
-            )
-
-            Text(
-                text = if (activeSpec.kind == InkToolKind.HIGHLIGHTER) strings.annotate.standardInks else strings.annotate.highlightPastels,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SwatchGrid(
-                swatches = secondaryGroup,
-                selectedArgb = activeSpec.colorArgb,
-                onSelect = onColorSelect,
-            )
         }
+    }
+}
+
+internal fun parseHexColorOrNull(raw: String): Int? {
+    val clean = raw.trim().removePrefix("#")
+    return when (clean.length) {
+        6 -> clean.toLongOrNull(16)?.let { (0xFF000000L or it).toInt() }
+        8 -> clean.toLongOrNull(16)?.toInt()
+        else -> null
     }
 }
 
@@ -1162,6 +1586,7 @@ private fun FavoritesPopoverCard(
 
 @Composable
 private fun ExportAndSessionPopoverCard(
+    onOpenUnifiedExport: (() -> Unit)?,
     onExportVector: () -> Unit,
     onExportStamps: () -> Unit,
     onSwitchToRead: () -> Unit,
@@ -1173,7 +1598,7 @@ private fun ExportAndSessionPopoverCard(
         tonalElevation = 10.dp,
         shadowElevation = 14.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        modifier = Modifier.widthIn(min = 230.dp, max = 300.dp),
+        modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1191,6 +1616,16 @@ private fun ExportAndSessionPopoverCard(
                 )
                 IconButton(onClick = onClose, modifier = Modifier.size(24.dp)) {
                     Icon(Icons.Default.Close, contentDescription = strings.common.close, modifier = Modifier.size(15.dp))
+                }
+            }
+            if (onOpenUnifiedExport != null) {
+                FilledTonalButton(
+                    onClick = onOpenUnifiedExport,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.annotate.unifiedExportMenuLabel)
                 }
             }
             TextButton(onClick = onExportVector) {
@@ -1217,6 +1652,8 @@ private fun SelectionActionCard(
     count: Int,
     hasArea: Boolean,
     onRecolor: (Int) -> Unit,
+    onCut: () -> Unit,
+    onCopy: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onClear: () -> Unit,
@@ -1259,6 +1696,22 @@ private fun SelectionActionCard(
                             .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
                             .clickable { onRecolor(argb) },
                     )
+                }
+                FilledTonalButton(
+                    onClick = onCut,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Default.ContentCut, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.annotate.cutAction, style = MaterialTheme.typography.labelMedium)
+                }
+                FilledTonalButton(
+                    onClick = onCopy,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.annotate.copyAction, style = MaterialTheme.typography.labelMedium)
                 }
                 FilledTonalButton(
                     onClick = onDuplicate,

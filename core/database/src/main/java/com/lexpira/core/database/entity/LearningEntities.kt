@@ -1,5 +1,6 @@
 package com.lexpira.core.database.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -75,6 +76,9 @@ data class LearningDeckEntity(
         Index("lexicalSenseId"),
         Index("academicDomain"),
         Index("updatedAt"),
+        Index("noteKind"),
+        Index("imageExcerptId"),
+        Index("sourceAnnotationId"),
     ],
 )
 data class LearningNoteEntity(
@@ -110,7 +114,7 @@ data class LearningNoteEntity(
     val documentAnchorId: String?,
     val pageIndex: Int,
     val academicDomain: String?,
-    /** JSON array of normalized tag strings. */
+    /** JSON array of normalized tag strings (mirrored in unified `tags` + `learning_note_tags`). */
     val tagsJson: String,
     /** JSON array of LexicalProvenance records. */
     val providerProvenanceJson: String,
@@ -121,6 +125,22 @@ data class LearningNoteEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val schemaVersion: Int,
+    /** Phase 6 non-lexical note kind: VOCABULARY, CONCEPT_QA, PASSAGE_CLOZE, FORMULA, IMAGE_OCCLUSION. */
+    @ColumnInfo(defaultValue = "'VOCABULARY'")
+    val noteKind: String = "VOCABULARY",
+    /** Optional explicit front prompt for conceptual, cloze passage, or formula cards. */
+    val promptFront: String? = null,
+    /** Optional explicit back answer for conceptual, cloze passage, or formula cards. */
+    val answerBack: String? = null,
+    /** Optional LaTeX formula string for FORMULA notes. */
+    val formulaLatex: String? = null,
+    /** Optional linked figure_excerpts.excerptId (not CASCADE — image survives source document removal). */
+    val imageExcerptId: String? = null,
+    /** JSON array of OcclusionRect masks normalized to [0..1] image coordinates. */
+    @ColumnInfo(defaultValue = "'[]'")
+    val occlusionMasksJson: String = "[]",
+    /** Optional provenance link to a Research/Reader annotation (not CASCADE). */
+    val sourceAnnotationId: String? = null,
 )
 
 @Entity(
@@ -335,4 +355,64 @@ data class LearningSettingsEntity(
     val spenStylusOnlyDefault: Boolean,
     val offlineOnlyStudyMode: Boolean,
     val updatedAt: Long,
+)
+
+/**
+ * Unified tag bridge joining [LearningNoteEntity] rows with the shared Research [TagEntity] table
+ * (Room v10 / Phase 6). Deleting a tag removes only the mapping row; learning notes survive.
+ */
+@Entity(
+    tableName = "learning_note_tags",
+    primaryKeys = ["noteId", "tagId"],
+    indices = [Index("tagId")],
+    foreignKeys = [
+        ForeignKey(
+            entity = LearningNoteEntity::class,
+            parentColumns = ["noteId"],
+            childColumns = ["noteId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = TagEntity::class,
+            parentColumns = ["tagId"],
+            childColumns = ["tagId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class LearningNoteTagEntity(
+    val noteId: String,
+    val tagId: String,
+)
+
+/**
+ * Incremental Reading queue item (Room v10 / Phase 6) scheduling TO_REVIEW / QUESTION notes
+ * and long academic passages with priority and spaced stability/difficulty intervals.
+ */
+@Entity(
+    tableName = "incremental_reading_items",
+    indices = [
+        Index("status"),
+        Index("dueAt"),
+        Index("documentId"),
+        Index("annotationId"),
+        Index(value = ["status", "dueAt"]),
+    ],
+)
+data class IncrementalReadingItemEntity(
+    @PrimaryKey val itemId: String,
+    val documentId: String?,
+    val documentTitleSnapshot: String,
+    val annotationId: String?,
+    val pageIndex: Int,
+    val excerptText: String,
+    /** User-adjustable priority in 1..100 (higher = earlier in queue). */
+    val priority: Int,
+    val stability: Double,
+    val difficulty: Double,
+    val dueAt: Long,
+    val lastReviewedAt: Long?,
+    /** ACTIVE, EXTRACTED, DONE. */
+    val status: String,
+    val createdAt: Long,
 )

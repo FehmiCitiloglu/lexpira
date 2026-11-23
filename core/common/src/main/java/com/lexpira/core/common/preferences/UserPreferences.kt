@@ -1,5 +1,7 @@
 package com.lexpira.core.common.preferences
 
+import kotlinx.serialization.Serializable
+
 /**
  * Non-secret user preferences. Secrets never live here — API keys are stored through
  * the Keystore-backed [com.lexpira.core.security.CredentialStore].
@@ -40,6 +42,48 @@ enum class ReaderLayoutMode {
     TWO_PAGE_COVER_FIRST,
 }
 
+/** Hardware S Pen side-button action when pressed during reading/annotation. */
+enum class SPenButtonAction {
+    ERASER,
+    LASSO,
+    TEXT_SELECT,
+    TOGGLE_LAST_BRUSH,
+    QUICK_TRANSLATE,
+}
+
+/** Which horizontal side of a PDF page carries the extended virtual note-taking margin. */
+@Serializable
+enum class ExtendedMarginSide {
+    RIGHT,
+    LEFT,
+}
+
+/** Width of the extended virtual margin as a fraction of PDF page width (`0%`, `25%`, `40%`). */
+@Serializable
+enum class ExtendedMarginPreset(val widthFraction: Float) {
+    NONE(0f),
+    MEDIUM(0.25f),
+    WIDE(0.40f),
+}
+
+/** Background paper guide rendered inside the extended virtual margin strip. */
+@Serializable
+enum class MarginPaperPattern {
+    PLAIN,
+    RULED,
+    DOTTED,
+}
+
+/** Per-document extended virtual margin configuration (persisted in DataStore; zero Room migration). */
+@Serializable
+data class ExtendedMarginPref(
+    val preset: ExtendedMarginPreset = ExtendedMarginPreset.NONE,
+    val side: ExtendedMarginSide = ExtendedMarginSide.RIGHT,
+    val pattern: MarginPaperPattern = MarginPaperPattern.RULED,
+) {
+    val isEnabled: Boolean get() = preset != ExtendedMarginPreset.NONE
+}
+
 data class UserPreferences(
     val globalAppearanceId: String = "original",
     val librarySort: LibrarySort = LibrarySort.RECENTLY_OPENED,
@@ -62,7 +106,20 @@ data class UserPreferences(
     val ttsSpeechRate: Float = 1.0f,
     val ttsPreferredVoiceEn: String? = null,
     val ttsPreferredVoiceTr: String? = null,
-)
+    val sPenButtonAction: SPenButtonAction = SPenButtonAction.ERASER,
+    val sPenAirActionsEnabled: Boolean = true,
+    val holdToSnapEnabled: Boolean = true,
+    val straightHighlighterEnabled: Boolean = false,
+    val eraserPartialMode: Boolean = false,
+    val eraserHighlighterOnly: Boolean = false,
+    val eraserDiameterDp: Float = 24f,
+    val documentExtendedMargins: Map<String, ExtendedMarginPref> = emptyMap(),
+    /** When true (default), saving a vocabulary word immediately creates FSRS-6 study card(s). */
+    val directFsrsCardOnWordSave: Boolean = true,
+) {
+    fun extendedMarginFor(documentId: String): ExtendedMarginPref =
+        documentExtendedMargins[documentId] ?: ExtendedMarginPref()
+}
 
 enum class LibrarySort {
     RECENTLY_OPENED,

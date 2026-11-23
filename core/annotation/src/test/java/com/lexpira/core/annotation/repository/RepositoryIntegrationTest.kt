@@ -65,7 +65,7 @@ class RepositoryIntegrationTest {
         annotations = DefaultAnnotationRepository(db, db.annotationDao(), db.tagDao(), indexer)
         comments = DefaultCommentThreadRepository(db, db.commentDao())
         tags = DefaultTagRepository(db.tagDao(), db.annotationDao(), indexer)
-        links = DefaultResearchLinkRepository(db.relationDao(), db.annotationDao())
+        links = DefaultResearchLinkRepository(db.relationDao(), db.annotationDao(), db.learningNoteDao())
         search = FtsResearchSearchEngine(db.researchFtsDao(), db.annotationDao(), db.tagDao(), db.collectionDao())
         runBlocking {
             db.documentDao().upsert(
@@ -222,6 +222,53 @@ class RepositoryIntegrationTest {
         // Dangling detection after soft delete.
         annotations.softDelete(AnnotationId("ann-b"))
         assertTrue(links.danglingFor(RefType.ANNOTATION, "ann-a").isNotEmpty())
+
+        // Phase 6: RefType.LEARNING_NOTE validation & dangling detection.
+        assertTrue(
+            links.link(RefType.ANNOTATION, "ann-a", RelationType.DERIVED_FROM, RefType.LEARNING_NOTE, "missing-ln", 10)
+                is AppResult.Err,
+        )
+        db.learningNoteDao().upsert(
+            com.lexpira.core.database.entity.LearningNoteEntity(
+                noteId = "ln-1",
+                sourceVocabularyCaptureId = null,
+                lemma = "transfer",
+                normalizedLemma = "transfer",
+                surfaceForm = "transfer",
+                sourceLanguage = "en",
+                targetLanguage = "tr",
+                partOfSpeech = null,
+                lexicalSenseId = null,
+                contextualMeaning = "aktarım",
+                alternativeMeaningsJson = "[]",
+                synonymsJson = "[]",
+                sourceSentence = "Transfer learning accelerates training.",
+                translatedSentence = null,
+                additionalExamplesJson = "[]",
+                grammarNote = null,
+                pronunciationIpa = null,
+                pronunciationMetadataJson = "{}",
+                documentId = "doc-1",
+                documentTitleSnapshot = "Cognitive Learning Theory",
+                documentRevision = 0,
+                documentAnchorId = null,
+                pageIndex = 1,
+                academicDomain = null,
+                tagsJson = "[]",
+                providerProvenanceJson = "[]",
+                userEditedFieldsJson = "[]",
+                extractionMethod = "MANUAL",
+                createdAt = 10L,
+                updatedAt = 10L,
+                schemaVersion = 2,
+            ),
+        )
+        assertTrue(
+            links.link(RefType.LEARNING_NOTE, "ln-1", RelationType.DERIVED_FROM, RefType.ANNOTATION, "ann-a", 11).isOk,
+        )
+        assertTrue(links.danglingFor(RefType.LEARNING_NOTE, "ln-1").isEmpty())
+        db.learningNoteDao().delete("ln-1")
+        assertTrue(links.danglingFor(RefType.ANNOTATION, "ann-a").any { it.fromType == RefType.LEARNING_NOTE })
     }
 
     @Test

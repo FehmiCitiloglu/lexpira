@@ -37,6 +37,15 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val TTS_PREFERRED_VOICE_EN = stringPreferencesKey("tts_preferred_voice_en")
         val TTS_PREFERRED_VOICE_TR = stringPreferencesKey("tts_preferred_voice_tr")
+        val SPEN_BUTTON_ACTION = stringPreferencesKey("spen_button_action")
+        val SPEN_AIR_ACTIONS_ENABLED = booleanPreferencesKey("spen_air_actions_enabled")
+        val HOLD_TO_SNAP_ENABLED = booleanPreferencesKey("hold_to_snap_enabled")
+        val STRAIGHT_HIGHLIGHTER_ENABLED = booleanPreferencesKey("straight_highlighter_enabled")
+        val ERASER_PARTIAL_MODE = booleanPreferencesKey("eraser_partial_mode")
+        val ERASER_HIGHLIGHTER_ONLY = booleanPreferencesKey("eraser_highlighter_only")
+        val ERASER_DIAMETER_DP = floatPreferencesKey("eraser_diameter_dp")
+        val DOCUMENT_EXTENDED_MARGINS_JSON = stringPreferencesKey("document_extended_margins_json")
+        val DIRECT_FSRS_CARD_ON_WORD_SAVE = booleanPreferencesKey("direct_fsrs_card_on_word_save")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
         val HOVER_PREVIEW_ENABLED = booleanPreferencesKey("hover_preview_enabled")
         val COPY_IMPORTED_DOCUMENTS = booleanPreferencesKey("copy_imported_documents")
@@ -81,6 +90,17 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
             ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f).coerceIn(0.5f, 2.0f),
             ttsPreferredVoiceEn = prefs[Keys.TTS_PREFERRED_VOICE_EN]?.takeIf { it.isNotBlank() },
             ttsPreferredVoiceTr = prefs[Keys.TTS_PREFERRED_VOICE_TR]?.takeIf { it.isNotBlank() },
+            sPenButtonAction = prefs[Keys.SPEN_BUTTON_ACTION]?.let {
+                runCatching { SPenButtonAction.valueOf(it) }.getOrNull()
+            } ?: SPenButtonAction.ERASER,
+            sPenAirActionsEnabled = prefs[Keys.SPEN_AIR_ACTIONS_ENABLED] ?: true,
+            holdToSnapEnabled = prefs[Keys.HOLD_TO_SNAP_ENABLED] ?: true,
+            straightHighlighterEnabled = prefs[Keys.STRAIGHT_HIGHLIGHTER_ENABLED] ?: false,
+            eraserPartialMode = prefs[Keys.ERASER_PARTIAL_MODE] ?: false,
+            eraserHighlighterOnly = prefs[Keys.ERASER_HIGHLIGHTER_ONLY] ?: false,
+            eraserDiameterDp = (prefs[Keys.ERASER_DIAMETER_DP] ?: 24f).coerceIn(8f, 48f),
+            documentExtendedMargins = decodeExtendedMargins(prefs[Keys.DOCUMENT_EXTENDED_MARGINS_JSON]),
+            directFsrsCardOnWordSave = prefs[Keys.DIRECT_FSRS_CARD_ON_WORD_SAVE] ?: true,
         )
     }
 
@@ -139,11 +159,56 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         }
     }
 
+    override suspend fun setSPenButtonAction(action: SPenButtonAction) = edit {
+        it[Keys.SPEN_BUTTON_ACTION] = action.name
+    }
+
+    override suspend fun setSPenAirActionsEnabled(enabled: Boolean) = edit {
+        it[Keys.SPEN_AIR_ACTIONS_ENABLED] = enabled
+    }
+
+    override suspend fun setHoldToSnapEnabled(enabled: Boolean) = edit {
+        it[Keys.HOLD_TO_SNAP_ENABLED] = enabled
+    }
+
+    override suspend fun setStraightHighlighterEnabled(enabled: Boolean) = edit {
+        it[Keys.STRAIGHT_HIGHLIGHTER_ENABLED] = enabled
+    }
+
+    override suspend fun setEraserPartialMode(partial: Boolean) = edit {
+        it[Keys.ERASER_PARTIAL_MODE] = partial
+    }
+
+    override suspend fun setEraserHighlighterOnly(highlighterOnly: Boolean) = edit {
+        it[Keys.ERASER_HIGHLIGHTER_ONLY] = highlighterOnly
+    }
+
+    override suspend fun setEraserDiameterDp(diameterDp: Float) = edit {
+        it[Keys.ERASER_DIAMETER_DP] = diameterDp.coerceIn(8f, 48f)
+    }
+
+    override suspend fun setDocumentExtendedMargin(documentId: String, pref: ExtendedMarginPref) = edit { prefs ->
+        val current = decodeExtendedMargins(prefs[Keys.DOCUMENT_EXTENDED_MARGINS_JSON]).toMutableMap()
+        if (!pref.isEnabled) {
+            current.remove(documentId)
+        } else {
+            current[documentId] = pref
+        }
+        if (current.isEmpty()) {
+            prefs.remove(Keys.DOCUMENT_EXTENDED_MARGINS_JSON)
+        } else {
+            prefs[Keys.DOCUMENT_EXTENDED_MARGINS_JSON] = json.encodeToString(current)
+        }
+    }
+
     suspend fun setLibrarySort(sort: LibrarySort) = edit { it[Keys.LIBRARY_SORT] = sort.name }
 
     override suspend fun setHoverPreviewEnabled(enabled: Boolean) = edit { it[Keys.HOVER_PREVIEW_ENABLED] = enabled }
 
     suspend fun setCopyImportedDocuments(copy: Boolean) = edit { it[Keys.COPY_IMPORTED_DOCUMENTS] = copy }
+
+    override suspend fun setDirectFsrsCardOnWordSave(enabled: Boolean) =
+        edit { it[Keys.DIRECT_FSRS_CARD_ON_WORD_SAVE] = enabled }
 
     override suspend fun updateAi(transform: (AiPreferences) -> AiPreferences) {
         context.lexpiraDataStore.edit { prefs ->
@@ -208,6 +273,12 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
     private fun decodeProviderModels(raw: String?): Map<String, String> {
         if (raw.isNullOrBlank()) return emptyMap()
         return runCatching { json.decodeFromString<Map<String, String>>(raw) }
+            .getOrDefault(emptyMap())
+    }
+
+    private fun decodeExtendedMargins(raw: String?): Map<String, ExtendedMarginPref> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, ExtendedMarginPref>>(raw) }
             .getOrDefault(emptyMap())
     }
 

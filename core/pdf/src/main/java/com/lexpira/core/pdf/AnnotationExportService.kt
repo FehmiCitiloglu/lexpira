@@ -49,6 +49,7 @@ import javax.inject.Singleton
 class AnnotationExportService @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
+    val appContext: Context get() = context.applicationContext
 
     enum class Mode { VECTOR_PATHS, APPEARANCE_STAMPS }
 

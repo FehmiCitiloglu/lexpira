@@ -33,6 +33,24 @@ interface UserPreferenceSource {
 
     suspend fun setTtsPreferredVoice(languageTag: String, voiceId: String?) {}
 
+    suspend fun setSPenButtonAction(action: SPenButtonAction) {}
+
+    suspend fun setSPenAirActionsEnabled(enabled: Boolean) {}
+
+    suspend fun setHoldToSnapEnabled(enabled: Boolean) {}
+
+    suspend fun setStraightHighlighterEnabled(enabled: Boolean) {}
+
+    suspend fun setEraserPartialMode(partial: Boolean) {}
+
+    suspend fun setEraserHighlighterOnly(highlighterOnly: Boolean) {}
+
+    suspend fun setEraserDiameterDp(diameterDp: Float) {}
+
+    suspend fun setDocumentExtendedMargin(documentId: String, pref: ExtendedMarginPref) {}
+
+    suspend fun setDirectFsrsCardOnWordSave(enabled: Boolean) {}
+
     suspend fun setTranslationTargetLanguage(languageCode: String?) {
         val clean = languageCode?.trim()?.takeIf { it.isNotEmpty() }
         updateAi { it.copy(translationTargetLanguage = clean) }

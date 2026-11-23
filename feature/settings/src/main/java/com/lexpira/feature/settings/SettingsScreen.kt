@@ -46,6 +46,7 @@ import com.lexpira.core.common.audio.OfflineSpeechEngine
 import com.lexpira.core.common.audio.SpeechStatus
 import com.lexpira.core.common.preferences.AppLanguage
 import com.lexpira.core.common.preferences.AppThemeMode
+import com.lexpira.core.common.preferences.SPenButtonAction
 import com.lexpira.core.designsystem.LocalAppStrings
 import kotlin.math.roundToInt
 
@@ -319,6 +320,57 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
             SectionTitle(strings.settings.inputDevicesSection)
+            Text(strings.settings.sPenButtonActionTitle, style = MaterialTheme.typography.bodyLarge)
+            Text(strings.settings.sPenButtonActionSubtitle, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SPenButtonAction.entries.forEach { actionOption ->
+                    val label = when (actionOption) {
+                        SPenButtonAction.ERASER -> strings.settings.sPenActionEraser
+                        SPenButtonAction.LASSO -> strings.settings.sPenActionLasso
+                        SPenButtonAction.TEXT_SELECT -> strings.settings.sPenActionTextSelect
+                        SPenButtonAction.TOGGLE_LAST_BRUSH -> strings.settings.sPenActionToggleLastBrush
+                        SPenButtonAction.QUICK_TRANSLATE -> strings.settings.sPenActionQuickTranslate
+                    }
+                    FilterChip(
+                        selected = prefs.sPenButtonAction == actionOption,
+                        onClick = { viewModel.setSPenButtonAction(actionOption) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.settings.holdToSnapTitle, style = MaterialTheme.typography.bodyLarge)
+                    Text(strings.settings.holdToSnapSubtitle, style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    modifier = Modifier.semantics { contentDescription = strings.settings.holdToSnapTitle },
+                    checked = prefs.holdToSnapEnabled,
+                    onCheckedChange = viewModel::setHoldToSnapEnabled,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.settings.sPenAirActionsTitle, style = MaterialTheme.typography.bodyLarge)
+                    Text(strings.settings.sPenAirActionsSubtitle, style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    modifier = Modifier.semantics { contentDescription = strings.settings.sPenAirActionsTitle },
+                    checked = prefs.sPenAirActionsEnabled,
+                    onCheckedChange = viewModel::setSPenAirActionsEnabled,
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

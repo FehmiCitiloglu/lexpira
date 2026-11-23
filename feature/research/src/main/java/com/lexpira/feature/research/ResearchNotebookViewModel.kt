@@ -41,6 +41,12 @@ import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
 import com.lexpira.core.document.bibliography.BibTexRisCodec
 import com.lexpira.core.document.bibliography.BibliographyRepository
+import com.lexpira.core.dictionary.domain.LexicalProvenance
+import com.lexpira.core.learning.ai.AiCardSuggestionPreview
+import com.lexpira.core.learning.ai.ProposedCardItem
+import com.lexpira.core.learning.bridge.LearningCaptureBridge
+import com.lexpira.core.learning.bridge.QuickCardRequest
+import com.lexpira.core.learning.domain.LearningDeck
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +97,7 @@ class ResearchNotebookViewModel @Inject constructor(
     private val exportApi: ResearchExportApi,
     private val timeProvider: TimeProvider,
     private val preferencesSource: UserPreferenceSource,
+    private val learningCaptureBridge: LearningCaptureBridge,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -171,6 +178,8 @@ class ResearchNotebookViewModel @Inject constructor(
         val restoreReport: RestoreReport? = null,
         val pendingUndo: Annotation? = null,
         val message: String? = null,
+        val learningDecks: List<LearningDeck> = emptyList(),
+        val quickCardAi: QuickCardAiUiState = QuickCardAiUiState(),
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -184,6 +193,14 @@ class ResearchNotebookViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { loadTaxonomy() }
+        viewModelScope.launch {
+            learningCaptureBridge.observeDecks().collect { decks ->
+                _uiState.update { it.copy(learningDecks = decks.filterNot { d -> d.archived }) }
+            }
+        }
+        viewModelScope.launch {
+            runCatching { learningCaptureBridge.availableDecks() }
+        }
         viewModelScope.launch {
             documentRepository.observeLibrary(LibrarySort.TITLE_ASC).collect { docs ->
                 docs.forEach { documentTitles[it.id.value] = it.title }
@@ -338,6 +355,7 @@ class ResearchNotebookViewModel @Inject constructor(
                         }
                         RefType.DOCUMENT -> resolveDocumentTitle(DocumentId(otherId))
                         RefType.INK_STROKE -> otherId
+                        RefType.LEARNING_NOTE -> otherId
                     }
                 }
                 if (!isOutgoing && rel.fromType == RefType.ANNOTATION && otherNote != null && !otherNote.isDeleted) {
@@ -978,6 +996,131 @@ class ResearchNotebookViewModel @Inject constructor(
                 }
             }
         }
+
+    // ---- Phase 6.2: One-Click FSRS Card & Incremental Reading Bridge ---------
+
+    fun createQuickFsrsCard(request: QuickCardRequest) {
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            when (val res = learningCaptureBridge.createQuickCard(request)) {
+                is AppResult.Ok -> {
+                    _uiState.update {
+                        it.copy(
+                            message = strings.learning.ecosystem.fsrsCardCreatedToast(res.value.cards.size),
+                            quickCardAi = QuickCardAiUiState(),
+                        )
+                    }
+                    // Refresh note detail so new DERIVED_FROM / LEARNING_NOTE link appears if open.
+                    val sel = (_uiState.value.selection as? SelectionState.Detail)?.detail?.annotation?.id
+                    if (sel != null) selectRow(sel)
+                }
+                is AppResult.Err -> _uiState.update {
+                    it.copy(message = res.error.toUserMessage(strings, strings.learning.common.msgNoteSaveFailed))
+                }
+            }
+        }
+    }
+
+    fun previewAiCardProposals(sourceText: String, title: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(quickCardAi = QuickCardAiUiState(loading = true)) }
+            val preview = learningCaptureBridge.previewAiProposals(
+                sourceText = sourceText,
+                title = title,
+            )
+            _uiState.update { it.copy(quickCardAi = QuickCardAiUiState(loading = false, preview = preview)) }
+        }
+    }
+
+    fun confirmAiCardProposals(preview: AiCardSuggestionPreview, documentId: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(quickCardAi = it.quickCardAi.copy(loading = true, error = null)) }
+            when (val res = learningCaptureBridge.requestAiProposals(preview, documentId, explicitConsent = true)) {
+                is AppResult.Ok -> _uiState.update {
+                    it.copy(quickCardAi = QuickCardAiUiState(loading = false, result = res.value))
+                }
+                is AppResult.Err -> {
+                    val strings = preferencesSource.currentStrings()
+                    _uiState.update {
+                        it.copy(
+                            quickCardAi = QuickCardAiUiState(
+                                loading = false,
+                                error = res.error.toUserMessage(strings, strings.annotate.operationFailed),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissQuickCardAi() {
+        _uiState.update { it.copy(quickCardAi = QuickCardAiUiState()) }
+    }
+
+    fun createCardsFromAiProposals(
+        proposals: List<ProposedCardItem>,
+        deckId: String?,
+        seed: QuickFsrsCardSeed,
+        provenance: LexicalProvenance.AiGenerated,
+    ) {
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            when (
+                val res = learningCaptureBridge.createCardsFromAiProposals(
+                    proposals = proposals,
+                    deckId = deckId,
+                    documentId = seed.documentId,
+                    documentTitle = seed.documentTitle,
+                    pageIndex = seed.pageIndex,
+                    sourceAnnotationId = seed.sourceAnnotationId,
+                    sourceLanguage = "en",
+                    targetLanguage = "en",
+                    provenance = provenance,
+                )
+            ) {
+                is AppResult.Ok -> _uiState.update {
+                    it.copy(
+                        message = strings.learning.ecosystem.fsrsCardCreatedToast(res.value),
+                        quickCardAi = QuickCardAiUiState(),
+                    )
+                }
+                is AppResult.Err -> _uiState.update {
+                    it.copy(message = res.error.toUserMessage(strings, strings.learning.common.msgNoteSaveFailed))
+                }
+            }
+        }
+    }
+
+    fun addNoteToIncrementalReading(detail: NoteDetail, excerptOverride: String? = null) {
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            val excerpt = excerptOverride?.trim()?.takeIf { it.isNotEmpty() }
+                ?: buildString {
+                    val quote = detail.annotation.anchors.firstOrNull()?.selectedText.orEmpty().trim()
+                    val body = detail.annotation.content.orEmpty().trim()
+                    if (quote.isNotEmpty()) appendLine(quote)
+                    if (body.isNotEmpty() && body != quote) append(body)
+                }.trim()
+            if (excerpt.isEmpty()) return@launch
+            when (
+                val res = learningCaptureBridge.addToIncrementalReading(
+                    documentId = detail.annotation.documentId?.value,
+                    documentTitle = detail.documentTitle,
+                    annotationId = detail.annotation.id.value,
+                    pageIndex = detail.pageIndex,
+                    excerptText = excerpt,
+                )
+            ) {
+                is AppResult.Ok -> _uiState.update {
+                    it.copy(message = strings.learning.ecosystem.addedToIncrementalReadingToast)
+                }
+                is AppResult.Err -> _uiState.update {
+                    it.copy(message = res.error.toUserMessage(strings, strings.annotate.operationFailed))
+                }
+            }
+        }
+    }
 
     private fun exportFileName(format: ExportFormat): String {
         val stamp = java.time.Instant.ofEpochMilli(timeProvider.nowMillis())

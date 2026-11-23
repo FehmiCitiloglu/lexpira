@@ -15,10 +15,12 @@ internal object StrokeEraseMatcher {
         segEnd: InkPagePoint,
         baseRadiusPoints: Float,
         alreadyErased: Set<String> = emptySet(),
+        highlighterOnly: Boolean = false,
     ): List<String> {
         val hits = ArrayList<String>()
         for (stroke in strokes) {
             if (stroke.pageIndex != pageIndex || stroke.id in alreadyErased) continue
+            if (highlighterOnly && !PartialStrokeEraser.isHighlighterStroke(stroke)) continue
             val hitRadius = baseRadiusPoints + stroke.style.baseThickness * 0.5f
             if (strokeNearSegment(stroke, segStart, segEnd, hitRadius)) {
                 hits += stroke.id

@@ -60,6 +60,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="tomevo" android:host="doc" />
             </intent-filter>
+            <!-- Optional Samsung S Pen Air Actions contract (ignored on devices without S Pen Remote). -->
+            <meta-data
+                android:name="com.samsung.android.support.REMOTE_ACTION"
+                android:resource="@xml/spen_remote_actions" />
         </activity>
     </application>
 </manifest>

@@ -1,10 +1,13 @@
 package com.lexpira.core.learning.di
 
+import com.lexpira.core.learning.bridge.DefaultLearningCaptureBridge
+import com.lexpira.core.learning.bridge.LearningCaptureBridge
 import com.lexpira.core.learning.domain.CardTemplateRepository
 import com.lexpira.core.learning.domain.DeckExportService
 import com.lexpira.core.learning.domain.DeckImportService
 import com.lexpira.core.learning.domain.DeckRepository
 import com.lexpira.core.learning.domain.DefaultLearningRepository
+import com.lexpira.core.learning.domain.IncrementalReadingRepository
 import com.lexpira.core.learning.domain.LearningNoteRepository
 import com.lexpira.core.learning.domain.LearningRepository
 import com.lexpira.core.learning.domain.LearningSettingsRepository
@@ -12,6 +15,7 @@ import com.lexpira.core.learning.domain.LearningStatisticsRepository
 import com.lexpira.core.learning.domain.ReviewHistoryRepository
 import com.lexpira.core.learning.domain.RoomCardTemplateRepository
 import com.lexpira.core.learning.domain.RoomDeckRepository
+import com.lexpira.core.learning.domain.RoomIncrementalReadingRepository
 import com.lexpira.core.learning.domain.RoomLearningNoteRepository
 import com.lexpira.core.learning.domain.RoomLearningSettingsRepository
 import com.lexpira.core.learning.domain.RoomReviewHistoryRepository
@@ -85,6 +89,14 @@ abstract class LearningBindingsModule {
     @Binds
     @Singleton
     abstract fun bindDeckImportService(impl: DefaultDeckExportImportService): DeckImportService
+
+    @Binds
+    @Singleton
+    abstract fun bindIncrementalReadingRepository(impl: RoomIncrementalReadingRepository): IncrementalReadingRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLearningCaptureBridge(impl: DefaultLearningCaptureBridge): LearningCaptureBridge
 }
 
 @Module

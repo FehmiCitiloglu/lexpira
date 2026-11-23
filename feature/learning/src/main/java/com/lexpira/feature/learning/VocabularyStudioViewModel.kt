@@ -2,6 +2,7 @@ package com.lexpira.feature.learning
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lexpira.core.annotation.repository.TagRepository
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.LibrarySort
@@ -21,9 +22,12 @@ import com.lexpira.core.learning.domain.DeckImportService
 import com.lexpira.core.learning.domain.DeckRepository
 import com.lexpira.core.learning.domain.DeckSummary
 import com.lexpira.core.learning.domain.ExportFormat
+import com.lexpira.core.learning.domain.IncrementalReadingItem
+import com.lexpira.core.learning.domain.IncrementalReadingRepository
 import com.lexpira.core.learning.domain.LearningAnalyticsSnapshot
 import com.lexpira.core.learning.domain.LearningDeck
 import com.lexpira.core.learning.domain.LearningNote
+import com.lexpira.core.learning.domain.LearningNoteKind
 import com.lexpira.core.learning.domain.LearningNoteRepository
 import com.lexpira.core.learning.domain.LearningRepository
 import com.lexpira.core.learning.domain.LearningSettings
@@ -43,6 +47,7 @@ import com.lexpira.core.learning.interoperability.backup.RestoreConflictPolicy
 import com.lexpira.core.learning.reminders.StudyReminderManager
 import com.lexpira.core.learning.review.LearningSessionManager
 import com.lexpira.core.learning.scheduler.LearningState
+import com.lexpira.core.learning.scheduler.RecallGrade
 import com.lexpira.core.learning.scheduler.SchedulerMemoryState
 import com.lexpira.core.learning.scheduler.SchedulerPreset
 import com.lexpira.core.learning.scheduler.StudyDayClock
@@ -61,6 +66,7 @@ enum class StudioTab {
     TODAY,
     MY_VOCABULARY,
     DECKS,
+    INCREMENTAL_READING,
     PRACTICE,
     INSIGHTS,
 }
@@ -111,6 +117,8 @@ data class VocabularyStudioUiState(
     val busy: Boolean = false,
     val message: String? = null,
     val nowMillis: Long = 0L,
+    val unifiedTags: List<String> = emptyList(),
+    val incrementalReadingItems: List<IncrementalReadingItem> = emptyList(),
 )
 
 @HiltViewModel
@@ -130,6 +138,8 @@ class VocabularyStudioViewModel @Inject constructor(
     private val reminderManager: StudyReminderManager,
     private val vocabularyCaptureRepository: VocabularyCaptureRepository,
     private val documentRepository: DocumentRepository,
+    private val tagRepository: TagRepository,
+    private val incrementalReadingRepository: IncrementalReadingRepository,
     private val preferencesSource: UserPreferenceSource,
     private val clock: StudyDayClock,
 ) : ViewModel() {
@@ -199,6 +209,16 @@ class VocabularyStudioViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.observeSettings().collect { settings ->
                 _state.update { it.copy(settings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            tagRepository.observeAll().collect { tags ->
+                _state.update { it.copy(unifiedTags = tags.map { t -> t.normalizedName }.distinct().sorted()) }
+            }
+        }
+        viewModelScope.launch {
+            incrementalReadingRepository.observeAll().collect { items ->
+                _state.update { it.copy(incrementalReadingItems = items, nowMillis = clock.nowMillis()) }
             }
         }
     }
@@ -425,12 +445,164 @@ class VocabularyStudioViewModel @Inject constructor(
                     is AppResult.Ok -> it.copy(
                         busy = false,
                         latestExport = res.value,
-                        message = strings.learning.common.msgExportPrepared(res.value.suggestedFileName, res.value.cardCount),
+                        message = if (res.value.format == ExportFormat.ANKI_APKG) {
+                            strings.learning.ecosystem.msgApkgExported(res.value.noteCount, res.value.mediaCount)
+                        } else {
+                            strings.learning.common.msgExportPrepared(res.value.suggestedFileName, res.value.cardCount)
+                        },
                     )
                     is AppResult.Err -> it.copy(busy = false, message = res.error.displayMessage(strings))
                 }
             }
         }
+    }
+
+    fun importApkg(archiveBytes: ByteArray, targetDeckId: String = LearningDeck.DEFAULT_DECK_ID) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true) }
+            val strings = preferencesSource.currentStrings()
+            val res = importService.importApkg(archiveBytes, targetDeckId)
+            _state.update {
+                it.copy(
+                    busy = false,
+                    message = when (res) {
+                        is AppResult.Ok -> strings.learning.ecosystem.msgApkgImported(
+                            res.value.importedNotes,
+                            res.value.importedCards,
+                            res.value.skippedDuplicates,
+                        )
+                        is AppResult.Err -> res.error.displayMessage(strings)
+                    },
+                )
+            }
+        }
+    }
+
+    fun assignPresetToDeck(deckId: String, presetId: String, replayHistory: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true) }
+            val strings = preferencesSource.currentStrings()
+            val presetName = _state.value.presets.firstOrNull { it.id == presetId }?.name ?: presetId
+            val res = deckRepository.assignPresetToDeck(deckId, presetId, replayHistory)
+            _state.update {
+                it.copy(
+                    busy = false,
+                    message = when (res) {
+                        is AppResult.Ok -> strings.learning.ecosystem.presetAssignedToast(presetName, res.value)
+                        is AppResult.Err -> res.error.displayMessage(strings)
+                    },
+                )
+            }
+        }
+    }
+
+    // ---- Incremental Reading Queue (Phase 6.4) ----
+
+    fun syncIncrementalReading() {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true) }
+            val strings = preferencesSource.currentStrings()
+            val res = incrementalReadingRepository.syncFromResearchAnnotations()
+            _state.update {
+                it.copy(
+                    busy = false,
+                    message = when (res) {
+                        is AppResult.Ok -> strings.learning.ecosystem.irSyncedCountToast(res.value)
+                        is AppResult.Err -> res.error.displayMessage(strings)
+                    },
+                )
+            }
+        }
+    }
+
+    fun addIncrementalPassage(title: String, excerpt: String, priority: Int) {
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            val res = incrementalReadingRepository.addPassage(
+                documentId = null,
+                documentTitle = title,
+                annotationId = null,
+                pageIndex = 0,
+                excerptText = excerpt,
+                priority = priority,
+            )
+            _state.update {
+                it.copy(
+                    message = when (res) {
+                        is AppResult.Ok -> strings.learning.ecosystem.addedToIncrementalReadingToast
+                        is AppResult.Err -> res.error.displayMessage(strings)
+                    },
+                )
+            }
+        }
+    }
+
+    fun reviewIncrementalItem(itemId: String, grade: RecallGrade) {
+        viewModelScope.launch {
+            incrementalReadingRepository.reviewItem(itemId, grade)
+        }
+    }
+
+    fun updateIncrementalPriority(itemId: String, priority: Int) {
+        viewModelScope.launch {
+            incrementalReadingRepository.updatePriority(itemId, priority)
+        }
+    }
+
+    fun extractIncrementalSubQuote(parentId: String, subQuote: String, markParentExtracted: Boolean) {
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            val res = incrementalReadingRepository.extractSubExcerpt(parentId, subQuote, markParentExtracted = markParentExtracted)
+            _state.update {
+                it.copy(
+                    message = when (res) {
+                        is AppResult.Ok -> strings.learning.ecosystem.addedToIncrementalReadingToast
+                        is AppResult.Err -> res.error.displayMessage(strings)
+                    },
+                )
+            }
+        }
+    }
+
+    fun convertIncrementalToCard(
+        itemId: String,
+        front: String,
+        back: String,
+        kind: LearningNoteKind,
+        deckId: String?,
+        markDone: Boolean,
+    ) {
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            val res = incrementalReadingRepository.convertToFlashcard(
+                itemId = itemId,
+                promptFront = front,
+                answerBack = back,
+                noteKind = kind,
+                deckId = deckId,
+                markItemDone = markDone,
+            )
+            _state.update {
+                it.copy(
+                    message = when (res) {
+                        is AppResult.Ok -> strings.learning.ecosystem.fsrsCardCreatedToast(res.value.second.size)
+                        is AppResult.Err -> res.error.displayMessage(strings)
+                    },
+                )
+            }
+        }
+    }
+
+    fun markIncrementalDone(itemId: String) {
+        viewModelScope.launch { incrementalReadingRepository.markDone(itemId) }
+    }
+
+    fun reopenIncrementalItem(itemId: String) {
+        viewModelScope.launch { incrementalReadingRepository.reopen(itemId) }
+    }
+
+    fun deleteIncrementalItem(itemId: String) {
+        viewModelScope.launch { incrementalReadingRepository.delete(itemId) }
     }
 
     fun importDelimited(content: String, delimiter: Char, targetDeckId: String = LearningDeck.DEFAULT_DECK_ID) {

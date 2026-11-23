@@ -153,55 +153,55 @@
 ## Faz 5 — S Pen & Mürekkep 2.0: Geometrik Şekiller, Genişletilmiş Kenar Boşluğu & Birleşik PDF Export
 
 ### 5.1 Hold-to-Snap Şekiller & Düz Vurgulayıcı
-- [ ] `core/ink/.../ShapeSnapRecognizer.kt`: `400ms` sabit tutma algılamasıyla düz çizgi, ok, dikdörtgen, elips ve kenar parantezi (`]`/`[`) tanıma + temiz `InkStroke` yeniden örneklemesi yaz.
-- [ ] `core/ink/.../InkOverlayView.kt` & `feature/annotate/.../AnnotationToolbar.kt`: Hold-to-Snap ayarı ve vurgulayıcı için "Düz Satır Kilidi" toggle'ı ekle.
+- [x] `core/ink/.../ShapeSnapRecognizer.kt`: `400ms` sabit tutma algılamasıyla düz çizgi, ok, dikdörtgen, elips ve kenar parantezi (`]`/`[`) tanıma + temiz `InkStroke` yeniden örneklemesi yaz.
+- [x] `core/ink/.../InkOverlayView.kt` & `feature/annotate/.../AnnotationToolbar.kt`: Hold-to-Snap ayarı ve vurgulayıcı için "Düz Satır Kilidi" toggle'ı ekle.
 
 ### 5.2 Genişletilmiş Sanal Kenar Boşluğu (Extended Virtual Margin)
-- [ ] `core/ink/.../ExtendedMarginGeometry.kt`, `CompletedStrokesView.kt`, `InkOverlayView.kt`: PDF sayfasının sağına/soluna sanal kenar şeridi (`0%`, `25%`, `40%`, düz/çizgili/noktalı arka plan) ve `PdfPageSpace` taşma koordinat desteği ekle.
-- [ ] `feature/reader/`: Belge bazlı sanal kenar boşluğu toggle'ı ve görünüm yerleşimi ekle.
+- [x] `core/ink/.../ExtendedMarginGeometry.kt`, `CompletedStrokesView.kt`, `InkOverlayView.kt`: PDF sayfasının sağına/soluna sanal kenar şeridi (`0%`, `25%`, `40%`, düz/çizgili/noktalı arka plan) ve `PdfPageSpace` taşma koordinat desteği ekle.
+- [x] `feature/reader/`: Belge bazlı sanal kenar boşluğu toggle'ı ve görünüm yerleşimi ekle.
 
 ### 5.3 Gelişmiş Silgi, Kalem Stüdyosu & Sayfalar Arası Kement
-- [ ] `core/ink/.../PartialStrokeEraser.kt`: `EraserMode.PARTIAL` segment bölme algoritması + tek atomik `InkHistoryManager` geri alma desteği + `eraserHighlighterOnly` filtresi + silgi çapı kaydırıcısı (`8..48dp`) ekle.
-- [ ] `feature/annotate/.../AnnotationToolbar.kt` & `InkOverlayView.kt`: HSV/Hex özel renk seçici, gelişmiş uç ayarları (`slantDegrees`, `pinch`, `tipScaleX/Y`), kement döndürme tutamacı ve `InkClipboard` sayfalar arası Kes/Kopyala/Yapıştır ekle.
+- [x] `core/ink/.../PartialStrokeEraser.kt`: `EraserMode.PARTIAL` segment bölme algoritması + tek atomik `InkHistoryManager` geri alma desteği + `eraserHighlighterOnly` filtresi + silgi çapı kaydırıcısı (`8..48dp`) ekle.
+- [x] `feature/annotate/.../AnnotationToolbar.kt` & `InkOverlayView.kt`: HSV/Hex özel renk seçici, gelişmiş uç ayarları (`slantDegrees`, `pinch`, `tipScaleX/Y`), kement döndürme tutamacı ve `InkClipboard` sayfalar arası Kes/Kopyala/Yapıştır ekle.
 
 ### 5.4 S Pen Donanım Özelleştirme & Birleşik PDF Dışa Aktarma
-- [ ] `core/common/.../UserPreferences.kt`, `feature/settings/`, `core/ink/InkOverlayView.kt`: `SPenButtonAction` özelleştirme ayarı, Android 14+ `PointerIcon` hover işaretçisi, DeX sağ tık menüsü ve güvenli yetenek kontrollü `SpenAirActionBridge` ekle.
-- [ ] `core/pdf/.../UnifiedPdfExportService.kt` & `feature/reader/`: Mürekkep (vektör/damga/yok), metin vurguları, alt/üstü çizgi yaklaşımları, genişletilmiş kenar ve sayfa aralığı seçimli tek birleşik PDF dışa aktarma diyaloğu ekle.
+- [x] `core/common/.../UserPreferences.kt`, `feature/settings/`, `core/ink/InkOverlayView.kt`: `SPenButtonAction` özelleştirme ayarı, Android 14+ `PointerIcon` hover işaretçisi, DeX sağ tık menüsü ve güvenli yetenek kontrollü `SpenAirActionBridge` ekle.
+- [x] `core/pdf/.../UnifiedPdfExportService.kt` & `feature/reader/`: Mürekkep (vektör/damga/yok), metin vurguları, alt/üstü çizgi yaklaşımları, genişletilmiş kenar ve sayfa aralığı seçimli tek birleşik PDF dışa aktarma diyaloğu ekle.
 
 ### Doğrulama (Verification) — Faz 5
-- [ ] `ShapeSnapRecognizerTest`, `PartialStrokeEraserTest` (segment bölme + undo/redo bütünlüğü), `ExtendedMarginGeometryTest`, `InkClipboardTest` ve `UnifiedPdfExportServiceTest` (never-overwrite-source + şifreli PDF dahil) yaz.
-- [ ] `./gradlew :core:ink:testDebugUnitTest :core:input:testDebugUnitTest :core:pdf:testDebugUnitTest :feature:annotate:testDebugUnitTest` ve `./gradlew testDebugUnitTest :app:lintDebug` çalıştır (0 hata).
-- [ ] Mevcut `InkPipelineEnhancementsTest` ve `LassoBugFixesTest` regresyonlarını yeşil doğrula.
+- [x] `ShapeSnapRecognizerTest`, `PartialStrokeEraserTest` (segment bölme + undo/redo bütünlüğü), `ExtendedMarginGeometryTest`, `InkClipboardTest` ve `UnifiedPdfExportServiceTest` (never-overwrite-source + şifreli PDF dahil) yaz.
+- [x] `./gradlew :core:ink:testDebugUnitTest :core:input:testDebugUnitTest :core:pdf:testDebugUnitTest :feature:annotate:testDebugUnitTest` ve `./gradlew testDebugUnitTest :app:lintDebug` çalıştır (0 hata).
+- [x] Mevcut `InkPipelineEnhancementsTest` ve `LassoBugFixesTest` regresyonlarını yeşil doğrula.
 
 ---
 
 ## Faz 6 — Birleşik FSRS-6 Öğrenme Ekosistemi, Kavramsal Kartlar, Image Occlusion & Artımlı Okuma
 
 ### 6.1 Room Şeması `v9 → v10`
-- [ ] `core/database/entity/LearningEntities.kt`: `learning_notes` tablosuna `noteKind`, `promptFront`, `answerBack`, `formulaLatex`, `imageExcerptId`, `occlusionMasksJson`, `sourceAnnotationId` ekle; `LearningNoteTagEntity` (`learning_note_tags`) ve `IncrementalReadingItemEntity` (`incremental_reading_items`) ekle.
-- [ ] `core/database/Migrations.kt`, `LexpiraDatabase.kt`, `DatabaseModule.kt`: `MIGRATION_9_10` yaz (`tagsJson` → `tags` + `learning_note_tags` veri aktarımı dahil), `version = 10` yap ve `schemas/.../10.json` şemasını üret.
-- [ ] `core/annotation/.../ResearchModels.kt`: `RefType.LEARNING_NOTE` ekle ve `DefaultResearchLinkRepository` içinde doğrula.
+- [x] `core/database/entity/LearningEntities.kt`: `learning_notes` tablosuna `noteKind`, `promptFront`, `answerBack`, `formulaLatex`, `imageExcerptId`, `occlusionMasksJson`, `sourceAnnotationId` ekle; `LearningNoteTagEntity` (`learning_note_tags`) ve `IncrementalReadingItemEntity` (`incremental_reading_items`) ekle.
+- [x] `core/database/Migrations.kt`, `LexpiraDatabase.kt`, `DatabaseModule.kt`: `MIGRATION_9_10` yaz (`tagsJson` → `tags` + `learning_note_tags` veri aktarımı dahil), `version = 10` yap ve `schemas/.../10.json` şemasını üret.
+- [x] `core/annotation/.../ResearchModels.kt`: `RefType.LEARNING_NOTE` ekle ve `DefaultResearchLinkRepository` içinde doğrula.
 
 ### 6.2 Okuyucu & Araştırma → FSRS Tek Tık Köprüsü
-- [ ] `feature/reader`, `feature/annotate`, `feature/research`, `feature/dictionary`: `LearningCaptureBridge` bağlantısıyla vurgu, kenar notu, yorum, AI açıklaması, bölge OCR ve araştırma notundan tek tıkla "FSRS Kartı Oluştur" (deste seçici + isteğe bağlı AI `PROPOSE_CARDS_FROM_NOTE`) ekle.
-- [ ] `feature/reader/` & `feature/dictionary/`: Kelime kaydında "Doğrudan FSRS Kartı Oluştur" (varsayılan açık) seçeneğini ekle.
-- [ ] `core/dictionary/.../VocabularySourceResolver.kt`: `vocabulary_captures` silinse bile `learning_notes.documentAnchorId` / `sourceAnnotationId` üzerinden kaynak çözümlemesi yap.
-- [ ] `feature/learning/ui/`: `VocabularyStudioScreen`'e manuel "Yeni Kart Ekle" (`FAB`) akışı ekle; birleşik `tags` tablosuyla etiket filtreleme/yönetimi senkronize et.
+- [x] `feature/reader`, `feature/annotate`, `feature/research`, `feature/dictionary`: `LearningCaptureBridge` bağlantısıyla vurgu, kenar notu, yorum, AI açıklaması, bölge OCR ve araştırma notundan tek tıkla "FSRS Kartı Oluştur" (deste seçici + isteğe bağlı AI `PROPOSE_CARDS_FROM_NOTE`) ekle.
+- [x] `feature/reader/` & `feature/dictionary/`: Kelime kaydında "Doğrudan FSRS Kartı Oluştur" (varsayılan açık) seçeneğini ekle.
+- [x] `core/dictionary/.../VocabularySourceResolver.kt`: `vocabulary_captures` silinse bile `learning_notes.documentAnchorId` / `sourceAnnotationId` üzerinden kaynak çözümlemesi yap.
+- [x] `feature/learning/ui/`: `VocabularyStudioScreen`'e manuel "Yeni Kart Ekle" (`FAB`) akışı ekle; birleşik `tags` tablosuyla etiket filtreleme/yönetimi senkronize et.
 
 ### 6.3 Kavramsal Kart Tipleri & S Pen Image Occlusion
-- [ ] `core/learning/.../domain/LearningModels.kt` & `CardTemplateRenderer.kt`: `CONCEPT_QA`, `MULTI_CLOZE_PASSAGE`, `FORMULA_RECALL`, `IMAGE_OCCLUSION_ONE`, `IMAGE_OCCLUSION_ALL` kart tiplerini ve render mantığını ekle.
-- [ ] `feature/learning/ui/ImageOcclusionEditorScreen.kt`: Kırpılan PDF diyagramı üzerinde S Pen/dokunma ile dikdörtgen maske çizme, gruplama, etiketleme ve çoklu FSRS kart üretme ekranı; `StudySessionScreen`'de görsel örtme ön/arka yüz çizimi ekle.
+- [x] `core/learning/.../domain/LearningModels.kt` & `CardTemplateRenderer.kt`: `CONCEPT_QA`, `MULTI_CLOZE_PASSAGE`, `FORMULA_RECALL`, `IMAGE_OCCLUSION_ONE`, `IMAGE_OCCLUSION_ALL` kart tiplerini ve render mantığını ekle.
+- [x] `feature/learning/ui/ImageOcclusionEditorScreen.kt`: Kırpılan PDF diyagramı üzerinde S Pen/dokunma ile dikdörtgen maske çizme, gruplama, etiketleme ve çoklu FSRS kart üretme ekranı; `StudySessionScreen`'de görsel örtme ön/arka yüz çizimi ekle.
 
 ### 6.4 Cihaz İçi FSRS-6 Optimizasyonu, Artımlı Okuma & `.apkg`
-- [ ] `core/learning/.../scheduler/Fsrs6ParameterOptimizer.kt` & `WorkloadSimulator.kt`: `review_events` geçmişinden (≥400 tekrar korumalı) 21 FSRS-6 parametresi cihaz içi optimizasyonu, LogLoss/RMSE raporu ve 90 günlük hedef tutma oranı yük simülatörü yaz.
-- [ ] `feature/learning/ui/`: Çoklu `SchedulerPreset` oluşturma/deste atama UI'ı ve `FsrsOptimizerScreen` ekle.
-- [ ] `core/learning/.../IncrementalReadingRepository.kt` & `feature/learning/ui/IncrementalReadingTab.kt`: `TO_REVIEW` / `QUESTION` notları ve pasajlar için öncelik/aralık tabanlı Artımlı Okuma kuyruğu ekle.
-- [ ] `core/learning/.../interoperability/anki/ApkgCodec.kt`: Medya + görsel örtme dahil `.apkg` dışa aktarma ve `.apkg` / Anki headered TSV içe aktarma ekle.
+- [x] `core/learning/.../scheduler/Fsrs6ParameterOptimizer.kt` & `WorkloadSimulator.kt`: `review_events` geçmişinden (≥400 tekrar korumalı) 21 FSRS-6 parametresi cihaz içi optimizasyonu, LogLoss/RMSE raporu ve 90 günlük hedef tutma oranı yük simülatörü yaz.
+- [x] `feature/learning/ui/`: Çoklu `SchedulerPreset` oluşturma/deste atama UI'ı ve `FsrsOptimizerScreen` ekle.
+- [x] `core/learning/.../IncrementalReadingRepository.kt` & `feature/learning/ui/IncrementalReadingTab.kt`: `TO_REVIEW` / `QUESTION` notları ve pasajlar için öncelik/aralık tabanlı Artımlı Okuma kuyruğu ekle.
+- [x] `core/learning/.../interoperability/anki/ApkgCodec.kt`: Medya + görsel örtme dahil `.apkg` dışa aktarma ve `.apkg` / Anki headered TSV içe aktarma ekle.
 
 ### Doğrulama (Verification) — Faz 6
-- [ ] `Migration9To10Test` (`tagsJson` → `learning_note_tags` kayıpsız aktarım + `v1 → v10` zinciri) yaz ve doğrula.
-- [ ] `ImageOcclusionCardTest`, `MultiClozePassageTest`, `Fsrs6ParameterOptimizerTest` (sentetik tekrar loguyla LogLoss iyileşmesi + sınır doğrulaması), `IncrementalReadingTest`, `ApkgCodecRoundTripTest` ve `LearningPerformanceBenchmarkTest` (10.000 kart performans kapısı) çalıştır.
-- [ ] `./gradlew :core:learning:testDebugUnitTest :feature:learning:testDebugUnitTest` ve `./gradlew testDebugUnitTest :app:lintDebug` çalıştır (0 hata).
+- [x] `Migration9To10Test` (`tagsJson` → `learning_note_tags` kayıpsız aktarım + `v1 → v10` zinciri) yaz ve doğrula.
+- [x] `ImageOcclusionCardTest`, `MultiClozePassageTest`, `Fsrs6ParameterOptimizerTest` (sentetik tekrar loguyla LogLoss iyileşmesi + sınır doğrulaması), `IncrementalReadingTest`, `ApkgCodecRoundTripTest` ve `LearningPerformanceBenchmarkTest` (10.000 kart performans kapısı) çalıştır.
+- [x] `./gradlew :core:learning:testDebugUnitTest :feature:learning:testDebugUnitTest` ve `./gradlew testDebugUnitTest :app:lintDebug` çalıştır (0 hata).
 
 ---
 

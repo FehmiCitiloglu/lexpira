@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
@@ -140,6 +142,7 @@ fun ResearchNotebookScreen(
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showExport by rememberSaveable { mutableStateOf(false) }
     var showTaxonomy by rememberSaveable { mutableStateOf(false) }
+    var quickCardSeed by remember { mutableStateOf<QuickFsrsCardSeed?>(null) }
 
     // Refresh when coming back from an edit so result lists reflect changes.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -283,6 +286,25 @@ fun ResearchNotebookScreen(
                             onWikiLinkClick = { target ->
                                 viewModel.openWikiLinkTarget(target, onNavigateToSource)
                             },
+                            onCreateFsrsCard = { d ->
+                                val quote = d.annotation.anchors.firstOrNull()?.selectedText.orEmpty().trim()
+                                val body = d.annotation.content.orEmpty().trim()
+                                quickCardSeed = QuickFsrsCardSeed(
+                                    promptFront = d.annotation.title?.takeIf { it.isNotBlank() }
+                                        ?: quote.ifBlank { body.take(180) },
+                                    answerBack = body.ifBlank { quote },
+                                    sourceSentence = quote.ifBlank { body },
+                                    documentId = d.annotation.documentId?.value,
+                                    documentTitle = d.documentTitle,
+                                    documentAnchorId = d.annotation.anchors.firstOrNull()?.id?.value,
+                                    sourceAnnotationId = d.annotation.id.value,
+                                    pageIndex = d.pageIndex,
+                                    tags = d.tags.map { it.name },
+                                )
+                            },
+                            onAddToIncrementalReading = { d ->
+                                viewModel.addNoteToIncrementalReading(d)
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -342,6 +364,25 @@ fun ResearchNotebookScreen(
                             resolveExcerptFile = viewModel::resolveExcerptFile,
                             onWikiLinkClick = { target ->
                                 viewModel.openWikiLinkTarget(target, onNavigateToSource)
+                            },
+                            onCreateFsrsCard = { d ->
+                                val quote = d.annotation.anchors.firstOrNull()?.selectedText.orEmpty().trim()
+                                val body = d.annotation.content.orEmpty().trim()
+                                quickCardSeed = QuickFsrsCardSeed(
+                                    promptFront = d.annotation.title?.takeIf { it.isNotBlank() }
+                                        ?: quote.ifBlank { body.take(180) },
+                                    answerBack = body.ifBlank { quote },
+                                    sourceSentence = quote.ifBlank { body },
+                                    documentId = d.annotation.documentId?.value,
+                                    documentTitle = d.documentTitle,
+                                    documentAnchorId = d.annotation.anchors.firstOrNull()?.id?.value,
+                                    sourceAnnotationId = d.annotation.id.value,
+                                    pageIndex = d.pageIndex,
+                                    tags = d.tags.map { it.name },
+                                )
+                            },
+                            onAddToIncrementalReading = { d ->
+                                viewModel.addNoteToIncrementalReading(d)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -417,6 +458,40 @@ fun ResearchNotebookScreen(
             onDismiss = {
                 showExport = false
                 viewModel.dismissExportState()
+            },
+        )
+    }
+
+    quickCardSeed?.let { seed ->
+        QuickFsrsCardSheet(
+            seed = seed,
+            decks = state.learningDecks,
+            aiState = state.quickCardAi,
+            onCreateCard = { req ->
+                viewModel.createQuickFsrsCard(req)
+                quickCardSeed = null
+            },
+            onPreviewAiProposals = { sourceText, title ->
+                viewModel.previewAiCardProposals(sourceText, title)
+            },
+            onConfirmAiProposals = { preview ->
+                viewModel.confirmAiCardProposals(preview, seed.documentId)
+            },
+            onDismissAiState = viewModel::dismissQuickCardAi,
+            onCreateAiProposals = { proposals, deckId, provenance ->
+                viewModel.createCardsFromAiProposals(proposals, deckId, seed, provenance)
+                quickCardSeed = null
+            },
+            onAddToIncrementalReading = { excerpt ->
+                val detail = (state.selection as? ResearchNotebookViewModel.SelectionState.Detail)?.detail
+                if (detail != null) {
+                    viewModel.addNoteToIncrementalReading(detail, excerptOverride = excerpt)
+                }
+                quickCardSeed = null
+            },
+            onDismiss = {
+                quickCardSeed = null
+                viewModel.dismissQuickCardAi()
             },
         )
     }
@@ -736,6 +811,8 @@ private fun NoteDetailCard(
     onSelectCitationStyle: (CitationStyleId) -> Unit = {},
     resolveExcerptFile: (com.lexpira.core.annotation.model.FigureExcerpt) -> java.io.File? = { null },
     onWikiLinkClick: (String) -> Unit = {},
+    onCreateFsrsCard: ((ResearchNotebookViewModel.NoteDetail) -> Unit)? = null,
+    onAddToIncrementalReading: ((ResearchNotebookViewModel.NoteDetail) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -1077,6 +1154,20 @@ private fun NoteDetailCard(
                     onClick = { onEditNote(detail.annotation.id.value) },
                     label = { Text(strings.research.editNote) },
                 )
+                if (onCreateFsrsCard != null) {
+                    AssistChip(
+                        onClick = { onCreateFsrsCard(detail) },
+                        label = { Text(strings.learning.ecosystem.createFsrsCardAction) },
+                        leadingIcon = { Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                }
+                if (onAddToIncrementalReading != null) {
+                    AssistChip(
+                        onClick = { onAddToIncrementalReading(detail) },
+                        label = { Text(strings.learning.ecosystem.addToIncrementalReadingAction) },
+                        leadingIcon = { Icon(Icons.Default.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                }
             }
             OutlinedButton(
                 onClick = onDeleteNote,

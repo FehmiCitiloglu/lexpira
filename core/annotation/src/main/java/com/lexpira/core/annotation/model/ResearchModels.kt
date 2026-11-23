@@ -57,7 +57,7 @@ data class NoteCategory(
 )
 
 /** What kind of object a relationship endpoint refers to. */
-enum class RefType { ANNOTATION, INK_STROKE, DOCUMENT }
+enum class RefType { ANNOTATION, INK_STROKE, DOCUMENT, LEARNING_NOTE }
 
 enum class RelationType {
     COMMENTS_ON,

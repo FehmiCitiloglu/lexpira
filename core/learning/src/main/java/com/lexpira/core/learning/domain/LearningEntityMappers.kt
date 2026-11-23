@@ -2,6 +2,7 @@ package com.lexpira.core.learning.domain
 
 import com.lexpira.core.database.entity.CardSchedulingStateEntity
 import com.lexpira.core.database.entity.CardTemplateEntity
+import com.lexpira.core.database.entity.IncrementalReadingItemEntity
 import com.lexpira.core.database.entity.LearningDeckEntity
 import com.lexpira.core.database.entity.LearningNoteEntity
 import com.lexpira.core.database.entity.LearningSettingsEntity
@@ -145,12 +146,22 @@ internal object LearningEntityMappers {
         createdAt = n.createdAt,
         updatedAt = n.updatedAt,
         schemaVersion = n.schemaVersion,
+        noteKind = n.noteKind.name,
+        promptFront = n.promptFront,
+        answerBack = n.answerBack,
+        formulaLatex = n.formulaLatex,
+        imageExcerptId = n.imageExcerptId,
+        occlusionMasksJson = json.encodeToString(n.occlusionMasks),
+        sourceAnnotationId = n.sourceAnnotationId,
     )
 
-    fun toDomain(e: LearningNoteEntity): LearningNote {
+    fun toDomain(e: LearningNoteEntity, unifiedTagNames: List<String>? = null): LearningNote {
         val pronMeta = runCatching {
             json.decodeFromString<PronunciationMetadata>(e.pronunciationMetadataJson)
         }.getOrElse { PronunciationMetadata(ipa = e.pronunciationIpa) }
+        val masks = runCatching {
+            json.decodeFromString<List<OcclusionRect>>(e.occlusionMasksJson)
+        }.getOrDefault(emptyList())
         return LearningNote(
             id = e.noteId,
             sourceVocabularyCaptureId = e.sourceVocabularyCaptureId,
@@ -177,7 +188,7 @@ internal object LearningEntityMappers {
             documentAnchorId = e.documentAnchorId,
             pageIndex = e.pageIndex,
             academicDomain = e.academicDomain?.let { runCatching { AcademicDomain.valueOf(it) }.getOrNull() },
-            tags = decodeList(e.tagsJson),
+            tags = unifiedTagNames ?: decodeList(e.tagsJson),
             providerProvenance = runCatching {
                 json.decodeFromString<List<LexicalProvenance>>(e.providerProvenanceJson)
             }.getOrDefault(emptyList()),
@@ -187,8 +198,49 @@ internal object LearningEntityMappers {
             createdAt = e.createdAt,
             updatedAt = e.updatedAt,
             schemaVersion = e.schemaVersion,
+            noteKind = runCatching { LearningNoteKind.valueOf(e.noteKind) }
+                .getOrDefault(LearningNoteKind.VOCABULARY),
+            promptFront = e.promptFront,
+            answerBack = e.answerBack,
+            formulaLatex = e.formulaLatex,
+            imageExcerptId = e.imageExcerptId,
+            occlusionMasks = masks,
+            sourceAnnotationId = e.sourceAnnotationId,
         )
     }
+
+    fun toEntity(item: IncrementalReadingItem): IncrementalReadingItemEntity = IncrementalReadingItemEntity(
+        itemId = item.id,
+        documentId = item.documentId,
+        documentTitleSnapshot = item.documentTitleSnapshot,
+        annotationId = item.annotationId,
+        pageIndex = item.pageIndex,
+        excerptText = item.excerptText,
+        priority = item.priority.coerceIn(1, 100),
+        stability = item.stability,
+        difficulty = item.difficulty,
+        dueAt = item.dueAtMillis,
+        lastReviewedAt = item.lastReviewedAtMillis,
+        status = item.status.name,
+        createdAt = item.createdAtMillis,
+    )
+
+    fun toDomain(e: IncrementalReadingItemEntity): IncrementalReadingItem = IncrementalReadingItem(
+        id = e.itemId,
+        documentId = e.documentId,
+        documentTitleSnapshot = e.documentTitleSnapshot,
+        annotationId = e.annotationId,
+        pageIndex = e.pageIndex,
+        excerptText = e.excerptText,
+        priority = e.priority.coerceIn(1, 100),
+        stability = e.stability,
+        difficulty = e.difficulty,
+        dueAtMillis = e.dueAt,
+        lastReviewedAtMillis = e.lastReviewedAt,
+        status = runCatching { IncrementalReadingStatus.valueOf(e.status) }
+            .getOrDefault(IncrementalReadingStatus.ACTIVE),
+        createdAtMillis = e.createdAt,
+    )
 
     fun toEntity(t: CardTemplate): CardTemplateEntity = CardTemplateEntity(
         templateId = t.id,

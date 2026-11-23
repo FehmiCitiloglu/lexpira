@@ -75,6 +75,35 @@ sealed interface InkCommand {
         override val affectedStrokeIds: Set<String> = before.map { it.id }.toSet()
     }
 
+    data class RotateStrokes(
+        val before: List<InkStroke>,
+        val angleRadians: Float,
+        val pivotX: Float,
+        val pivotY: Float,
+        val updatedAt: Long,
+    ) : InkCommand {
+        private val after = before.map { it.rotated(angleRadians, pivotX, pivotY, updatedAt) }
+        override fun apply(store: InkStrokeStore) = after.forEach { store.replace(it) }
+        override fun revert(store: InkStrokeStore) = before.forEach { store.replace(it) }
+        override val affectedStrokeIds: Set<String> = before.map { it.id }.toSet()
+    }
+
+    /** Executes multiple commands atomically as a single undo/redo history step (e.g. partial stroke erasure). */
+    data class Composite(
+        val commands: List<InkCommand>,
+    ) : InkCommand {
+        override fun apply(store: InkStrokeStore) {
+            for (cmd in commands) cmd.apply(store)
+        }
+
+        override fun revert(store: InkStrokeStore) {
+            for (i in commands.lastIndex downTo 0) commands[i].revert(store)
+        }
+
+        override val affectedStrokeIds: Set<String> =
+            commands.flatMapTo(LinkedHashSet()) { it.affectedStrokeIds }
+    }
+
     data class ChangeStrokeStyle(
         val before: List<InkStroke>,
         val newStyle: InkStrokeStyle,

@@ -1,21 +1,34 @@
 package com.lexpira.feature.learning.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -83,6 +96,7 @@ import com.lexpira.core.learning.audio.AndroidPronunciationService
 import com.lexpira.core.common.audio.SpeechOutcome
 import com.lexpira.core.learning.domain.CardType
 import com.lexpira.core.learning.domain.LearningNote
+import com.lexpira.core.learning.domain.OcclusionRect
 import com.lexpira.core.learning.domain.StudySessionStatus
 import com.lexpira.core.learning.scheduler.RecallGrade
 import com.lexpira.feature.learning.LearningFormatters
@@ -426,7 +440,7 @@ fun StudySessionContent(
                             }
 
                             Text(
-                                text = localizedFrontPrompt(details.card.cardType, details.note, strings),
+                                text = localizedFrontPrompt(details.card.cardType, details.note, rendered.front.activeClozeIndex, strings),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -437,9 +451,30 @@ fun StudySessionContent(
                                 } else {
                                     rendered.front.primaryText
                                 },
-                                style = MaterialTheme.typography.headlineLarge,
+                                style = if (details.card.cardType == CardType.MULTI_CLOZE_PASSAGE ||
+                                    details.card.cardType == CardType.CONCEPT_QA
+                                ) {
+                                    MaterialTheme.typography.headlineSmall
+                                } else {
+                                    MaterialTheme.typography.headlineLarge
+                                },
                                 modifier = Modifier.semantics { heading() },
                             )
+
+                            // Image Occlusion diagram canvas (front = occluded, back = revealed)
+                            if (details.card.cardType == CardType.IMAGE_OCCLUSION_ONE ||
+                                details.card.cardType == CardType.IMAGE_OCCLUSION_ALL
+                            ) {
+                                val face = if (state.revealed) rendered.back else rendered.front
+                                ImageOcclusionStudyCanvas(
+                                    imageFile = state.currentImageFile,
+                                    masks = face.occlusionMasks,
+                                    activeTargetKey = face.activeOcclusionTargetId,
+                                    hideOthers = face.hideOtherOcclusionMasks,
+                                    revealed = state.revealed,
+                                    fallbackMessage = strings.learning.ecosystem.imageUnavailableFallback,
+                                )
+                            }
 
                             rendered.front.ipa?.let { ipa ->
                                 Text(
@@ -507,10 +542,13 @@ fun StudySessionContent(
                                 )
                             }
 
-                            // Optional typed recall box (for Listening / Cloze / Reverse cards before reveal)
+                            // Optional typed recall box (for Listening / Cloze / Reverse / Concept / Formula / Multi-Cloze cards before reveal)
                             if (!state.revealed && (details.card.cardType == CardType.CONTEXTUAL_CLOZE ||
+                                    details.card.cardType == CardType.MULTI_CLOZE_PASSAGE ||
                                     details.card.cardType == CardType.LISTENING_RECOGNITION ||
-                                    details.card.cardType == CardType.REVERSE_TRANSLATION)
+                                    details.card.cardType == CardType.REVERSE_TRANSLATION ||
+                                    details.card.cardType == CardType.CONCEPT_QA ||
+                                    details.card.cardType == CardType.FORMULA_RECALL)
                             ) {
                                 OutlinedTextField(
                                     value = state.typedAnswer,
@@ -559,8 +597,26 @@ fun StudySessionContent(
                                 )
                                 Text(
                                     text = rendered.back.primaryText,
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    style = if (rendered.back.formulaLatex != null) {
+                                        MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Serif)
+                                    } else {
+                                        MaterialTheme.typography.headlineMedium
+                                    },
                                 )
+                                rendered.back.formulaLatex?.takeIf { it.isNotBlank() && it != rendered.back.primaryText }?.let { rawLatex ->
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = rawLatex,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
+                                }
                                 rendered.back.secondaryText?.let { sec ->
                                     Text(text = sec, style = MaterialTheme.typography.titleMedium)
                                 }
@@ -746,9 +802,11 @@ fun StudySessionContent(
 private fun localizedFrontPrompt(
     cardType: CardType,
     note: LearningNote,
+    activeClozeIndex: Int?,
     strings: AppStrings,
 ): String {
     val s = strings.learning.session
+    val eco = strings.learning.ecosystem
     return when (cardType) {
         CardType.WORD_RECOGNITION -> s.promptWordRecognitionFront
         CardType.REVERSE_TRANSLATION -> s.promptReverseFront(note.sourceLanguage.uppercase(strings.locale))
@@ -756,6 +814,11 @@ private fun localizedFrontPrompt(
         CardType.LISTENING_RECOGNITION -> s.promptListeningFront
         CardType.MEANING_DISAMBIGUATION -> s.promptDisambiguationFront(note.surfaceForm)
         CardType.SYNONYM_RECOGNITION -> s.promptSynonymFront
+        CardType.CONCEPT_QA -> eco.promptConceptFront
+        CardType.MULTI_CLOZE_PASSAGE -> eco.promptMultiClozeFront(activeClozeIndex ?: 1)
+        CardType.FORMULA_RECALL -> eco.promptFormulaFront
+        CardType.IMAGE_OCCLUSION_ONE -> eco.promptImageOcclusionOneFront
+        CardType.IMAGE_OCCLUSION_ALL -> eco.promptImageOcclusionAllFront
     }
 }
 
@@ -765,6 +828,7 @@ private fun localizedBackPrompt(
     strings: AppStrings,
 ): String {
     val s = strings.learning.session
+    val eco = strings.learning.ecosystem
     return when (cardType) {
         CardType.WORD_RECOGNITION -> s.promptWordRecognitionBack(note.targetLanguage.uppercase(strings.locale))
         CardType.REVERSE_TRANSLATION -> s.promptReverseBack(note.sourceLanguage.uppercase(strings.locale))
@@ -772,6 +836,92 @@ private fun localizedBackPrompt(
         CardType.LISTENING_RECOGNITION -> s.promptListeningBack
         CardType.MEANING_DISAMBIGUATION -> s.promptDisambiguationBack
         CardType.SYNONYM_RECOGNITION -> s.promptSynonymBack
+        CardType.CONCEPT_QA -> eco.promptConceptBack
+        CardType.MULTI_CLOZE_PASSAGE -> eco.promptMultiClozeBack
+        CardType.FORMULA_RECALL -> eco.promptFormulaBack
+        CardType.IMAGE_OCCLUSION_ONE, CardType.IMAGE_OCCLUSION_ALL -> eco.promptImageOcclusionBack
+    }
+}
+
+@Composable
+internal fun ImageOcclusionStudyCanvas(
+    imageFile: java.io.File?,
+    masks: List<OcclusionRect>,
+    activeTargetKey: String?,
+    hideOthers: Boolean,
+    revealed: Boolean,
+    fallbackMessage: String,
+    modifier: Modifier = Modifier,
+) {
+    val bitmap = remember(imageFile?.absolutePath, imageFile?.lastModified()) {
+        imageFile?.takeIf { it.isFile }?.let {
+            runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull()
+        }
+    }
+    if (bitmap == null) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = fallbackMessage,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+        return
+    }
+    val aspect = (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 2.5f)
+    val activeFill = Color(0xFFE65100)
+    val activeStroke = Color(0xFFFFB300)
+    val revealedStroke = Color(0xFF2E7D32)
+    val otherFill = Color(0xFF455A64)
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 380.dp)
+            .aspectRatio(aspect),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                for (mask in masks) {
+                    val isTarget = mask.effectiveGroupKey == activeTargetKey
+                    val left = (mask.x.coerceIn(0f, 1f)) * size.width
+                    val top = (mask.y.coerceIn(0f, 1f)) * size.height
+                    val w = (mask.width.coerceIn(0.01f, 1f - mask.x.coerceIn(0f, 0.99f))) * size.width
+                    val h = (mask.height.coerceIn(0.01f, 1f - mask.y.coerceIn(0f, 0.99f))) * size.height
+                    val topLeft = Offset(left, top)
+                    val rectSize = Size(w, h)
+
+                    if (isTarget) {
+                        if (!revealed) {
+                            drawRect(color = activeFill.copy(alpha = 0.92f), topLeft = topLeft, size = rectSize)
+                            drawRect(color = activeStroke, topLeft = topLeft, size = rectSize, style = Stroke(width = 4f))
+                        } else {
+                            drawRect(color = revealedStroke.copy(alpha = 0.20f), topLeft = topLeft, size = rectSize)
+                            drawRect(color = revealedStroke, topLeft = topLeft, size = rectSize, style = Stroke(width = 4f))
+                        }
+                    } else if (hideOthers) {
+                        drawRect(color = otherFill.copy(alpha = 0.88f), topLeft = topLeft, size = rectSize)
+                        drawRect(color = Color.White.copy(alpha = 0.5f), topLeft = topLeft, size = rectSize, style = Stroke(width = 2f))
+                    } else {
+                        // Hide One mode: leave other regions visible with subtle dashed/thin guide outline
+                        drawRect(color = otherFill.copy(alpha = 0.25f), topLeft = topLeft, size = rectSize, style = Stroke(width = 1.5f))
+                    }
+                }
+            }
+        }
     }
 }
 

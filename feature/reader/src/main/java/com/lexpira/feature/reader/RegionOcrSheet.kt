@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AssistChip
@@ -70,6 +71,8 @@ internal fun RegionOcrSheet(
     onWordClick: (OcrWord) -> Unit,
     onTranslate: ((String) -> Unit)? = null,
     onClipFigureToNote: ((String) -> Unit)? = null,
+    onCreateStudyCard: ((String) -> Unit)? = null,
+    onCreateImageOcclusion: (() -> Unit)? = null,
 ) {
     if (state is ReaderViewModel.RegionOcrUi.Hidden) return
     val strings = LocalAppStrings.current
@@ -191,6 +194,13 @@ internal fun RegionOcrSheet(
                                 Text(strings.research.workspace2.clipFigureToNoteBtn)
                             }
                         }
+                        if (onCreateImageOcclusion != null) {
+                            FilledTonalButton(onClick = onCreateImageOcclusion) {
+                                Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.learning.ecosystem.openImageOcclusionBtn)
+                            }
+                        }
                         OutlinedButton(onClick = onRetry) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -275,6 +285,23 @@ internal fun RegionOcrSheet(
                                 Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(strings.research.workspace2.clipFigureToNoteBtn)
+                            }
+                        }
+                        if (onCreateStudyCard != null) {
+                            FilledTonalButton(
+                                onClick = { onCreateStudyCard(cleanText) },
+                                enabled = hasText,
+                            ) {
+                                Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.learning.ecosystem.createFsrsCardAction)
+                            }
+                        }
+                        if (onCreateImageOcclusion != null) {
+                            OutlinedButton(onClick = onCreateImageOcclusion) {
+                                Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.learning.ecosystem.openImageOcclusionBtn)
                             }
                         }
                     }

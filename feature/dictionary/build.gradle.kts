@@ -39,6 +39,7 @@ dependencies {
     implementation(project(":core:document"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:dictionary"))
+    implementation(project(":core:learning"))
     implementation(project(":core:database"))
     implementation(project(":core:ai:domain"))
     implementation(platform(libs.compose.bom))

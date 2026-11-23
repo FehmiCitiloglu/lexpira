@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -32,12 +33,15 @@ import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -80,10 +84,12 @@ import com.lexpira.core.common.audio.SpeechOutcome
 import com.lexpira.core.learning.domain.DeckSummary
 import com.lexpira.core.learning.domain.LearningDeck
 import com.lexpira.core.learning.domain.LearningNote
+import com.lexpira.core.learning.domain.LearningNoteKind
 import com.lexpira.core.learning.domain.LearningStatusFilter
 import com.lexpira.core.learning.domain.PracticeMode
 import com.lexpira.core.learning.scheduler.LearningState
 import com.lexpira.core.learning.scheduler.RecallGrade
+import com.lexpira.core.learning.scheduler.SchedulerPreset
 import com.lexpira.feature.learning.LearningFormatters
 import com.lexpira.feature.learning.PracticeSessionUiState
 import com.lexpira.feature.learning.StudioTab
@@ -99,6 +105,8 @@ fun VocabularyStudioScreen(
     onOpenSettingsAndExport: () -> Unit,
     onOpenDictionaryPacks: () -> Unit,
     onOpenSource: (documentId: String, pageIndex: Int, captureId: String) -> Unit,
+    onCreateManualCard: () -> Unit = {},
+    onOpenOptimizer: () -> Unit = {},
     viewModel: VocabularyStudioViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -172,6 +180,18 @@ fun VocabularyStudioScreen(
         onFilterTag = viewModel::setTagFilter,
         onToggleArchiveDeck = viewModel::toggleArchiveDeck,
         onCreateDeckWithDomain = { title, desc, domain -> viewModel.createDeck(title, desc, domain) },
+        onCreateManualCard = onCreateManualCard,
+        onOpenOptimizer = onOpenOptimizer,
+        onAssignPresetToDeck = viewModel::assignPresetToDeck,
+        onSyncIncrementalReading = viewModel::syncIncrementalReading,
+        onAddIncrementalPassage = viewModel::addIncrementalPassage,
+        onReviewIncrementalItem = viewModel::reviewIncrementalItem,
+        onUpdateIncrementalPriority = viewModel::updateIncrementalPriority,
+        onExtractIncrementalSubQuote = viewModel::extractIncrementalSubQuote,
+        onConvertIncrementalToCard = viewModel::convertIncrementalToCard,
+        onMarkIncrementalDone = viewModel::markIncrementalDone,
+        onReopenIncrementalItem = viewModel::reopenIncrementalItem,
+        onDeleteIncrementalItem = viewModel::deleteIncrementalItem,
     )
 }
 
@@ -214,6 +234,25 @@ fun VocabularyStudioContent(
     onFilterTag: (String?) -> Unit = {},
     onToggleArchiveDeck: (LearningDeck) -> Unit = {},
     onCreateDeckWithDomain: ((title: String, description: String, domain: AcademicDomain?) -> Unit)? = null,
+    onCreateManualCard: () -> Unit = {},
+    onOpenOptimizer: () -> Unit = {},
+    onAssignPresetToDeck: (deckId: String, presetId: String, replayHistory: Boolean) -> Unit = { _, _, _ -> },
+    onSyncIncrementalReading: () -> Unit = {},
+    onAddIncrementalPassage: (title: String, excerpt: String, priority: Int) -> Unit = { _, _, _ -> },
+    onReviewIncrementalItem: (itemId: String, grade: RecallGrade) -> Unit = { _, _ -> },
+    onUpdateIncrementalPriority: (itemId: String, priority: Int) -> Unit = { _, _ -> },
+    onExtractIncrementalSubQuote: (parentId: String, subQuote: String, markParentExtracted: Boolean) -> Unit = { _, _, _ -> },
+    onConvertIncrementalToCard: (
+        itemId: String,
+        front: String,
+        back: String,
+        kind: LearningNoteKind,
+        deckId: String?,
+        markDone: Boolean,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onMarkIncrementalDone: (String) -> Unit = {},
+    onReopenIncrementalItem: (String) -> Unit = {},
+    onDeleteIncrementalItem: (String) -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val st = strings.learning.studio
@@ -229,6 +268,7 @@ fun VocabularyStudioContent(
         Triple(StudioTab.TODAY, st.tabToday, Icons.Default.Today),
         Triple(StudioTab.MY_VOCABULARY, st.tabMyVocabulary, Icons.AutoMirrored.Filled.LibraryBooks),
         Triple(StudioTab.DECKS, st.tabDecks, Icons.Default.Folder),
+        Triple(StudioTab.INCREMENTAL_READING, strings.learning.ecosystem.tabIncrementalReading, Icons.Default.AutoStories),
         Triple(StudioTab.PRACTICE, st.tabPractice, Icons.Default.Quiz),
         Triple(StudioTab.INSIGHTS, st.tabInsights, Icons.Default.Analytics),
     )
@@ -238,6 +278,15 @@ fun VocabularyStudioContent(
 
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
+            floatingActionButton = {
+                if (state.selectedTab in setOf(StudioTab.TODAY, StudioTab.MY_VOCABULARY, StudioTab.DECKS)) {
+                    ExtendedFloatingActionButton(
+                        onClick = onCreateManualCard,
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text(strings.learning.ecosystem.newCardFabLabel) },
+                    )
+                }
+            },
             topBar = {
                 TopAppBar(
                     title = { Text(st.studioTitle) },
@@ -321,6 +370,7 @@ fun VocabularyStudioContent(
                         )
                         StudioTab.DECKS -> DecksTab(
                             summaries = state.deckSummaries,
+                            presets = state.presets,
                             onReviewDeck = { deckId -> onStartReview(deckId, false) },
                             onCreateDeck = { title, desc, domain ->
                                 if (onCreateDeckWithDomain != null) {
@@ -332,6 +382,22 @@ fun VocabularyStudioContent(
                             onRenameDeck = onRenameDeck,
                             onToggleArchiveDeck = onToggleArchiveDeck,
                             onDeleteDeck = onDeleteDeck,
+                            onAssignPreset = onAssignPresetToDeck,
+                        )
+                        StudioTab.INCREMENTAL_READING -> IncrementalReadingTab(
+                            items = state.incrementalReadingItems,
+                            decks = state.decks,
+                            nowMillis = state.nowMillis,
+                            onSyncResearchNotes = onSyncIncrementalReading,
+                            onAddPassage = onAddIncrementalPassage,
+                            onReviewItem = onReviewIncrementalItem,
+                            onUpdatePriority = onUpdateIncrementalPriority,
+                            onExtractSubQuote = onExtractIncrementalSubQuote,
+                            onConvertToCard = onConvertIncrementalToCard,
+                            onMarkDone = onMarkIncrementalDone,
+                            onReopen = onReopenIncrementalItem,
+                            onDelete = onDeleteIncrementalItem,
+                            onOpenSource = onOpenSource,
                         )
                         StudioTab.PRACTICE -> PracticeTab(
                             practice = state.practice,
@@ -346,7 +412,10 @@ fun VocabularyStudioContent(
                             onExit = onPracticeExit,
                             onSpeak = onSpeak,
                         )
-                        StudioTab.INSIGHTS -> InsightsTab(state = state)
+                        StudioTab.INSIGHTS -> InsightsTab(
+                            state = state,
+                            onOpenOptimizer = onOpenOptimizer,
+                        )
                     }
                 }
             }
@@ -549,8 +618,8 @@ private fun MyVocabularyTab(
     val domainOptions = remember(state.notes) {
         state.notes.mapNotNull { it.academicDomain }.distinct().sortedBy { it.ordinal }
     }
-    val tagOptions = remember(state.notes) {
-        state.notes.flatMap { it.tags }.distinct().sorted()
+    val tagOptions = remember(state.notes, state.unifiedTags) {
+        (state.unifiedTags + state.notes.flatMap { it.tags }).distinct().sorted()
     }
     val hasActiveFilter = state.filterDeckId != null ||
         state.filterDocumentId != null ||
@@ -859,14 +928,18 @@ private fun MyVocabularyTab(
 @Composable
 private fun DecksTab(
     summaries: List<DeckSummary>,
+    presets: List<SchedulerPreset>,
     onReviewDeck: (String) -> Unit,
     onCreateDeck: (String, String, AcademicDomain?) -> Unit,
     onRenameDeck: (LearningDeck, String) -> Unit,
     onToggleArchiveDeck: (LearningDeck) -> Unit,
     onDeleteDeck: (String) -> Unit,
+    onAssignPreset: (deckId: String, presetId: String, replayHistory: Boolean) -> Unit,
 ) {
     val strings = LocalAppStrings.current
     val st = strings.learning.studio
+    val eco = strings.learning.ecosystem
+    val presetNameById = remember(presets) { presets.associate { it.id to it.name } }
     var showCreate by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf("") }
     var newDesc by remember { mutableStateOf("") }
@@ -874,6 +947,9 @@ private fun DecksTab(
     var renaming by remember { mutableStateOf<LearningDeck?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<LearningDeck?>(null) }
+    var assigningPresetDeck by remember { mutableStateOf<LearningDeck?>(null) }
+    var chosenPresetId by remember { mutableStateOf<String?>(null) }
+    var replayHistory by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -928,9 +1004,30 @@ private fun DecksTab(
                         if (summary.deck.archived) {
                             AssistChip(onClick = {}, label = { Text(st.deckArchivedChip) })
                         }
+                        presetNameById[summary.deck.schedulerPresetId]?.let { presetLabel ->
+                            AssistChip(
+                                onClick = {
+                                    assigningPresetDeck = summary.deck
+                                    chosenPresetId = summary.deck.schedulerPresetId
+                                    replayHistory = false
+                                },
+                                label = { Text(eco.presetBadge(presetLabel)) },
+                            )
+                        }
                     }
-                    if (!summary.deck.isDefault) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (presets.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    assigningPresetDeck = summary.deck
+                                    chosenPresetId = summary.deck.schedulerPresetId
+                                    replayHistory = false
+                                },
+                            ) {
+                                Text(eco.assignPresetBtn)
+                            }
+                        }
+                        if (!summary.deck.isDefault) {
                             TextButton(onClick = { renaming = summary.deck; renameText = summary.deck.title }) {
                                 Text(st.renameDeckBtn)
                             }
@@ -1009,6 +1106,40 @@ private fun DecksTab(
                 TextButton(onClick = { onDeleteDeck(deck.id); deleting = null }) { Text(st.deleteDeckConfirmBtn) }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(strings.common.cancel) } },
+        )
+    }
+
+    assigningPresetDeck?.let { deck ->
+        AlertDialog(
+            onDismissRequest = { assigningPresetDeck = null },
+            title = { Text(eco.assignPresetDialogTitle(deck.title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = chosenPresetId == preset.id,
+                            onClick = { chosenPresetId = preset.id },
+                            label = { Text(preset.name) },
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = replayHistory, onCheckedChange = { replayHistory = it })
+                        Text(eco.replayHistoryCheckbox, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = chosenPresetId != null,
+                    onClick = {
+                        chosenPresetId?.let { pid -> onAssignPreset(deck.id, pid, replayHistory) }
+                        assigningPresetDeck = null
+                    },
+                ) { Text(strings.common.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { assigningPresetDeck = null }) { Text(strings.common.cancel) }
+            },
         )
     }
 }
@@ -1214,7 +1345,10 @@ private fun PracticeTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun InsightsTab(state: VocabularyStudioUiState) {
+private fun InsightsTab(
+    state: VocabularyStudioUiState,
+    onOpenOptimizer: () -> Unit = {},
+) {
     val strings = LocalAppStrings.current
     val st = strings.learning.studio
     val snap = state.analytics
@@ -1229,7 +1363,18 @@ private fun InsightsTab(state: VocabularyStudioUiState) {
         }
 
         item {
-            Text(st.insightsTitle, style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(st.insightsTitle, style = MaterialTheme.typography.headlineSmall)
+                FilledTonalButton(onClick = onOpenOptimizer) {
+                    Icon(Icons.Default.Tune, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.learning.ecosystem.openOptimizerBtn)
+                }
+            }
             Text(
                 text = st.insightsDisclaimer,
                 style = MaterialTheme.typography.bodySmall,

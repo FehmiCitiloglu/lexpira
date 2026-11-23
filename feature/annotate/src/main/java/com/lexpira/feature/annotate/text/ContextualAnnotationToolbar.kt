@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Translate
@@ -131,6 +132,7 @@ fun ContextualAnnotationToolbar(
     onPeekReference: (() -> Unit)? = null,
     onAddToSideNote: (() -> Unit)? = null,
     onSendToMatrix: (() -> Unit)? = null,
+    onCreateStudyCard: (() -> Unit)? = null,
 ) {
     var moreOpen by remember { mutableStateOf(false) }
     var customPaletteOpen by remember { mutableStateOf(false) }
@@ -325,6 +327,19 @@ fun ContextualAnnotationToolbar(
                         },
                     )
                 }
+                if (onCreateStudyCard != null) {
+                    AssistChip(
+                        onClick = onCreateStudyCard,
+                        label = { Text(strings.learning.ecosystem.createFsrsCardAction, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.School,
+                                contentDescription = strings.learning.ecosystem.createFsrsCardAction,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
                 if (selectedText.isNotBlank()) {
                     TextButton(
                         onClick = {
@@ -461,6 +476,13 @@ fun ContextualAnnotationToolbar(
                                     text = { Text(strings.annotate.sendToMatrix) },
                                     leadingIcon = { Icon(Icons.Default.TableChart, contentDescription = null) },
                                     onClick = { moreOpen = false; onSendToMatrix() },
+                                )
+                            }
+                            if (onCreateStudyCard != null) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.learning.ecosystem.createFsrsCardAction) },
+                                    leadingIcon = { Icon(Icons.Default.School, contentDescription = null) },
+                                    onClick = { moreOpen = false; onCreateStudyCard() },
                                 )
                             }
                         }

@@ -13,8 +13,11 @@ import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.document.DocumentId
 import com.lexpira.core.document.DocumentRepository
 import com.lexpira.core.document.DocumentSource
-import com.lexpira.core.ink.BuiltInBrushPresets
 import com.lexpira.core.ink.BrushSpec
+import com.lexpira.core.ink.BuiltInBrushPresets
+import com.lexpira.core.ink.EraserMode
+import com.lexpira.core.ink.InMemoryInkStrokeStore
+import com.lexpira.core.ink.InkClipboard
 import com.lexpira.core.ink.InkCommand
 import com.lexpira.core.ink.InkHistoryManager
 import com.lexpira.core.ink.InkPagePoint
@@ -22,11 +25,14 @@ import com.lexpira.core.ink.InkRepository
 import com.lexpira.core.ink.InkSelectionController
 import com.lexpira.core.ink.InkStroke
 import com.lexpira.core.ink.InkStrokeStore
-import com.lexpira.core.ink.InkStrokeStyle
 import com.lexpira.core.ink.InkToolStateMachine
-import com.lexpira.core.ink.InMemoryInkStrokeStore
 import com.lexpira.core.ink.LassoRegion
+import com.lexpira.core.ink.PartialEraseResult
 import com.lexpira.core.pdf.AnnotationExportService
+import com.lexpira.core.pdf.TextMarkPdfExportService
+import com.lexpira.core.pdf.UnifiedExportOptions
+import com.lexpira.core.pdf.UnifiedExportReport
+import com.lexpira.core.pdf.UnifiedPdfExportService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +47,8 @@ import javax.inject.Inject
 
 /**
  * Annotation session for one document: tool/brush state, stroke store + command
- * history (undo/redo), lasso selection operations and export. Persistence is
+ * history (undo/redo), partial & whole-stroke erasure, lasso selection transforms
+ * (move/resize/rotate/cut/copy/paste), and unified PDF export. Persistence is
  * synchronized per affected stroke after each command — batched, never per event.
  */
 @HiltViewModel
@@ -53,6 +60,8 @@ class AnnotationViewModel @Inject constructor(
     private val exportService: AnnotationExportService,
     private val timeProvider: TimeProvider,
     private val preferencesSource: UserPreferenceSource,
+    private val inkClipboard: InkClipboard,
+    private val unifiedExportService: UnifiedPdfExportService,
 ) : ViewModel() {
 
     constructor(
@@ -70,6 +79,10 @@ class AnnotationViewModel @Inject constructor(
         exportService = exportService,
         timeProvider = timeProvider,
         preferencesSource = DefaultEnglishPreferenceSource,
+        inkClipboard = InkClipboard(),
+        unifiedExportService = UnifiedPdfExportService(
+            context = exportService.appContext,
+        ),
     )
 
     val documentId: String = checkNotNull(savedStateHandle["documentId"]) {
@@ -90,12 +103,24 @@ class AnnotationViewModel @Inject constructor(
         val toolSpecsById: Map<String, BrushSpec> = BuiltInBrushPresets.ALL.associateBy { it.presetId },
         val favoritePresets: List<BrushSpec> = emptyList(),
         val recentColors: List<Int> = emptyList(),
+        val holdToSnapEnabled: Boolean = true,
+        val straightHighlighterEnabled: Boolean = false,
+        val eraserMode: EraserMode = EraserMode.WHOLE_STROKE,
+        val eraserHighlighterOnly: Boolean = false,
+        val eraserDiameterDp: Float = 24f,
+        val clipboardCount: Int = 0,
+        val previousBrushSpec: BrushSpec? = null,
     )
 
     sealed interface ExportState {
         data object Idle : ExportState
         data object Running : ExportState
-        data class Done(val strokeCount: Int, val mode: String, val uri: Uri) : ExportState
+        data class Done(
+            val strokeCount: Int,
+            val mode: String,
+            val uri: Uri,
+            val unifiedReport: UnifiedExportReport? = null,
+        ) : ExportState
         data class Failed(val message: String) : ExportState
     }
 
@@ -105,7 +130,7 @@ class AnnotationViewModel @Inject constructor(
     private var hasBackfilled = false
     private val touchedIds = HashSet<String>()
 
-    private val _uiState = MutableStateFlow(UiState())
+    private val _uiState = MutableStateFlow(UiState(clipboardCount = inkClipboard.count))
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     init {
@@ -131,6 +156,20 @@ class AnnotationViewModel @Inject constructor(
                 _uiState.update { it.copy(favoritePresets = presets) }
             }
         }
+        viewModelScope.launch {
+            preferencesSource.preferences.collect { prefs ->
+                _uiState.update { state ->
+                    state.copy(
+                        holdToSnapEnabled = prefs.holdToSnapEnabled,
+                        straightHighlighterEnabled = prefs.straightHighlighterEnabled,
+                        eraserMode = if (prefs.eraserPartialMode) EraserMode.PARTIAL else EraserMode.WHOLE_STROKE,
+                        eraserHighlighterOnly = prefs.eraserHighlighterOnly,
+                        eraserDiameterDp = prefs.eraserDiameterDp.coerceIn(8f, 48f),
+                        clipboardCount = inkClipboard.count,
+                    )
+                }
+            }
+        }
     }
 
     // ---- tools -----------------------------------------------------------------
@@ -142,19 +181,39 @@ class AnnotationViewModel @Inject constructor(
                 mode = mode,
                 selection = if (keepSelection) state.selection else emptySet(),
                 lassoRegion = if (keepSelection) state.lassoRegion else null,
+                clipboardCount = inkClipboard.count,
             )
         }
     }
 
     fun setBrush(spec: BrushSpec) {
-        updateActiveBrush(spec)
+        val current = _uiState.value.brushSpec
+        val recordPrevious = current.presetId != spec.presetId
+        updateActiveBrush(spec, previousBrushOverride = if (recordPrevious) current else null)
     }
 
     fun selectBuiltInTool(presetId: String) {
         val target = _uiState.value.toolSpecsById[presetId]
             ?: BuiltInBrushPresets.byId(presetId)
             ?: return
-        updateActiveBrush(target)
+        setBrush(target)
+    }
+
+    /** Switches between the current brush and the previously used brush (S Pen side button action). */
+    fun toggleLastBrush() {
+        val state = _uiState.value
+        val previous = state.previousBrushSpec ?: run {
+            if (state.brushSpec.presetId == BuiltInBrushPresets.HIGHLIGHTER.presetId) {
+                state.toolSpecsById[BuiltInBrushPresets.BALLPOINT.presetId] ?: BuiltInBrushPresets.BALLPOINT
+            } else {
+                state.toolSpecsById[BuiltInBrushPresets.HIGHLIGHTER.presetId] ?: BuiltInBrushPresets.HIGHLIGHTER
+            }
+        }
+        val latestPrev = state.toolSpecsById[previous.presetId] ?: previous
+        setBrush(latestPrev)
+        if (state.mode != InkToolStateMachine.InkMode.WRITE) {
+            setMode(InkToolStateMachine.InkMode.WRITE)
+        }
     }
 
     fun setThickness(points: Float) {
@@ -183,6 +242,52 @@ class AnnotationViewModel @Inject constructor(
         updateActiveBrush(current.copy(tiltSensitivity = sensitivity.coerceIn(0f, 1.0f)))
     }
 
+    fun setSlantDegrees(degrees: Float) {
+        val current = _uiState.value.brushSpec
+        updateActiveBrush(current.copy(slantDegrees = degrees.coerceIn(-90f, 90f)))
+    }
+
+    fun setPinch(pinch: Float) {
+        val current = _uiState.value.brushSpec
+        updateActiveBrush(current.copy(pinch = pinch.coerceIn(0f, 1f)))
+    }
+
+    fun setTipScaleX(scaleX: Float) {
+        val current = _uiState.value.brushSpec
+        updateActiveBrush(current.copy(tipScaleX = scaleX.coerceIn(0.15f, 2.5f)))
+    }
+
+    fun setTipScaleY(scaleY: Float) {
+        val current = _uiState.value.brushSpec
+        updateActiveBrush(current.copy(tipScaleY = scaleY.coerceIn(0.15f, 2.5f)))
+    }
+
+    fun setHoldToSnapEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(holdToSnapEnabled = enabled) }
+        viewModelScope.launch { preferencesSource.setHoldToSnapEnabled(enabled) }
+    }
+
+    fun setStraightHighlighterEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(straightHighlighterEnabled = enabled) }
+        viewModelScope.launch { preferencesSource.setStraightHighlighterEnabled(enabled) }
+    }
+
+    fun setEraserMode(mode: EraserMode) {
+        _uiState.update { it.copy(eraserMode = mode) }
+        viewModelScope.launch { preferencesSource.setEraserPartialMode(mode == EraserMode.PARTIAL) }
+    }
+
+    fun setEraserHighlighterOnly(highlighterOnly: Boolean) {
+        _uiState.update { it.copy(eraserHighlighterOnly = highlighterOnly) }
+        viewModelScope.launch { preferencesSource.setEraserHighlighterOnly(highlighterOnly) }
+    }
+
+    fun setEraserDiameterDp(diameterDp: Float) {
+        val clamped = diameterDp.coerceIn(8f, 48f)
+        _uiState.update { it.copy(eraserDiameterDp = clamped) }
+        viewModelScope.launch { preferencesSource.setEraserDiameterDp(clamped) }
+    }
+
     fun pinCurrentBrushAsFavorite(name: String? = null) {
         val spec = _uiState.value.brushSpec
         viewModelScope.launch {
@@ -206,6 +311,7 @@ class AnnotationViewModel @Inject constructor(
     private fun updateActiveBrush(
         spec: BrushSpec,
         recentColorsOverride: List<Int>? = null,
+        previousBrushOverride: BrushSpec? = null,
     ) {
         _uiState.update { state ->
             val updatedTools = if (BuiltInBrushPresets.byId(spec.presetId) != null) {
@@ -217,6 +323,7 @@ class AnnotationViewModel @Inject constructor(
                 brushSpec = spec,
                 toolSpecsById = updatedTools,
                 recentColors = recentColorsOverride ?: state.recentColors,
+                previousBrushSpec = previousBrushOverride ?: state.previousBrushSpec,
             )
         }
     }
@@ -252,6 +359,19 @@ class AnnotationViewModel @Inject constructor(
         execute(InkCommand.DeleteSelection(strokes))
     }
 
+    /**
+     * Commits a partial-eraser drag gesture as ONE atomic [InkCommand.Composite] so a single
+     * Undo restores every touched stroke to its exact pre-drag geometry.
+     */
+    fun onPartialEraseCommitted(removedOriginals: List<InkStroke>, addedFragments: List<InkStroke>) {
+        val persistedOriginals = removedOriginals.mapNotNull { store.stroke(it.id) ?: it }
+        val composite = PartialEraseResult(
+            removed = persistedOriginals,
+            added = addedFragments,
+        ).toCompositeCommand() ?: return
+        execute(composite)
+    }
+
     fun onLassoSelection(lassoPoints: List<InkPagePoint>, strokeIds: List<String>) {
         onLassoCompleted(
             region = LassoRegion.fromPoints(pageIndex = 0, points = lassoPoints),
@@ -264,6 +384,7 @@ class AnnotationViewModel @Inject constructor(
             it.copy(
                 selection = strokeIds.toSet(),
                 lassoRegion = region,
+                clipboardCount = inkClipboard.count,
             )
         }
     }
@@ -290,9 +411,80 @@ class AnnotationViewModel @Inject constructor(
             ?.let { execute(it) }
     }
 
+    fun rotateSelection(angleRadians: Float) {
+        val selection = selectedStrokes()
+        if (selection.isEmpty()) return
+        val union = selection.map { it.bounds }.reduce { acc, r -> acc.union(r) }
+        val centerX = (union.left + union.right) * 0.5f
+        val centerY = (union.top + union.bottom) * 0.5f
+        selectionController.rotateCommand(selection, angleRadians, centerX, centerY, timeProvider.nowMillis())
+            ?.let { execute(it) }
+    }
+
     fun deleteSelection() {
         selectionController.deleteCommand(selectedStrokes())?.let { execute(it) }
         clearSelection()
+    }
+
+    fun copySelection() {
+        val selection = selectedStrokes()
+        if (selection.isEmpty()) return
+        if (inkClipboard.copy(selection)) {
+            viewModelScope.launch {
+                val strings = preferencesSource.currentStrings()
+                _uiState.update {
+                    it.copy(
+                        clipboardCount = inkClipboard.count,
+                        message = strings.annotate.copiedSnackbar(selection.size),
+                    )
+                }
+            }
+        }
+    }
+
+    fun cutSelection() {
+        val selection = selectedStrokes()
+        if (selection.isEmpty()) return
+        val cmd = inkClipboard.cut(selection) ?: return
+        execute(cmd)
+        clearSelection()
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            _uiState.update {
+                it.copy(
+                    clipboardCount = inkClipboard.count,
+                    message = strings.annotate.cutSnackbar(selection.size),
+                )
+            }
+        }
+    }
+
+    fun pasteClipboard(targetPageIndex: Int, targetCenter: InkPagePoint? = null) {
+        if (!inkClipboard.hasContent) return
+        var nextZ = (store.allStrokes().maxOfOrNull { it.zOrder } ?: -1) + 1
+        val pasted = inkClipboard.paste(
+            targetDocumentId = documentId,
+            targetDocumentRevision = 0,
+            targetPageIndex = targetPageIndex,
+            updatedAt = timeProvider.nowMillis(),
+            nextZOrder = { nextZ++ },
+            newId = { UUID.randomUUID().toString() },
+            targetCenter = targetCenter,
+        )
+        if (pasted.isEmpty()) return
+        execute(InkCommand.DuplicateSelection(pasted))
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            _uiState.update { state ->
+                state.copy(
+                    mode = InkToolStateMachine.InkMode.LASSO,
+                    selection = pasted.mapTo(HashSet(pasted.size)) { it.id },
+                    lassoRegion = null,
+                    clipboardCount = inkClipboard.count,
+                    message = strings.annotate.pastedSnackbar(pasted.size),
+                )
+            }
+        }
     }
 
     fun duplicateSelection() {
@@ -301,7 +493,7 @@ class AnnotationViewModel @Inject constructor(
             dx = 12f,
             dy = 12f,
             updatedAt = timeProvider.nowMillis(),
-            newId = { java.util.UUID.randomUUID().toString() },
+            newId = { UUID.randomUUID().toString() },
         ) ?: return
         execute(cmd)
         _uiState.update { state ->
@@ -362,11 +554,68 @@ class AnnotationViewModel @Inject constructor(
                             strokeCount = result.value.strokeCount,
                             mode = result.value.mode.name,
                             uri = result.value.outputUri,
-                        )
+                        ),
                     )
                 }
                 is AppResult.Err -> _uiState.update {
                     it.copy(exportState = ExportState.Failed(result.error.toUserMessage(strings)))
+                }
+            }
+        }
+    }
+
+    fun exportUnified(
+        outputUri: Uri,
+        options: UnifiedExportOptions,
+        textMarks: List<TextMarkPdfExportService.TextMark>,
+    ) {
+        viewModelScope.launch {
+            val strings = preferencesSource.currentStrings()
+            _uiState.update { it.copy(exportState = ExportState.Running) }
+            val source = when (val resolved = documentRepository.resolveSource(DocumentId(documentId))) {
+                is AppResult.Ok -> resolved.value
+                is AppResult.Err -> {
+                    _uiState.update {
+                        it.copy(
+                            exportState = ExportState.Failed(strings.annotate.sourceDocumentUnavailable),
+                            message = strings.annotate.sourceDocumentUnavailable,
+                        )
+                    }
+                    return@launch
+                }
+            }
+            val sourceUri: Uri = when (source) {
+                is DocumentSource.ReferencedUri -> Uri.parse(source.uri)
+                is DocumentSource.LocalCopy -> Uri.parse("file://${source.absolutePath}")
+            }
+            val byPage = store.allStrokes().groupBy { it.pageIndex }
+            when (val result = unifiedExportService.export(sourceUri, outputUri, byPage, textMarks, options)) {
+                is AppResult.Ok -> {
+                    val r = result.value
+                    _uiState.update {
+                        it.copy(
+                            exportState = ExportState.Done(
+                                strokeCount = r.exportedStrokeCount,
+                                mode = r.inkMode.name,
+                                uri = r.outputUri,
+                                unifiedReport = r,
+                            ),
+                            message = strings.annotate.exportCompleteSummary(
+                                r.exportedPageCount,
+                                r.exportedStrokeCount,
+                                r.exportedTextMarkCount,
+                            ),
+                        )
+                    }
+                }
+                is AppResult.Err -> {
+                    val errMsg = result.error.toUserMessage(strings)
+                    _uiState.update {
+                        it.copy(
+                            exportState = ExportState.Failed(errMsg),
+                            message = errMsg,
+                        )
+                    }
                 }
             }
         }
@@ -413,6 +662,7 @@ class AnnotationViewModel @Inject constructor(
                 },
                 canUndo = history.canUndo,
                 canRedo = history.canRedo,
+                clipboardCount = inkClipboard.count,
                 revision = it.revision + 1L,
             )
         }

@@ -8,6 +8,7 @@ import android.util.AttributeSet
 import android.view.ActionMode
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
@@ -15,10 +16,13 @@ import androidx.pdf.PdfPoint
 import androidx.pdf.content.ExternalLink as AndroidxExternalLink
 import androidx.pdf.selection.model.TextSelection
 import androidx.pdf.view.PdfView
+import com.lexpira.core.common.preferences.ExtendedMarginPref
+import com.lexpira.core.common.preferences.ExtendedMarginSide
 import com.lexpira.core.common.preferences.ReaderLayoutMode
 import com.lexpira.core.document.MutablePageNavigationController
 import com.lexpira.core.document.PageRect
 import com.lexpira.core.document.ReadingAppearance
+import com.lexpira.core.ink.ExtendedMarginGeometry
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -73,10 +77,15 @@ class PdfReaderView @JvmOverloads constructor(
     private var lastFirstVisiblePage = -1
     private var lastVisiblePageCount = 0
     private var activeLayoutMode: ReaderLayoutMode = ReaderLayoutMode.SINGLE_CONTINUOUS
+    private var activeExtendedMargin: ExtendedMarginPref = ExtendedMarginPref()
+    private val cachedPageSizesPoints = HashMap<Int, Pair<Float, Float>>()
     private var gestureState: Int = PdfView.GESTURE_STATE_IDLE
     private var peekingOriginal: Boolean = false
     private var lastKnownPageWidthPoints: Float = 612f
     private var lastKnownPageHeightPoints: Float = 792f
+
+    /** Optional callback fired on DeX / desktop mouse right-click (`BUTTON_SECONDARY`). */
+    var onSecondaryClick: ((viewX: Float, viewY: Float) -> Unit)? = null
 
     /**
      * Suppresses AndroidX PdfView's native floating ActionMode ("Copy | Select all")
@@ -144,6 +153,15 @@ class PdfReaderView @JvmOverloads constructor(
             lastVisiblePageCount = visiblePageCount
             val activePage = dominantVisiblePage(pageBounds, pdfView.width, pdfView.height, firstVisiblePage)
             navigation?.onViewportPageChanged(activePage)
+            if (zoom > 0.01f) {
+                for (i in 0 until pageBounds.size()) {
+                    val p = pageBounds.keyAt(i)
+                    val b = pageBounds.valueAt(i)
+                    if (b != null && b.width() > 1f && b.height() > 1f) {
+                        cachedPageSizesPoints[p] = (b.width() / zoom) to (b.height() / zoom)
+                    }
+                }
+            }
             val bounds = pageBounds.get(activePage)
             if (bounds != null && zoom > 0.01f && bounds.width() > 1f && bounds.height() > 1f) {
                 lastKnownPageWidthPoints = bounds.width() / zoom
@@ -310,6 +328,7 @@ class PdfReaderView @JvmOverloads constructor(
         peekingOriginal = false
         lastFirstVisiblePage = -1
         lastVisiblePageCount = 0
+        cachedPageSizesPoints.clear()
         runCatching { pdfView.removeOnViewportChangedListener(viewportListener) }
         runCatching { pdfView.removeOnSelectionChangedListener(selectionListener) }
         navigation?.onGoToPage = null
@@ -330,6 +349,14 @@ class PdfReaderView @JvmOverloads constructor(
         isMultiTouchActive = ev.pointerCount > 1
 
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (
+                ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE &&
+                (ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0 &&
+                onSecondaryClick != null
+            ) {
+                onSecondaryClick?.invoke(ev.x, ev.y)
+                return true
+            }
             isDirectRangeDragging = false
             longPressDragAnchor = null
             movedBeyondSlop = false
@@ -413,7 +440,57 @@ class PdfReaderView @JvmOverloads constructor(
             }
         }
 
+        if (activeExtendedMargin.isEnabled && (ev.x < pdfView.left || ev.x > pdfView.right)) {
+            // Forward touches on the extended margin strip into pdfView so finger scrolling
+            // works seamlessly across both the page and its attached margin.
+            val clampedX = ev.x.coerceIn(pdfView.left.toFloat() + 1f, (pdfView.right - 1).coerceAtLeast(pdfView.left + 1).toFloat())
+            val offsetEv = MotionEvent.obtain(ev)
+            try {
+                offsetEv.offsetLocation(clampedX - ev.x - pdfView.left.toFloat(), -pdfView.top.toFloat())
+                return pdfView.dispatchTouchEvent(offsetEv)
+            } finally {
+                offsetEv.recycle()
+            }
+        }
+
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw && activeExtendedMargin.isEnabled) {
+            applyExtendedMarginLayout(w)
+        }
+    }
+
+    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
+        if (pointerIndex in 0 until event.pointerCount && event.getToolType(pointerIndex) == MotionEvent.TOOL_TYPE_MOUSE) {
+            return runCatching { PointerIcon.getSystemIcon(context, PointerIcon.TYPE_ARROW) }.getOrNull()
+        }
+        return super.onResolvePointerIcon(event, pointerIndex)
+    }
+
+    /** Applies or removes horizontal space reservation for the Extended Virtual Margin strip. */
+    fun setExtendedMargin(config: ExtendedMarginPref) {
+        if (activeExtendedMargin == config) return
+        activeExtendedMargin = config
+        applyExtendedMarginLayout(width)
+    }
+
+    private fun applyExtendedMarginLayout(containerWidthPx: Int) {
+        val lp = (pdfView.layoutParams as? LayoutParams) ?: LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        val reservePx = if (activeExtendedMargin.isEnabled && containerWidthPx > 0) {
+            (containerWidthPx * ExtendedMarginGeometry.viewportReserveFraction(activeExtendedMargin)).roundToInt()
+        } else {
+            0
+        }
+        val desiredLeft = if (activeExtendedMargin.side == ExtendedMarginSide.LEFT) reservePx else 0
+        val desiredRight = if (activeExtendedMargin.side == ExtendedMarginSide.RIGHT) reservePx else 0
+        if (lp.leftMargin != desiredLeft || lp.rightMargin != desiredRight) {
+            lp.leftMargin = desiredLeft
+            lp.rightMargin = desiredRight
+            pdfView.layoutParams = lp
+        }
     }
 
     /** AndroidX owns the viewport state format, including scroll and zoom. Keep it
@@ -627,6 +704,17 @@ class PdfReaderView @JvmOverloads constructor(
 
     fun hasVisiblePageWindow(): Boolean = pdfView.visiblePagesCount > 0 || lastVisiblePageCount > 0
 
+    fun visiblePageIndices(): List<Int> {
+        val count = if (pdfView.visiblePagesCount > 0) pdfView.visiblePagesCount else lastVisiblePageCount
+        val first = if (pdfView.visiblePagesCount > 0) pdfView.firstVisiblePage else lastFirstVisiblePage
+        if (count <= 0 || first < 0) return emptyList()
+        return (first until (first + count)).toList()
+    }
+
+    fun pageSizesSnapshot(): Map<Int, Pair<Float, Float>> = HashMap(cachedPageSizesPoints)
+
+    fun defaultPageSizePoints(): Pair<Float, Float> = lastKnownPageWidthPoints to lastKnownPageHeightPoints
+
     fun isPageVisible(pageIndex: Int): Boolean {
         if (pageIndex < 0) return false
         val count = pdfView.visiblePagesCount
@@ -639,10 +727,12 @@ class PdfReaderView @JvmOverloads constructor(
     }
 
     /** Viewport coordinates → PDF point (page + coordinates), or null off-content. */
-    fun viewToPdf(x: Float, y: Float): PdfPoint? = pdfView.viewToPdfPoint(x, y)
+    fun viewToPdf(x: Float, y: Float): PdfPoint? =
+        pdfView.viewToPdfPoint(x - pdfView.left, y - pdfView.top)
 
     /** PDF point → viewport coordinates. */
-    fun pdfToView(point: PdfPoint): PointF? = pdfView.pdfToViewPoint(point)
+    fun pdfToView(point: PdfPoint): PointF? =
+        pdfView.pdfToViewPoint(point)?.also { it.offset(pdfView.left.toFloat(), pdfView.top.toFloat()) }
 
     /** Current text selection, when the user selected text. */
     fun currentTextSelection(): TextSelection? = pdfView.currentSelection as? TextSelection

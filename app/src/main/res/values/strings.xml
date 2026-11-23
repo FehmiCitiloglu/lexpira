@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Tomevo</string>
+    <string name="spen_air_next_page">Next page</string>
+    <string name="spen_air_previous_page">Previous page</string>
 </resources>

@@ -351,4 +351,85 @@ object ClozeEngine {
         "tr" -> Locale.forLanguageTag("tr-TR")
         else -> Locale.ENGLISH
     }
+
+    // ---- Phase 6: Multi-Cloze Passage Engine (`{{c1::answer}}`, `{{c2::answer::hint}}`) ----
+
+    private val MULTI_CLOZE_REGEX = Regex("""\{\{c(\d+)::((?:(?!::|\}\}).)+)(?:::((?:(?!\}\}).)*))?\}\}""")
+
+    data class MultiClozeDeletion(
+        val index: Int,
+        val answer: String,
+        val hint: String?,
+        val range: IntRange,
+    )
+
+    data class RenderedMultiCloze(
+        val clozeIndex: Int,
+        val frontPrompt: String,
+        val backFullPassage: String,
+        val answers: List<String>,
+        val hints: List<String>,
+    )
+
+    /** Extracts all `{{cN::answer}}` / `{{cN::answer::hint}}` deletions in document order. */
+    fun parseMultiCloze(passage: String): List<MultiClozeDeletion> =
+        MULTI_CLOZE_REGEX.findAll(passage).mapNotNull { match ->
+            val idx = match.groupValues[1].toIntOrNull()?.takeIf { it >= 1 } ?: return@mapNotNull null
+            val answer = match.groupValues[2].trim()
+            if (answer.isEmpty()) return@mapNotNull null
+            val hint = match.groupValues.getOrNull(3)?.trim()?.takeIf { it.isNotEmpty() }
+            MultiClozeDeletion(
+                index = idx,
+                answer = answer,
+                hint = hint,
+                range = match.range,
+            )
+        }.toList()
+
+    /** Distinct 1-based cloze indices sorted ascending (each index yields one sibling FSRS card). */
+    fun distinctMultiClozeIndices(passage: String): List<Int> =
+        parseMultiCloze(passage).map { it.index }.distinct().sorted()
+
+    /**
+     * Renders front & back for [activeIndex] in a multi-cloze passage:
+     * - Deletions with `index == activeIndex` become `[hint]` or `[...]` on the front,
+     *   and are highlighted on the back.
+     * - Deletions with `index != activeIndex` are shown as plain answer text on both faces.
+     */
+    fun renderMultiCloze(passage: String, activeIndex: Int): RenderedMultiCloze {
+        val deletions = parseMultiCloze(passage)
+        val activeAnswers = mutableListOf<String>()
+        val activeHints = mutableListOf<String>()
+
+        val front = MULTI_CLOZE_REGEX.replace(passage) { match ->
+            val idx = match.groupValues[1].toIntOrNull()
+            val answer = match.groupValues[2].trim()
+            val hint = match.groupValues.getOrNull(3)?.trim()?.takeIf { it.isNotEmpty() }
+            if (idx == activeIndex) {
+                activeAnswers += answer
+                if (hint != null) activeHints += hint
+                if (hint != null) "[$hint]" else PLACEHOLDER
+            } else {
+                answer
+            }
+        }
+
+        val back = MULTI_CLOZE_REGEX.replace(passage) { match ->
+            val idx = match.groupValues[1].toIntOrNull()
+            val answer = match.groupValues[2].trim()
+            if (idx == activeIndex) "[$answer]" else answer
+        }
+
+        return RenderedMultiCloze(
+            clozeIndex = activeIndex,
+            frontPrompt = front,
+            backFullPassage = back,
+            answers = activeAnswers.ifEmpty { deletions.filter { it.index == activeIndex }.map { it.answer } },
+            hints = activeHints,
+        )
+    }
+
+    /** Strips all `{{cN::answer::hint}}` markup to recover plain readable passage text. */
+    fun stripMultiClozeMarkup(passage: String): String =
+        MULTI_CLOZE_REGEX.replace(passage) { match -> match.groupValues[2].trim() }
 }

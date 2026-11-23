@@ -22,6 +22,34 @@ import kotlinx.serialization.Serializable
  */
 
 @Serializable
+enum class LearningNoteKind {
+    VOCABULARY,
+    CONCEPT_QA,
+    PASSAGE_CLOZE,
+    FORMULA,
+    IMAGE_OCCLUSION,
+}
+
+/**
+ * Normalized rectangular occlusion mask `[0..1]` overlaid on a figure diagram for
+ * S Pen / touch Image Occlusion cards. Masks sharing the same non-blank [groupId]
+ * are tested together on a single FSRS-6 study card.
+ */
+@Serializable
+data class OcclusionRect(
+    val id: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val label: String = "",
+    val groupId: String? = null,
+) {
+    /** Grouping key: non-blank groupId when grouped, otherwise this mask's own id. */
+    val effectiveGroupKey: String get() = groupId?.trim()?.takeIf { it.isNotEmpty() } ?: id
+}
+
+@Serializable
 enum class CardType {
     WORD_RECOGNITION,
     REVERSE_TRANSLATION,
@@ -29,6 +57,11 @@ enum class CardType {
     LISTENING_RECOGNITION,
     MEANING_DISAMBIGUATION,
     SYNONYM_RECOGNITION,
+    CONCEPT_QA,
+    MULTI_CLOZE_PASSAGE,
+    FORMULA_RECALL,
+    IMAGE_OCCLUSION_ONE,
+    IMAGE_OCCLUSION_ALL,
 }
 
 @Serializable
@@ -100,9 +133,16 @@ data class LearningNote(
     val createdAt: Long,
     val updatedAt: Long,
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val noteKind: LearningNoteKind = LearningNoteKind.VOCABULARY,
+    val promptFront: String? = null,
+    val answerBack: String? = null,
+    val formulaLatex: String? = null,
+    val imageExcerptId: String? = null,
+    val occlusionMasks: List<OcclusionRect> = emptyList(),
+    val sourceAnnotationId: String? = null,
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
 
@@ -116,6 +156,10 @@ data class CardFrontConfig(
     val showContextHint: Boolean = true,
     val showIpa: Boolean = true,
     val ocrUncertain: Boolean = false,
+    /** Active 1-based cloze deletion index (`{{c1::...}}`, `{{c2::...}}`) for [CardType.MULTI_CLOZE_PASSAGE]. */
+    val clozeIndex: Int? = null,
+    /** Target mask id or groupId for [CardType.IMAGE_OCCLUSION_ONE] / [CardType.IMAGE_OCCLUSION_ALL]. */
+    val occlusionMaskGroupId: String? = null,
 )
 
 @Serializable
@@ -414,3 +458,27 @@ enum class LearningStatusFilter {
     REVIEW,
     SUSPENDED,
 }
+
+@Serializable
+enum class IncrementalReadingStatus {
+    ACTIVE,
+    EXTRACTED,
+    DONE,
+}
+
+@Serializable
+data class IncrementalReadingItem(
+    val id: String,
+    val documentId: String? = null,
+    val documentTitleSnapshot: String = "",
+    val annotationId: String? = null,
+    val pageIndex: Int = 0,
+    val excerptText: String,
+    val priority: Int = 50,
+    val stability: Double = 1.0,
+    val difficulty: Double = 5.0,
+    val dueAtMillis: Long,
+    val lastReviewedAtMillis: Long? = null,
+    val status: IncrementalReadingStatus = IncrementalReadingStatus.ACTIVE,
+    val createdAtMillis: Long,
+)

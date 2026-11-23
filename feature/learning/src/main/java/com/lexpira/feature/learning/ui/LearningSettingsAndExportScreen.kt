@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -71,6 +72,7 @@ import kotlin.math.roundToInt
 @Composable
 fun LearningSettingsAndExportScreen(
     onBack: () -> Unit,
+    onOpenOptimizer: () -> Unit = {},
     viewModel: VocabularyStudioViewModel = hiltViewModel(),
 ) {
     val strings = LocalAppStrings.current
@@ -121,11 +123,21 @@ fun LearningSettingsAndExportScreen(
         if (uri != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(pending.content.toByteArray(Charsets.UTF_8))
+                    out.write(pending.binaryContent ?: pending.content.toByteArray(Charsets.UTF_8))
                 }
             }
         }
         viewModel.clearLatestExport()
+    }
+
+    val importApkgLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull() ?: return@rememberLauncherForActivityResult
+        viewModel.importApkg(bytes)
     }
 
     val importCsvLauncher = rememberLauncherForActivityResult(
@@ -254,9 +266,15 @@ fun LearningSettingsAndExportScreen(
                         )
 
                         // Collapsible Advanced FSRS Settings
-                        TextButton(onClick = { showAdvancedFsrs = !showAdvancedFsrs }) {
-                            Icon(if (showAdvancedFsrs) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
-                            Text(if (showAdvancedFsrs) st.hideAdvancedFsrsBtn else st.showAdvancedFsrsBtn)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(onClick = onOpenOptimizer) {
+                                Icon(Icons.Default.Tune, contentDescription = null)
+                                Text(strings.learning.ecosystem.openOptimizerBtn, modifier = Modifier.padding(start = 6.dp))
+                            }
+                            TextButton(onClick = { showAdvancedFsrs = !showAdvancedFsrs }) {
+                                Icon(if (showAdvancedFsrs) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                                Text(if (showAdvancedFsrs) st.hideAdvancedFsrsBtn else st.showAdvancedFsrsBtn)
+                            }
                         }
 
                         if (showAdvancedFsrs && defaultPreset != null) {
@@ -532,15 +550,28 @@ fun LearningSettingsAndExportScreen(
                             OutlinedButton(onClick = { viewModel.exportData(ExportFormat.ANKI_TEXT_CLOZE) }) {
                                 Text(st.ankiClozeBtn)
                             }
+                            Button(onClick = { viewModel.exportData(ExportFormat.ANKI_APKG) }) {
+                                Icon(Icons.Default.Download, contentDescription = null)
+                                Text(strings.learning.ecosystem.ankiApkgExportBtn, modifier = Modifier.padding(start = 6.dp))
+                            }
                             Button(onClick = { viewModel.exportData(ExportFormat.JSON_BACKUP) }) {
                                 Icon(Icons.Default.Download, contentDescription = null)
                                 Text(st.fullJsonBackupBtn, modifier = Modifier.padding(start = 6.dp))
                             }
                         }
+                        Text(
+                            text = strings.learning.ecosystem.ankiApkgNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
 
                         HorizontalDivider()
                         Text(st.importRestoreHeading, style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { importApkgLauncher.launch(arrayOf("*/*")) }) {
+                                Icon(Icons.Default.Upload, contentDescription = null)
+                                Text(strings.learning.ecosystem.ankiApkgImportBtn, modifier = Modifier.padding(start = 6.dp))
+                            }
                             OutlinedButton(onClick = { importCsvLauncher.launch(arrayOf("text/*", "*/*")) }) {
                                 Icon(Icons.Default.Upload, contentDescription = null)
                                 Text(st.importCsvTsvBtn, modifier = Modifier.padding(start = 6.dp))

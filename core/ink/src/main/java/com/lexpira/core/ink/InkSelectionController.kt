@@ -61,6 +61,18 @@ class InkSelectionController {
         return InkCommand.TransformStrokes(selection, scale, dx, dy, updatedAt)
     }
 
+    /** Rotates the selection about `(originX, originY)` by [angleRadians]. */
+    fun rotateCommand(
+        selection: List<InkStroke>,
+        angleRadians: Float,
+        originX: Float,
+        originY: Float,
+        updatedAt: Long,
+    ): InkCommand.RotateStrokes? {
+        if (selection.isEmpty() || !angleRadians.isFinite() || kotlin.math.abs(angleRadians) < 1e-4f) return null
+        return InkCommand.RotateStrokes(selection, angleRadians, originX, originY, updatedAt)
+    }
+
     fun styleCommand(
         selection: List<InkStroke>,
         style: InkStrokeStyle,

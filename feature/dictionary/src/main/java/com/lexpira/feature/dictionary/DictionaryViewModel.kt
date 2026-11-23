@@ -13,10 +13,13 @@ import com.lexpira.core.dictionary.domain.*
 import com.lexpira.core.dictionary.language.WordLanguageHeuristic
 import com.lexpira.core.dictionary.repository.RoomVocabularyCaptureRepository
 import com.lexpira.core.dictionary.extraction.TextWindows
+import com.lexpira.core.learning.domain.LearningRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -60,17 +63,62 @@ data class DictionaryUiState(
     val preferTranslationView: Boolean = false,
     val autoTranslateNonce: Int = 0,
     val isPassageSelection: Boolean = false,
+    val createFsrsCardDirectly: Boolean = true,
+)
+
+private data class DictionaryLearningBridge(
+    val learningRepository: LearningRepository? = null,
 )
 
 @HiltViewModel
-class DictionaryViewModel @Inject constructor(
+class DictionaryViewModel private constructor(
     private val dictionary: DictionaryRepository,
     private val vocabulary: RoomVocabularyCaptureRepository,
     private val time: TimeProvider,
     private val languageTools: com.lexpira.core.dictionary.language.LanguageTools,
     private val languagePreferences: com.lexpira.core.dictionary.language.LanguagePreferences,
     private val preferencesSource: UserPreferenceSource,
+    private val learningBridge: DictionaryLearningBridge,
 ) : ViewModel() {
+
+    private val learningRepository: LearningRepository? get() = learningBridge.learningRepository
+
+    @Inject
+    constructor(
+        dictionary: DictionaryRepository,
+        vocabulary: RoomVocabularyCaptureRepository,
+        time: TimeProvider,
+        languageTools: com.lexpira.core.dictionary.language.LanguageTools,
+        languagePreferences: com.lexpira.core.dictionary.language.LanguagePreferences,
+        preferencesSource: UserPreferenceSource,
+        learningRepository: LearningRepository,
+    ) : this(
+        dictionary = dictionary,
+        vocabulary = vocabulary,
+        time = time,
+        languageTools = languageTools,
+        languagePreferences = languagePreferences,
+        preferencesSource = preferencesSource,
+        learningBridge = DictionaryLearningBridge(learningRepository),
+    )
+
+    constructor(
+        dictionary: DictionaryRepository,
+        vocabulary: RoomVocabularyCaptureRepository,
+        time: TimeProvider,
+        languageTools: com.lexpira.core.dictionary.language.LanguageTools,
+        languagePreferences: com.lexpira.core.dictionary.language.LanguagePreferences,
+        preferencesSource: UserPreferenceSource,
+    ) : this(
+        dictionary = dictionary,
+        vocabulary = vocabulary,
+        time = time,
+        languageTools = languageTools,
+        languagePreferences = languagePreferences,
+        preferencesSource = preferencesSource,
+        learningBridge = DictionaryLearningBridge(null),
+    )
+
     constructor(
         dictionary: DictionaryRepository,
         vocabulary: RoomVocabularyCaptureRepository,
@@ -84,12 +132,31 @@ class DictionaryViewModel @Inject constructor(
         languageTools = languageTools,
         languagePreferences = languagePreferences,
         preferencesSource = DefaultEnglishPreferenceSource,
+        learningBridge = DictionaryLearningBridge(null),
     )
     private val _state = MutableStateFlow(DictionaryUiState())
     val state = _state.asStateFlow()
     private var lookupJob: Job? = null
     // A generation token prevents late lookup/save completions from replacing a newer word.
     private var generation = 0L
+
+    init {
+        viewModelScope.launch {
+            preferencesSource.preferences
+                .map { it.directFsrsCardOnWordSave }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    _state.update { it.copy(createFsrsCardDirectly = enabled) }
+                }
+        }
+    }
+
+    fun setCreateFsrsCardDirectly(enabled: Boolean) {
+        _state.update { it.copy(createFsrsCardDirectly = enabled) }
+        viewModelScope.launch {
+            preferencesSource.setDirectFsrsCardOnWordSave(enabled)
+        }
+    }
 
     fun lookup(request: DictionaryRequest, language: String? = null) {
         startLookupOrTranslation(request = request, language = language, preferTranslation = false)
@@ -120,6 +187,7 @@ class DictionaryViewModel @Inject constructor(
             preferTranslationView = preferTranslation,
             autoTranslateNonce = nextNonce,
             isPassageSelection = isPassage,
+            createFsrsCardDirectly = _state.value.createFsrsCardDirectly,
         )
         lookupJob = viewModelScope.launch {
             val detectSample = when {
@@ -249,6 +317,9 @@ class DictionaryViewModel @Inject constructor(
                 savedAt = time.nowMillis(),
             )
             val result = vocabulary.saveWithAnchor(capture, request.anchor)
+            if (result is AppResult.Ok && snapshot.createFsrsCardDirectly) {
+                runCatching { learningRepository?.convertCaptureToNoteAndCards(result.value) }
+            }
             val strings = preferencesSource.currentStrings()
             if (token == generation) _state.update { it.copy(saving = false, saved = result is AppResult.Ok,
                 message = if (result is AppResult.Ok) strings.dictionary.interpretationSaved else strings.dictionary.couldNotSaveRetry) }
@@ -257,7 +328,10 @@ class DictionaryViewModel @Inject constructor(
     fun dismiss() {
         ++generation
         lookupJob?.cancel()
-        _state.value = DictionaryUiState(language = _state.value.language)
+        _state.value = DictionaryUiState(
+            language = _state.value.language,
+            createFsrsCardDirectly = _state.value.createFsrsCardDirectly,
+        )
     }
 
     fun saveCustom(
@@ -301,6 +375,9 @@ class DictionaryViewModel @Inject constructor(
                 savedAt = now,
             )
             val result = vocabulary.saveWithAnchor(capture, request.anchor)
+            if (result is AppResult.Ok && snapshot.createFsrsCardDirectly) {
+                runCatching { learningRepository?.convertCaptureToNoteAndCards(result.value) }
+            }
             if (token != generation) return@launch
             val strings = preferencesSource.currentStrings()
             _state.update {
@@ -342,6 +419,9 @@ class DictionaryViewModel @Inject constructor(
                 partOfSpeech = sense.partOfSpeech,
             )
             val result = vocabulary.saveWithAnchor(capture, request.anchor)
+            if (result is AppResult.Ok && snapshot.createFsrsCardDirectly) {
+                runCatching { learningRepository?.convertCaptureToNoteAndCards(result.value) }
+            }
             if (token != generation) return@launch
             val strings = preferencesSource.currentStrings()
             _state.update {

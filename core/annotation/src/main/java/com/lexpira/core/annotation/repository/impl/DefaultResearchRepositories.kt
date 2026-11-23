@@ -21,6 +21,7 @@ import com.lexpira.core.common.AppResult
 import com.lexpira.core.database.dao.AnnotationDao
 import com.lexpira.core.database.dao.CategoryDao
 import com.lexpira.core.database.dao.CollectionDao
+import com.lexpira.core.database.dao.LearningNoteDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.entity.AnnotationRelationEntity
@@ -107,6 +108,7 @@ class DefaultCollectionRepository(
 class DefaultResearchLinkRepository(
     private val relationDao: RelationDao,
     private val annotationDao: AnnotationDao,
+    private val learningNoteDao: LearningNoteDao? = null,
 ) : ResearchLinkRepository {
 
     override suspend fun link(
@@ -125,6 +127,12 @@ class DefaultResearchLinkRepository(
         }
         if (toType == RefType.ANNOTATION && annotationDao.byId(toId) == null) {
             return AppResult.Err(AppError.NotFound("Target annotation not found"))
+        }
+        if (fromType == RefType.LEARNING_NOTE && learningNoteDao != null && learningNoteDao.byId(fromId) == null) {
+            return AppResult.Err(AppError.NotFound("Source learning note not found"))
+        }
+        if (toType == RefType.LEARNING_NOTE && learningNoteDao != null && learningNoteDao.byId(toId) == null) {
+            return AppResult.Err(AppError.NotFound("Target learning note not found"))
         }
         // Duplicate edge: return the existing relation (idempotent).
         relationDao.relationsFor(fromType.name, fromId)
@@ -189,8 +197,9 @@ class DefaultResearchLinkRepository(
         relationDao.relationsFor(refType.name, refId).map { toDomain(it) }.filter { relation ->
             val endpoints = listOf(relation.fromType to relation.fromId, relation.toType to relation.toId)
             endpoints.any { (type, id) ->
-                type == RefType.ANNOTATION &&
-                    (annotationDao.byId(id) == null || annotationDao.byId(id)?.deletedAt != null)
+                (type == RefType.ANNOTATION &&
+                    (annotationDao.byId(id) == null || annotationDao.byId(id)?.deletedAt != null)) ||
+                    (type == RefType.LEARNING_NOTE && learningNoteDao != null && learningNoteDao.byId(id) == null)
             }
         }
 

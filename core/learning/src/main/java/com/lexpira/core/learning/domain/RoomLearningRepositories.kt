@@ -1,9 +1,12 @@
 package com.lexpira.core.learning.domain
 
 import androidx.room.withTransaction
+import com.lexpira.core.annotation.repository.TagNormalizer
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import com.lexpira.core.database.LexpiraDatabase
+import com.lexpira.core.database.entity.LearningNoteTagEntity
+import com.lexpira.core.database.entity.TagEntity
 import com.lexpira.core.dictionary.domain.LexicalProvenance
 import com.lexpira.core.dictionary.domain.PartOfSpeech
 import com.lexpira.core.dictionary.domain.VocabularyCapture
@@ -45,17 +48,55 @@ class RoomLearningNoteRepository @Inject constructor(
     private val clock: StudyDayClock,
 ) : LearningNoteRepository {
 
-    override fun observeAll(): Flow<List<LearningNote>> =
-        db.learningNoteDao().observeAll().map { rows -> rows.map(LearningEntityMappers::toDomain) }
+    override fun observeAll(): Flow<List<LearningNote>> = combine(
+        db.learningNoteDao().observeAll(),
+        db.learningNoteTagDao().observeAllMappings(),
+        db.tagDao().observeAll(),
+    ) { rows, mappings, allTags ->
+        val tagNameById = allTags.associate { it.tagId to it.normalizedName }
+        val tagsByNoteId = mappings.groupBy({ it.noteId }) { tagNameById[it.tagId] }
+            .mapValues { (_, list) -> list.filterNotNull().distinct().sorted() }
+        val useFallbackJson = mappings.isEmpty() && allTags.isEmpty()
+        rows.map { row ->
+            val joinedTags = tagsByNoteId[row.noteId]
+            if (joinedTags != null) {
+                LearningEntityMappers.toDomain(row, unifiedTagNames = joinedTags)
+            } else if (useFallbackJson) {
+                LearningEntityMappers.toDomain(row)
+            } else {
+                LearningEntityMappers.toDomain(row, unifiedTagNames = emptyList())
+            }
+        }
+    }
 
-    override suspend fun all(): List<LearningNote> =
-        db.learningNoteDao().all().map(LearningEntityMappers::toDomain)
+    override suspend fun all(): List<LearningNote> {
+        val rows = db.learningNoteDao().all()
+        val tagNameById = db.tagDao().all().associate { it.tagId to it.normalizedName }
+        val tagsByNoteId = db.learningNoteTagDao().allMappings()
+            .groupBy({ it.noteId }) { tagNameById[it.tagId] }
+            .mapValues { (_, list) -> list.filterNotNull().distinct().sorted() }
+        return rows.map { row ->
+            val joined = tagsByNoteId[row.noteId]
+            if (joined != null) {
+                LearningEntityMappers.toDomain(row, unifiedTagNames = joined)
+            } else {
+                LearningEntityMappers.toDomain(row)
+            }
+        }
+    }
 
-    override suspend fun byId(noteId: String): LearningNote? =
-        db.learningNoteDao().byId(noteId)?.let(LearningEntityMappers::toDomain)
+    override suspend fun byId(noteId: String): LearningNote? {
+        val row = db.learningNoteDao().byId(noteId) ?: return null
+        val unified = db.learningNoteTagDao().tagsForNote(noteId).map { it.normalizedName }.distinct()
+        return if (unified.isNotEmpty()) {
+            LearningEntityMappers.toDomain(row, unifiedTagNames = unified)
+        } else {
+            LearningEntityMappers.toDomain(row)
+        }
+    }
 
     override suspend fun bySourceCaptureId(captureId: String): LearningNote? =
-        db.learningNoteDao().bySourceCaptureId(captureId)?.let(LearningEntityMappers::toDomain)
+        db.learningNoteDao().bySourceCaptureId(captureId)?.let { byId(it.noteId) }
 
     override suspend fun byNormalizedLemma(normalizedLemma: String): List<LearningNote> =
         db.learningNoteDao().byNormalizedLemma(normalizedLemma).map(LearningEntityMappers::toDomain)
@@ -64,16 +105,63 @@ class RoomLearningNoteRepository @Inject constructor(
         db.learningNoteDao().byDocumentId(documentId).map(LearningEntityMappers::toDomain)
 
     override suspend fun upsert(note: LearningNote): AppResult<LearningNote> = safeDb("Could not save learning note") {
-        require(note.id.isNotBlank() && note.lemma.isNotBlank() && note.surfaceForm.isNotBlank())
-        require(note.contextualMeaning.isNotBlank())
-        val normalized = normalizer.normalize(note.lemma, note.sourceLanguage)
+        require(note.id.isNotBlank())
+        val effectiveSurface = note.surfaceForm.trim()
+            .ifBlank { note.promptFront?.trim().orEmpty() }
+            .ifBlank { note.lemma.trim() }
+        val effectiveLemma = note.lemma.trim().ifBlank { effectiveSurface }
+        val effectiveMeaning = note.contextualMeaning.trim()
+            .ifBlank { note.answerBack?.trim().orEmpty() }
+            .ifBlank { note.formulaLatex?.trim().orEmpty() }
+            .ifBlank { note.occlusionMasks.mapNotNull { it.label.trim().takeIf { l -> l.isNotEmpty() } }.joinToString(" · ") }
+            .ifBlank { if (note.noteKind == LearningNoteKind.IMAGE_OCCLUSION) "Image Occlusion" else "" }
+        require(effectiveLemma.isNotBlank() && effectiveSurface.isNotBlank())
+        require(effectiveMeaning.isNotBlank())
+        val normalized = normalizer.normalize(effectiveLemma, note.sourceLanguage)
+        val now = clock.nowMillis()
+        val displayTags = note.tags.map { TagNormalizer.displayName(it) }.filter { it.isNotEmpty() }
+        val normalizedTags = displayTags.map { TagNormalizer.normalize(it) }.distinct()
         val clean = note.copy(
+            lemma = effectiveLemma,
+            surfaceForm = effectiveSurface,
+            contextualMeaning = effectiveMeaning,
             normalizedLemma = normalized,
-            tags = note.tags.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.distinct(),
-            updatedAt = clock.nowMillis(),
+            tags = normalizedTags,
+            updatedAt = now,
         )
-        db.learningNoteDao().upsert(LearningEntityMappers.toEntity(clean))
+        db.withTransaction {
+            db.learningNoteDao().upsert(LearningEntityMappers.toEntity(clean))
+            syncUnifiedTags(noteId = clean.id, displayTags = displayTags, nowMillis = now)
+        }
         clean
+    }
+
+    private suspend fun syncUnifiedTags(noteId: String, displayTags: List<String>, nowMillis: Long) {
+        val tagDao = db.tagDao()
+        val noteTagDao = db.learningNoteTagDao()
+        noteTagDao.clearForNote(noteId)
+        val seenNormalized = HashSet<String>()
+        for (display in displayTags) {
+            val norm = TagNormalizer.normalize(display)
+            if (norm.isEmpty() || !seenNormalized.add(norm)) continue
+            val existing = tagDao.byNormalizedName(norm)
+            val tagId = if (existing != null) {
+                existing.tagId
+            } else {
+                val newId = "tag-${UUID.randomUUID()}"
+                tagDao.insertIgnore(
+                    TagEntity(
+                        tagId = newId,
+                        name = display,
+                        normalizedName = norm,
+                        colorArgb = null,
+                        createdAt = nowMillis,
+                    ),
+                )
+                tagDao.byNormalizedName(norm)?.tagId ?: newId
+            }
+            noteTagDao.assign(LearningNoteTagEntity(noteId = noteId, tagId = tagId))
+        }
     }
 
     override suspend fun delete(noteId: String): AppResult<Unit> = safeDb("Could not delete learning note") {
@@ -194,6 +282,7 @@ class RoomLearningNoteRepository @Inject constructor(
                 )
 
                 db.learningNoteDao().upsert(LearningEntityMappers.toEntity(mergedTarget))
+                syncUnifiedTags(mergedTarget.id, mergedTarget.tags, now)
                 db.learningNoteDao().delete(sourceNoteId)
 
                 MergeNotesResult(
@@ -436,6 +525,23 @@ class RoomDeckRepository @Inject constructor(
             updated
         }
 
+    override suspend fun deleteNonDefaultPreset(presetId: String): AppResult<Unit> =
+        safeDb("Could not delete scheduler preset") {
+            db.withTransaction {
+                val target = db.schedulerPresetDao().byId(presetId) ?: return@withTransaction
+                require(!target.isDefault) { "Default scheduler preset cannot be deleted." }
+                val (_, defaultPreset) = ensureDefaults()
+                val now = clock.nowMillis()
+                // Reassign any decks using this preset back to the default preset cleanly.
+                val decksUsing = db.learningDeckDao().all().filter { it.schedulerPresetId == presetId }
+                for (d in decksUsing) {
+                    db.learningDeckDao().upsert(d.copy(schedulerPresetId = defaultPreset.id, updatedAt = now))
+                    db.cardSchedulingStateDao().updatePresetForDeck(d.deckId, defaultPreset.id, now)
+                }
+                db.schedulerPresetDao().deleteNonDefault(presetId)
+            }
+        }
+
     override suspend fun assignPresetToDeck(
         deckId: String,
         presetId: String,
@@ -490,10 +596,14 @@ class RoomCardTemplateRepository @Inject constructor(
 
     override suspend fun ensureDefaultTemplates(): List<CardTemplate> {
         val existing = db.cardTemplateDao().all()
-        if (existing.isNotEmpty()) return existing.map(LearningEntityMappers::toDomain)
+        val existingIds = existing.mapTo(HashSet(existing.size)) { it.templateId }
         val defaults = BuiltInCardTemplates.defaults(clock.nowMillis())
-        db.cardTemplateDao().upsertAll(defaults.map(LearningEntityMappers::toEntity))
-        return defaults
+        val missing = defaults.filter { it.id !in existingIds }
+        if (missing.isNotEmpty()) {
+            db.cardTemplateDao().upsertAll(missing.map(LearningEntityMappers::toEntity))
+            return (existing.map(LearningEntityMappers::toDomain) + missing).sortedBy { it.sortOrder }
+        }
+        return existing.map(LearningEntityMappers::toDomain)
     }
 
     override suspend fun setTemplateEnabled(templateId: String, enabled: Boolean): AppResult<Unit> =

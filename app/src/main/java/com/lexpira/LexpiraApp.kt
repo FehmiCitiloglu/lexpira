@@ -32,6 +32,9 @@ object Routes {
     const val DICTIONARY_PACKS = "dictionary_packs"
     const val STUDY_SESSION = "study_session?deckId={deckId}&resume={resume}"
     const val CARD_EDITOR = "card_editor/{noteId}"
+    const val MANUAL_CARD_CREATOR = "manual_card_creator"
+    const val IMAGE_OCCLUSION_EDITOR = "image_occlusion_editor?noteId={noteId}&excerptId={excerptId}"
+    const val FSRS_OPTIMIZER = "fsrs_optimizer"
     const val LEARNING_SETTINGS = "learning_settings"
     const val ABOUT = "about"
     const val NOTE_EDITOR = "note_editor/{annotationId}"
@@ -47,6 +50,9 @@ object Routes {
 
     fun cardEditor(noteId: String): String =
         "card_editor/${android.net.Uri.encode(noteId)}"
+
+    fun imageOcclusionEditor(noteId: String? = null, excerptId: String? = null): String =
+        "image_occlusion_editor?noteId=${android.net.Uri.encode(noteId.orEmpty())}&excerptId=${android.net.Uri.encode(excerptId.orEmpty())}"
 }
 
 @Composable
@@ -124,6 +130,9 @@ fun LexpiraApp(
                     onOpenAiSettings = { navController.navigate(Routes.AI_SETTINGS) },
                     onOpenResearch = { navController.navigate(Routes.RESEARCH_NOTEBOOK) },
                     onOpenVocabulary = { navController.navigate(Routes.VOCABULARY) },
+                    onOpenImageOcclusion = { excerptId ->
+                        navController.navigate(Routes.imageOcclusionEditor(excerptId = excerptId))
+                    },
                 )
             }
             composable(Routes.SETTINGS) {
@@ -152,6 +161,12 @@ fun LexpiraApp(
                     },
                     onOpenSource = { documentId, pageIndex, captureId ->
                         navController.navigate(Routes.reader(documentId, pageIndex, captureId))
+                    },
+                    onCreateManualCard = {
+                        navController.navigate(Routes.MANUAL_CARD_CREATOR)
+                    },
+                    onOpenOptimizer = {
+                        navController.navigate(Routes.FSRS_OPTIMIZER)
                     },
                 )
             }
@@ -197,11 +212,43 @@ fun LexpiraApp(
                 com.lexpira.feature.learning.ui.CardEditorScreen(
                     noteId = noteId,
                     onBack = { navController.popBackStack() },
+                    onEditImageOcclusion = { id ->
+                        navController.navigate(Routes.imageOcclusionEditor(noteId = id))
+                    },
+                )
+            }
+            composable(Routes.MANUAL_CARD_CREATOR) {
+                com.lexpira.feature.learning.ui.ManualCardCreatorScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenImageOcclusion = {
+                        navController.navigate(Routes.imageOcclusionEditor())
+                    },
+                )
+            }
+            composable(
+                route = Routes.IMAGE_OCCLUSION_EDITOR,
+                arguments = listOf(
+                    navArgument("noteId") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("excerptId") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                val noteId = entry.arguments?.getString("noteId")?.takeIf { it.isNotEmpty() }
+                val excerptId = entry.arguments?.getString("excerptId")?.takeIf { it.isNotEmpty() }
+                com.lexpira.feature.learning.ui.ImageOcclusionEditorScreen(
+                    noteId = noteId,
+                    excerptId = excerptId,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.FSRS_OPTIMIZER) {
+                com.lexpira.feature.learning.ui.FsrsOptimizerScreen(
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(Routes.LEARNING_SETTINGS) {
                 com.lexpira.feature.learning.ui.LearningSettingsAndExportScreen(
                     onBack = { navController.popBackStack() },
+                    onOpenOptimizer = { navController.navigate(Routes.FSRS_OPTIMIZER) },
                 )
             }
             composable(Routes.AI_SETTINGS) {

@@ -24,6 +24,7 @@ fun DictionarySheet(
     onDismiss: () -> Unit,
     languageContent: @Composable () -> Unit = {},
     onSaveCustom: (meaning: String, synonyms: String, alternatives: String) -> Unit = { _, _, _ -> },
+    onToggleDirectFsrs: ((Boolean) -> Unit)? = null,
 ) {
     val request = state.request ?: return
     val strings = LocalAppStrings.current
@@ -176,6 +177,29 @@ fun DictionarySheet(
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (onToggleDirectFsrs != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = strings.learning.ecosystem.directFsrsToggleLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Text(
+                                    text = strings.learning.ecosystem.directFsrsToggleSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state.createFsrsCardDirectly,
+                                onCheckedChange = onToggleDirectFsrs,
+                            )
+                        }
+                    }
                     TextButton(onClick = onOpenVocabulary) { Text(strings.dictionary.openVocabularyAndPacks) }
                     if (lookup != null && !showCustomComposer) {
                         OutlinedButton(onClick = { showCustomComposer = true }) {

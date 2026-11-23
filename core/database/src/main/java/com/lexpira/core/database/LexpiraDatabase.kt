@@ -25,8 +25,10 @@ import com.lexpira.core.database.dao.SynthesisMatrixDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.dao.CardSchedulingStateDao
 import com.lexpira.core.database.dao.CardTemplateDao
+import com.lexpira.core.database.dao.IncrementalReadingDao
 import com.lexpira.core.database.dao.LearningDeckDao
 import com.lexpira.core.database.dao.LearningNoteDao
+import com.lexpira.core.database.dao.LearningNoteTagDao
 import com.lexpira.core.database.dao.LearningSettingsDao
 import com.lexpira.core.database.dao.PracticeAttemptDao
 import com.lexpira.core.database.dao.ReviewEventDao
@@ -36,8 +38,10 @@ import com.lexpira.core.database.dao.StudySessionDao
 import com.lexpira.core.database.dao.VocabularyDao
 import com.lexpira.core.database.entity.CardSchedulingStateEntity
 import com.lexpira.core.database.entity.CardTemplateEntity
+import com.lexpira.core.database.entity.IncrementalReadingItemEntity
 import com.lexpira.core.database.entity.LearningDeckEntity
 import com.lexpira.core.database.entity.LearningNoteEntity
+import com.lexpira.core.database.entity.LearningNoteTagEntity
 import com.lexpira.core.database.entity.LearningSettingsEntity
 import com.lexpira.core.database.entity.PracticeAttemptEntity
 import com.lexpira.core.database.entity.ReviewEventEntity
@@ -126,8 +130,10 @@ import com.lexpira.core.database.entity.WordLookupHistoryEntity
         SynthesisMatrixEntity::class,
         MatrixColumnEntity::class,
         MatrixCellEntity::class,
+        LearningNoteTagEntity::class,
+        IncrementalReadingItemEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class LexpiraDatabase : RoomDatabase() {
@@ -164,6 +170,8 @@ abstract class LexpiraDatabase : RoomDatabase() {
     abstract fun libraryShelfDao(): LibraryShelfDao
     abstract fun figureExcerptDao(): FigureExcerptDao
     abstract fun synthesisMatrixDao(): SynthesisMatrixDao
+    abstract fun learningNoteTagDao(): LearningNoteTagDao
+    abstract fun incrementalReadingDao(): IncrementalReadingDao
 
     companion object {
         const val NAME = "lexpira.db"

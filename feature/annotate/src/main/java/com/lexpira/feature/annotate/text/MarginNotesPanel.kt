@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -69,6 +70,7 @@ fun MarginNotesPanel(
     anchorStatuses: Map<String, AnchorStatus> = emptyMap(),
     hasActiveSelection: Boolean = false,
     onReanchorNote: ((Annotation) -> Unit)? = null,
+    onCreateStudyCard: ((Annotation) -> Unit)? = null,
 ) {
     val safeViewportTop = if (viewportTop.isFinite()) viewportTop else 0f
     val safeViewportHeight = if (viewportHeight.isFinite() && viewportHeight > 0f) viewportHeight else 600f
@@ -193,6 +195,7 @@ fun MarginNotesPanel(
                                         onOpen = { onOpenNote(note) },
                                         onJump = { onJumpToSource(note) },
                                         onReanchor = onReanchorNote?.let { cb -> { cb(note) } },
+                                        onCreateStudyCard = onCreateStudyCard?.let { cb -> { cb(note) } },
                                     )
                                 }
                             },
@@ -248,6 +251,7 @@ fun MarginNotesPanel(
                                 onOpen = { onOpenNote(note) },
                                 onJump = { onJumpToSource(note) },
                                 onReanchor = onReanchorNote?.let { cb -> { cb(note) } },
+                                onCreateStudyCard = onCreateStudyCard?.let { cb -> { cb(note) } },
                             )
                         }
                     }
@@ -266,6 +270,7 @@ private fun MarginNoteCard(
     onOpen: () -> Unit,
     onJump: () -> Unit,
     onReanchor: (() -> Unit)?,
+    onCreateStudyCard: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -317,6 +322,18 @@ private fun MarginNoteCard(
                         color = MaterialTheme.colorScheme.outline,
                         modifier = Modifier.padding(end = 4.dp),
                     )
+                }
+                if (onCreateStudyCard != null) {
+                    IconButton(
+                        onClick = onCreateStudyCard,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.School,
+                            contentDescription = strings.learning.ecosystem.createFsrsCardAction,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onJump,

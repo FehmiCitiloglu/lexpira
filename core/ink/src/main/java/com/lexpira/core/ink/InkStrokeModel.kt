@@ -111,6 +111,26 @@ data class InkStroke(
         )
     }
 
+    /** Rotates every sample around `(pivotX, pivotY)` by [angleRadians] in `PdfPageSpace`. */
+    fun rotated(angleRadians: Float, pivotX: Float, pivotY: Float, updatedAt: Long): InkStroke {
+        val cosA = kotlin.math.cos(angleRadians.toDouble()).toFloat()
+        val sinA = kotlin.math.sin(angleRadians.toDouble()).toFloat()
+        val rotatedSamples = samples.map { s ->
+            val rx = s.x - pivotX
+            val ry = s.y - pivotY
+            s.copy(
+                x = pivotX + rx * cosA - ry * sinA,
+                y = pivotY + rx * sinA + ry * cosA,
+            )
+        }
+        return copy(
+            samples = rotatedSamples,
+            bounds = InkPageRect.of(rotatedSamples.map { InkPagePoint(it.x, it.y) }),
+            updatedAt = updatedAt,
+            inputBatchBlob = null,
+        )
+    }
+
     fun withStyle(style: InkStrokeStyle, updatedAt: Long): InkStroke =
         copy(style = style, updatedAt = updatedAt, brushFamilyBlob = null)
 

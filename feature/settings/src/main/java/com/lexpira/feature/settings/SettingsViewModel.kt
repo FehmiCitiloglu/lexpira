@@ -7,6 +7,7 @@ import com.lexpira.core.common.audio.SpeechStatus
 import com.lexpira.core.common.audio.SpeechVoiceOption
 import com.lexpira.core.common.preferences.AppLanguage
 import com.lexpira.core.common.preferences.AppThemeMode
+import com.lexpira.core.common.preferences.SPenButtonAction
 import com.lexpira.core.common.preferences.UserPreferences
 import com.lexpira.core.common.preferences.UserPreferencesStore
 import com.lexpira.core.database.dao.LearningSettingsDao
@@ -55,6 +56,18 @@ class SettingsViewModel @Inject constructor(
 
     fun setAppLanguage(language: AppLanguage) {
         viewModelScope.launch { preferencesStore.setAppLanguage(language) }
+    }
+
+    fun setSPenButtonAction(action: SPenButtonAction) {
+        viewModelScope.launch { preferencesStore.setSPenButtonAction(action) }
+    }
+
+    fun setSPenAirActionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesStore.setSPenAirActionsEnabled(enabled) }
+    }
+
+    fun setHoldToSnapEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesStore.setHoldToSnapEnabled(enabled) }
     }
 
     fun setTtsSpeechRate(rate: Float) {

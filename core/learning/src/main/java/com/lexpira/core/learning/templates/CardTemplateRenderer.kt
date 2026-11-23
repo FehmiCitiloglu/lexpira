@@ -5,7 +5,9 @@ import com.lexpira.core.learning.domain.CardFrontConfig
 import com.lexpira.core.learning.domain.CardTemplate
 import com.lexpira.core.learning.domain.CardType
 import com.lexpira.core.learning.domain.LearningNote
+import com.lexpira.core.learning.domain.LearningNoteKind
 import com.lexpira.core.learning.domain.NoteExtractionSource
+import com.lexpira.core.learning.domain.OcclusionRect
 import com.lexpira.core.learning.domain.StudyCard
 import java.util.UUID
 
@@ -27,6 +29,19 @@ data class RenderedCardFace(
     val grammarNote: String? = null,
     val requiresAudioFront: Boolean = false,
     val ocrUncertaintyWarning: Boolean = false,
+    /** Non-null on [CardType.FORMULA_RECALL] faces displaying a LaTeX formula. */
+    val formulaLatex: String? = null,
+    /** Non-null on [CardType.IMAGE_OCCLUSION_ONE] / [CardType.IMAGE_OCCLUSION_ALL] faces. */
+    val imageExcerptId: String? = null,
+    val occlusionMasks: List<OcclusionRect> = emptyList(),
+    /** Effective mask id or groupId tested on this card. */
+    val activeOcclusionTargetId: String? = null,
+    /** True for IMAGE_OCCLUSION_ALL (all masks hidden), false for IMAGE_OCCLUSION_ONE. */
+    val hideOtherOcclusionMasks: Boolean = false,
+    /** False on front face (masked), true on back face (revealed). */
+    val revealActiveOcclusionMask: Boolean = false,
+    /** Active cloze index for [CardType.MULTI_CLOZE_PASSAGE]. */
+    val activeClozeIndex: Int? = null,
 )
 
 data class RenderedStudyCard(
@@ -47,6 +62,11 @@ object BuiltInCardTemplates {
     const val ID_LISTENING_RECOGNITION = "tpl-listening-recognition"
     const val ID_MEANING_DISAMBIGUATION = "tpl-meaning-disambiguation"
     const val ID_SYNONYM_RECOGNITION = "tpl-synonym-recognition"
+    const val ID_CONCEPT_QA = "tpl-concept-qa"
+    const val ID_MULTI_CLOZE_PASSAGE = "tpl-multi-cloze-passage"
+    const val ID_FORMULA_RECALL = "tpl-formula-recall"
+    const val ID_IMAGE_OCCLUSION_ONE = "tpl-image-occlusion-one"
+    const val ID_IMAGE_OCCLUSION_ALL = "tpl-image-occlusion-all"
 
     fun defaults(nowMillis: Long = 0L): List<CardTemplate> = listOf(
         CardTemplate(
@@ -115,6 +135,61 @@ object BuiltInCardTemplates {
             sortOrder = 5,
             updatedAt = nowMillis,
         ),
+        CardTemplate(
+            id = ID_CONCEPT_QA,
+            cardType = CardType.CONCEPT_QA,
+            name = "Concept Q&A",
+            frontTemplate = "{{promptFront}}",
+            backTemplate = "{{answerBack}}",
+            enabled = true,
+            isBuiltIn = true,
+            sortOrder = 6,
+            updatedAt = nowMillis,
+        ),
+        CardTemplate(
+            id = ID_MULTI_CLOZE_PASSAGE,
+            cardType = CardType.MULTI_CLOZE_PASSAGE,
+            name = "Multi-Cloze Passage",
+            frontTemplate = "{{multiClozeFront}}",
+            backTemplate = "{{multiClozeBack}}",
+            enabled = true,
+            isBuiltIn = true,
+            sortOrder = 7,
+            updatedAt = nowMillis,
+        ),
+        CardTemplate(
+            id = ID_FORMULA_RECALL,
+            cardType = CardType.FORMULA_RECALL,
+            name = "Formula Recall",
+            frontTemplate = "{{promptFront}}",
+            backTemplate = "{{formulaLatex}}\n{{answerBack}}",
+            enabled = true,
+            isBuiltIn = true,
+            sortOrder = 8,
+            updatedAt = nowMillis,
+        ),
+        CardTemplate(
+            id = ID_IMAGE_OCCLUSION_ONE,
+            cardType = CardType.IMAGE_OCCLUSION_ONE,
+            name = "Image Occlusion (Hide One)",
+            frontTemplate = "{{imageOcclusionOne}}",
+            backTemplate = "{{imageOcclusionReveal}}",
+            enabled = true,
+            isBuiltIn = true,
+            sortOrder = 9,
+            updatedAt = nowMillis,
+        ),
+        CardTemplate(
+            id = ID_IMAGE_OCCLUSION_ALL,
+            cardType = CardType.IMAGE_OCCLUSION_ALL,
+            name = "Image Occlusion (Hide All)",
+            frontTemplate = "{{imageOcclusionAll}}",
+            backTemplate = "{{imageOcclusionReveal}}",
+            enabled = true,
+            isBuiltIn = true,
+            sortOrder = 10,
+            updatedAt = nowMillis,
+        ),
     )
 
     fun templateIdFor(type: CardType): String = when (type) {
@@ -124,6 +199,11 @@ object BuiltInCardTemplates {
         CardType.LISTENING_RECOGNITION -> ID_LISTENING_RECOGNITION
         CardType.MEANING_DISAMBIGUATION -> ID_MEANING_DISAMBIGUATION
         CardType.SYNONYM_RECOGNITION -> ID_SYNONYM_RECOGNITION
+        CardType.CONCEPT_QA -> ID_CONCEPT_QA
+        CardType.MULTI_CLOZE_PASSAGE -> ID_MULTI_CLOZE_PASSAGE
+        CardType.FORMULA_RECALL -> ID_FORMULA_RECALL
+        CardType.IMAGE_OCCLUSION_ONE -> ID_IMAGE_OCCLUSION_ONE
+        CardType.IMAGE_OCCLUSION_ALL -> ID_IMAGE_OCCLUSION_ALL
     }
 }
 
@@ -302,6 +382,134 @@ class DefaultCardTemplateRenderer : CardTemplateRenderer {
                     grammarNote = grammarNote,
                 )
             }
+
+            CardType.CONCEPT_QA -> {
+                val question = note.promptFront?.takeIf { it.isNotBlank() } ?: note.surfaceForm
+                val answer = note.answerBack?.takeIf { it.isNotBlank() } ?: note.contextualMeaning
+                front = RenderedCardFace(
+                    title = template?.name ?: "Concept Q&A",
+                    promptLabel = "Answer the conceptual question",
+                    primaryText = question,
+                    contextSentence = if (card.frontConfig.showContextHint && note.sourceSentence.isNotBlank() && note.sourceSentence != question) {
+                        note.sourceSentence
+                    } else {
+                        null
+                    },
+                    ocrUncertaintyWarning = ocrWarn,
+                )
+                back = RenderedCardFace(
+                    title = "Answer",
+                    promptLabel = "Conceptual Answer",
+                    primaryText = answer,
+                    secondaryText = question.takeIf { it != answer },
+                    contextSentence = sourceSentence?.takeIf { it != question && it != answer },
+                    translatedSentence = translatedSentence,
+                    grammarNote = grammarNote,
+                    ocrUncertaintyWarning = ocrWarn,
+                )
+            }
+
+            CardType.MULTI_CLOZE_PASSAGE -> {
+                val rawPassage = note.promptFront?.takeIf { it.isNotBlank() } ?: note.sourceSentence
+                val activeIdx = card.frontConfig.clozeIndex
+                    ?: ClozeEngine.distinctMultiClozeIndices(rawPassage).firstOrNull()
+                    ?: 1
+                val renderedCloze = ClozeEngine.renderMultiCloze(rawPassage, activeIdx)
+                val answersSummary = renderedCloze.answers.joinToString(" · ")
+                    .ifBlank { card.frontConfig.clozeTargetText ?: note.answerBack ?: note.contextualMeaning }
+                front = RenderedCardFace(
+                    title = template?.name ?: "Multi-Cloze Passage",
+                    promptLabel = "Complete cloze deletion c$activeIdx",
+                    primaryText = renderedCloze.frontPrompt,
+                    secondaryText = note.lemma.takeIf { it.isNotBlank() && it != rawPassage && it != renderedCloze.frontPrompt },
+                    ocrUncertaintyWarning = ocrWarn,
+                    activeClozeIndex = activeIdx,
+                )
+                back = RenderedCardFace(
+                    title = "Answer",
+                    promptLabel = "Completed Passage",
+                    primaryText = answersSummary,
+                    secondaryText = note.answerBack?.takeIf { it.isNotBlank() && it != answersSummary }
+                        ?: note.contextualMeaning.takeIf { it.isNotBlank() && it != answersSummary },
+                    contextSentence = renderedCloze.backFullPassage,
+                    translatedSentence = translatedSentence,
+                    grammarNote = grammarNote,
+                    ocrUncertaintyWarning = ocrWarn,
+                    activeClozeIndex = activeIdx,
+                )
+            }
+
+            CardType.FORMULA_RECALL -> {
+                val prompt = note.promptFront?.takeIf { it.isNotBlank() } ?: note.surfaceForm
+                val rawLatex = note.formulaLatex?.takeIf { it.isNotBlank() }
+                    ?: note.answerBack?.takeIf { it.isNotBlank() }
+                    ?: note.contextualMeaning
+                val prettyFormula = MathFormulaFormatter.format(rawLatex).ifBlank { rawLatex }
+                front = RenderedCardFace(
+                    title = template?.name ?: "Formula Recall",
+                    promptLabel = "Recall the mathematical formula",
+                    primaryText = prompt,
+                    contextSentence = if (card.frontConfig.showContextHint && note.sourceSentence.isNotBlank() && note.sourceSentence != prompt) {
+                        note.sourceSentence
+                    } else {
+                        null
+                    },
+                    ocrUncertaintyWarning = ocrWarn,
+                )
+                back = RenderedCardFace(
+                    title = "Answer",
+                    promptLabel = "Formula & Explanation",
+                    primaryText = prettyFormula,
+                    secondaryText = note.answerBack?.takeIf { it.isNotBlank() && it != rawLatex }
+                        ?: note.contextualMeaning.takeIf { it.isNotBlank() && it != rawLatex },
+                    contextSentence = sourceSentence?.takeIf { it != prompt },
+                    grammarNote = grammarNote,
+                    formulaLatex = rawLatex,
+                    ocrUncertaintyWarning = ocrWarn,
+                )
+            }
+
+            CardType.IMAGE_OCCLUSION_ONE, CardType.IMAGE_OCCLUSION_ALL -> {
+                val hideAll = card.cardType == CardType.IMAGE_OCCLUSION_ALL
+                val targetKey = card.frontConfig.occlusionMaskGroupId
+                    ?: note.occlusionMasks.firstOrNull()?.effectiveGroupKey
+                val targetMasks = note.occlusionMasks.filter { it.effectiveGroupKey == targetKey }
+                val answerLabels = targetMasks.mapNotNull { it.label.trim().takeIf { l -> l.isNotEmpty() } }
+                    .distinct()
+                    .joinToString(" · ")
+                    .ifBlank { note.answerBack?.takeIf { it.isNotBlank() } ?: note.contextualMeaning }
+                val titleText = note.promptFront?.takeIf { it.isNotBlank() } ?: note.surfaceForm
+                front = RenderedCardFace(
+                    title = template?.name ?: if (hideAll) "Image Occlusion (Hide All)" else "Image Occlusion (Hide One)",
+                    promptLabel = if (hideAll) {
+                        "Identify the highlighted masked region (Hide All, Guess One)"
+                    } else {
+                        "Identify the masked region (Hide One, Guess One)"
+                    },
+                    primaryText = titleText,
+                    secondaryText = if (targetMasks.size > 1) "${targetMasks.size} grouped regions" else null,
+                    imageExcerptId = note.imageExcerptId,
+                    occlusionMasks = note.occlusionMasks,
+                    activeOcclusionTargetId = targetKey,
+                    hideOtherOcclusionMasks = hideAll,
+                    revealActiveOcclusionMask = false,
+                    ocrUncertaintyWarning = ocrWarn,
+                )
+                back = RenderedCardFace(
+                    title = "Answer",
+                    promptLabel = "Revealed Region",
+                    primaryText = answerLabels,
+                    secondaryText = note.answerBack?.takeIf { it.isNotBlank() && it != answerLabels },
+                    contextSentence = sourceSentence?.takeIf { it.isNotBlank() && it != titleText },
+                    grammarNote = grammarNote,
+                    imageExcerptId = note.imageExcerptId,
+                    occlusionMasks = note.occlusionMasks,
+                    activeOcclusionTargetId = targetKey,
+                    hideOtherOcclusionMasks = hideAll,
+                    revealActiveOcclusionMask = true,
+                    ocrUncertaintyWarning = ocrWarn,
+                )
+            }
         }
 
         return RenderedStudyCard(
@@ -356,8 +564,15 @@ class DefaultCardGenerationService : CardGenerationService {
         idFactory: () -> String,
     ): CardGenerationReport {
         val templateByType = enabledTemplates.filter { it.enabled }.associateBy { it.cardType }
-        val targetTypes = requestedTypes ?: templateByType.keys.ifEmpty {
-            setOf(CardType.WORD_RECOGNITION, CardType.CONTEXTUAL_CLOZE)
+        val targetTypes: Set<CardType> = requestedTypes ?: when (note.noteKind) {
+            LearningNoteKind.CONCEPT_QA -> setOf(CardType.CONCEPT_QA)
+            LearningNoteKind.PASSAGE_CLOZE -> setOf(CardType.MULTI_CLOZE_PASSAGE)
+            LearningNoteKind.FORMULA -> setOf(CardType.FORMULA_RECALL)
+            LearningNoteKind.IMAGE_OCCLUSION -> setOf(CardType.IMAGE_OCCLUSION_ALL)
+            LearningNoteKind.VOCABULARY -> templateByType.keys
+                .filter { it in LEXICAL_CARD_TYPES }
+                .toSet()
+                .ifEmpty { setOf(CardType.WORD_RECOGNITION, CardType.CONTEXTUAL_CLOZE) }
         }
 
         val generated = mutableListOf<StudyCard>()
@@ -365,9 +580,12 @@ class DefaultCardGenerationService : CardGenerationService {
         var ambiguousCloze: ClozeResolution.Ambiguous? = null
 
         for (type in targetTypes) {
-            if (type in existingCardTypes) continue
+            val isMultiSiblingType = type == CardType.MULTI_CLOZE_PASSAGE ||
+                type == CardType.IMAGE_OCCLUSION_ONE ||
+                type == CardType.IMAGE_OCCLUSION_ALL
+            if (!isMultiSiblingType && type in existingCardTypes) continue
             val template = templateByType[type]
-            if (requestedTypes == null && template == null) continue
+            if (requestedTypes == null && note.noteKind == LearningNoteKind.VOCABULARY && template == null) continue
             val templateId = template?.id ?: BuiltInCardTemplates.templateIdFor(type)
 
             when (type) {
@@ -480,11 +698,106 @@ class DefaultCardGenerationService : CardGenerationService {
                         )
                     }
                 }
+
+                CardType.CONCEPT_QA -> {
+                    val q = note.promptFront?.trim().orEmpty().ifBlank { note.surfaceForm.trim() }
+                    val a = note.answerBack?.trim().orEmpty().ifBlank { note.contextualMeaning.trim() }
+                    if (q.isEmpty() || a.isEmpty()) {
+                        skipped[type] = "Skipped Concept Q&A card: prompt or answer is empty."
+                    } else {
+                        generated += makeCard(
+                            id = idFactory(),
+                            note = note,
+                            type = type,
+                            templateId = templateId,
+                            deckId = deckId,
+                            frontConfig = CardFrontConfig(acceptedAnswers = listOf(a)),
+                            nowMillis = nowMillis,
+                        )
+                    }
+                }
+
+                CardType.MULTI_CLOZE_PASSAGE -> {
+                    val rawPassage = note.promptFront?.takeIf { it.isNotBlank() } ?: note.sourceSentence
+                    val indices = ClozeEngine.distinctMultiClozeIndices(rawPassage)
+                    if (indices.isEmpty()) {
+                        skipped[type] = "Skipped Multi-Cloze card: passage contains no {{c1::...}} deletions."
+                    } else {
+                        for (idx in indices) {
+                            val rendered = ClozeEngine.renderMultiCloze(rawPassage, idx)
+                            generated += makeCard(
+                                id = idFactory(),
+                                note = note,
+                                type = type,
+                                templateId = templateId,
+                                deckId = deckId,
+                                frontConfig = CardFrontConfig(
+                                    clozeIndex = idx,
+                                    clozeTargetText = rendered.answers.joinToString(" · "),
+                                    acceptedAnswers = rendered.answers.distinct(),
+                                    ocrUncertain = note.extractionMethod == NoteExtractionSource.OCR_TEXT,
+                                ),
+                                nowMillis = nowMillis,
+                            )
+                        }
+                    }
+                }
+
+                CardType.FORMULA_RECALL -> {
+                    val latex = note.formulaLatex?.trim().orEmpty().ifBlank { note.answerBack?.trim().orEmpty() }
+                    if (latex.isEmpty()) {
+                        skipped[type] = "Skipped Formula Recall card: formula LaTeX is empty."
+                    } else {
+                        val pretty = MathFormulaFormatter.format(latex)
+                        generated += makeCard(
+                            id = idFactory(),
+                            note = note,
+                            type = type,
+                            templateId = templateId,
+                            deckId = deckId,
+                            frontConfig = CardFrontConfig(
+                                acceptedAnswers = listOf(latex, pretty).filter { it.isNotBlank() }.distinct(),
+                            ),
+                            nowMillis = nowMillis,
+                        )
+                    }
+                }
+
+                CardType.IMAGE_OCCLUSION_ONE, CardType.IMAGE_OCCLUSION_ALL -> {
+                    val excerptId = note.imageExcerptId?.trim()
+                    if (excerptId.isNullOrEmpty() || note.occlusionMasks.isEmpty()) {
+                        skipped[type] = "Skipped Image Occlusion card: diagram image or occlusion masks are missing."
+                    } else {
+                        val groupedKeys = note.occlusionMasks.map { it.effectiveGroupKey }.distinct()
+                        for (groupKey in groupedKeys) {
+                            val labels = note.occlusionMasks
+                                .filter { it.effectiveGroupKey == groupKey }
+                                .mapNotNull { it.label.trim().takeIf { l -> l.isNotEmpty() } }
+                                .distinct()
+                            generated += makeCard(
+                                id = idFactory(),
+                                note = note,
+                                type = type,
+                                templateId = templateId,
+                                deckId = deckId,
+                                frontConfig = CardFrontConfig(
+                                    occlusionMaskGroupId = groupKey,
+                                    acceptedAnswers = labels,
+                                ),
+                                nowMillis = nowMillis,
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // Guarantee at least one recognition card if all automatic templates were skipped.
-        if (generated.isEmpty() && CardType.WORD_RECOGNITION !in existingCardTypes && requestedTypes == null) {
+        // Guarantee at least one recognition card for lexical notes if all automatic templates were skipped.
+        if (generated.isEmpty() &&
+            note.noteKind == LearningNoteKind.VOCABULARY &&
+            CardType.WORD_RECOGNITION !in existingCardTypes &&
+            requestedTypes == null
+        ) {
             generated += makeCard(
                 id = idFactory(),
                 note = note,
@@ -499,6 +812,17 @@ class DefaultCardGenerationService : CardGenerationService {
             cards = generated,
             skippedReasons = skipped,
             ambiguousCloze = ambiguousCloze,
+        )
+    }
+
+    companion object {
+        val LEXICAL_CARD_TYPES: Set<CardType> = setOf(
+            CardType.WORD_RECOGNITION,
+            CardType.REVERSE_TRANSLATION,
+            CardType.CONTEXTUAL_CLOZE,
+            CardType.LISTENING_RECOGNITION,
+            CardType.MEANING_DISAMBIGUATION,
+            CardType.SYNONYM_RECOGNITION,
         )
     }
 
