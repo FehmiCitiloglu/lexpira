@@ -1244,6 +1244,268 @@ object LexpiraMigrations {
         }
     }
 
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS `pdf_page_fts` USING FTS4(
+                    `documentId` TEXT NOT NULL,
+                    `revisionId` TEXT NOT NULL,
+                    `stablePageId` TEXT NOT NULL,
+                    `pageIndex` TEXT NOT NULL,
+                    `documentTitle` TEXT NOT NULL,
+                    `pageText` TEXT NOT NULL,
+                    `sourceType` TEXT NOT NULL
+                )
+                """.trimIndent(),
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pdf_index_status` (
+                    `documentId` TEXT NOT NULL,
+                    `revisionId` TEXT NOT NULL,
+                    `indexedPages` INTEGER NOT NULL,
+                    `totalPages` INTEGER NOT NULL,
+                    `chunkCount` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `lastError` TEXT,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`documentId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_index_status_status` ON `pdf_index_status` (`status`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_index_status_revisionId` ON `pdf_index_status` (`revisionId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_provider_connections` (
+                    `connectionId` TEXT NOT NULL,
+                    `definitionId` TEXT NOT NULL,
+                    `displayName` TEXT NOT NULL,
+                    `baseUrl` TEXT NOT NULL,
+                    `protocol` TEXT NOT NULL,
+                    `authScheme` TEXT NOT NULL,
+                    `isLocal` INTEGER NOT NULL,
+                    `allowCleartextLan` INTEGER NOT NULL,
+                    `enabled` INTEGER NOT NULL,
+                    `requiresApiKey` INTEGER NOT NULL,
+                    `defaultModelId` TEXT,
+                    `defaultEmbeddingModelId` TEXT,
+                    `defaultRerankModelId` TEXT,
+                    `defaultVisionModelId` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`connectionId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_provider_connections_definitionId` ON `ai_provider_connections` (`definitionId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_provider_connections_enabled` ON `ai_provider_connections` (`enabled`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_task_routes` (
+                    `taskType` TEXT NOT NULL,
+                    `connectionId` TEXT NOT NULL,
+                    `modelId` TEXT,
+                    `fallbackPolicy` TEXT NOT NULL,
+                    `enabled` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`taskType`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_task_routes_connectionId` ON `ai_task_routes` (`connectionId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `research_chunks` (
+                    `chunkId` TEXT NOT NULL,
+                    `documentId` TEXT,
+                    `documentRevisionId` TEXT,
+                    `sourceType` TEXT NOT NULL,
+                    `sourceEntityId` TEXT,
+                    `stablePageIdsJson` TEXT NOT NULL,
+                    `pageIndicesJson` TEXT NOT NULL,
+                    `primaryPageIndex` INTEGER NOT NULL,
+                    `sectionId` TEXT,
+                    `headingPathJson` TEXT NOT NULL,
+                    `text` TEXT NOT NULL,
+                    `textStartOffset` INTEGER NOT NULL,
+                    `textEndOffset` INTEGER NOT NULL,
+                    `sourceTextAnchorId` TEXT,
+                    `geometryQuadsJson` TEXT NOT NULL,
+                    `extractionMethod` TEXT NOT NULL,
+                    `contentHash` TEXT NOT NULL,
+                    `chunkingVersion` INTEGER NOT NULL,
+                    `language` TEXT,
+                    `tokenEstimate` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`chunkId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_research_chunks_documentId` ON `research_chunks` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_research_chunks_documentId_documentRevisionId` ON `research_chunks` (`documentId`, `documentRevisionId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_research_chunks_documentId_primaryPageIndex` ON `research_chunks` (`documentId`, `primaryPageIndex`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_research_chunks_sourceType` ON `research_chunks` (`sourceType`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_research_chunks_sourceEntityId` ON `research_chunks` (`sourceEntityId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_research_chunks_contentHash` ON `research_chunks` (`contentHash`)")
+
+            db.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS `research_chunks_fts` USING FTS4(
+                    `chunkId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `sourceType` TEXT NOT NULL,
+                    `headingText` TEXT NOT NULL,
+                    `bodyText` TEXT NOT NULL
+                )
+                """.trimIndent(),
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `embedding_profiles` (
+                    `profileId` TEXT NOT NULL,
+                    `providerConnectionId` TEXT NOT NULL,
+                    `modelId` TEXT NOT NULL,
+                    `modelRevision` TEXT NOT NULL,
+                    `dimensions` INTEGER NOT NULL,
+                    `distanceMetric` TEXT NOT NULL,
+                    `normalizationMethod` TEXT NOT NULL,
+                    `taskEncoding` TEXT NOT NULL,
+                    `preprocessingVersion` INTEGER NOT NULL,
+                    `active` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`profileId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_embedding_profiles_providerConnectionId_modelId` ON `embedding_profiles` (`providerConnectionId`, `modelId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_embedding_profiles_active` ON `embedding_profiles` (`active`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `chunk_embeddings` (
+                    `embeddingId` TEXT NOT NULL,
+                    `profileId` TEXT NOT NULL,
+                    `chunkId` TEXT NOT NULL,
+                    `documentId` TEXT,
+                    `dimensions` INTEGER NOT NULL,
+                    `vectorBlob` BLOB NOT NULL,
+                    `contentHash` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`embeddingId`),
+                    FOREIGN KEY(`profileId`) REFERENCES `embedding_profiles`(`profileId`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`chunkId`) REFERENCES `research_chunks`(`chunkId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_chunk_embeddings_profileId_chunkId` ON `chunk_embeddings` (`profileId`, `chunkId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_chunk_embeddings_profileId_documentId` ON `chunk_embeddings` (`profileId`, `documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_chunk_embeddings_chunkId` ON `chunk_embeddings` (`chunkId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `note_embeddings` (
+                    `embeddingId` TEXT NOT NULL,
+                    `profileId` TEXT NOT NULL,
+                    `annotationId` TEXT NOT NULL,
+                    `documentId` TEXT,
+                    `dimensions` INTEGER NOT NULL,
+                    `vectorBlob` BLOB NOT NULL,
+                    `contentHash` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`embeddingId`),
+                    FOREIGN KEY(`profileId`) REFERENCES `embedding_profiles`(`profileId`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`annotationId`) REFERENCES `annotations`(`annotationId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_note_embeddings_profileId_annotationId` ON `note_embeddings` (`profileId`, `annotationId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_note_embeddings_profileId_documentId` ON `note_embeddings` (`profileId`, `documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_note_embeddings_annotationId` ON `note_embeddings` (`annotationId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `research_concepts` (
+                    `conceptId` TEXT NOT NULL,
+                    `canonicalName` TEXT NOT NULL,
+                    `normalizedName` TEXT NOT NULL,
+                    `description` TEXT,
+                    `domainHint` TEXT,
+                    `extractionMethod` TEXT NOT NULL,
+                    `modelProvenance` TEXT,
+                    `reviewStatus` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`conceptId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_research_concepts_normalizedName` ON `research_concepts` (`normalizedName`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_research_concepts_reviewStatus` ON `research_concepts` (`reviewStatus`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `concept_occurrences` (
+                    `occurrenceId` TEXT NOT NULL,
+                    `conceptId` TEXT NOT NULL,
+                    `documentId` TEXT,
+                    `documentRevisionId` TEXT,
+                    `stablePageId` TEXT,
+                    `pageIndex` INTEGER NOT NULL,
+                    `chunkId` TEXT,
+                    `annotationId` TEXT,
+                    `relationType` TEXT NOT NULL,
+                    `evidenceQuote` TEXT NOT NULL,
+                    `confidence` REAL,
+                    `extractionMethod` TEXT NOT NULL,
+                    `modelProvenance` TEXT,
+                    `confirmedByUser` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`occurrenceId`),
+                    FOREIGN KEY(`conceptId`) REFERENCES `research_concepts`(`conceptId`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_concept_occurrences_conceptId` ON `concept_occurrences` (`conceptId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_concept_occurrences_documentId` ON `concept_occurrences` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_concept_occurrences_annotationId` ON `concept_occurrences` (`annotationId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_concept_occurrences_chunkId` ON `concept_occurrences` (`chunkId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ai_usage_metrics` (
+                    `metricId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `providerConnectionId` TEXT NOT NULL,
+                    `modelId` TEXT NOT NULL,
+                    `taskType` TEXT NOT NULL,
+                    `requestDurationMs` INTEGER NOT NULL,
+                    `timeToFirstTokenMs` INTEGER,
+                    `inputTokens` INTEGER,
+                    `outputTokens` INTEGER,
+                    `estimatedCostUsd` REAL,
+                    `errorType` TEXT,
+                    `cancelled` INTEGER NOT NULL,
+                    `fallbackUsed` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_usage_metrics_providerConnectionId_createdAt` ON `ai_usage_metrics` (`providerConnectionId`, `createdAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_usage_metrics_taskType_createdAt` ON `ai_usage_metrics` (`taskType`, `createdAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_usage_metrics_createdAt` ON `ai_usage_metrics` (`createdAt`)")
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1255,5 +1517,6 @@ object LexpiraMigrations {
         MIGRATION_8_9,
         MIGRATION_9_10,
         MIGRATION_10_11,
+        MIGRATION_11_12,
     )
 }

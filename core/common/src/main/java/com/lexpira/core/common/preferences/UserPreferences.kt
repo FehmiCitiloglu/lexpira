@@ -137,6 +137,10 @@ data class UserPreferences(
     val documentExtendedMargins: Map<String, ExtendedMarginPref> = emptyMap(),
     /** When true (default), saving a vocabulary word immediately creates FSRS-6 study card(s). */
     val directFsrsCardOnWordSave: Boolean = true,
+    /** Selected ML Kit OCR script (`LATIN`, `CHINESE`, `DEVANAGARI`, `JAPANESE`, `KOREAN`). */
+    val ocrScript: String = "LATIN",
+    /** Explicit opt-in enabling `PdfView.setOcrProvider(...)` for scanned PDF text selection/search. */
+    val pdfViewOcrEnabled: Boolean = false,
 ) {
     fun extendedMarginFor(documentId: String): ExtendedMarginPref =
         documentExtendedMargins[documentId] ?: ExtendedMarginPref()
@@ -172,9 +176,29 @@ data class AiPreferences(
     val customProviders: List<AiProviderProfile> = emptyList(),
     /** Last selected model per provider id so switching providers never leaks incompatible model ids. */
     val providerModels: Map<String, String> = emptyMap(),
+    /** Explicit privacy-aware provider fallback policy (default DISABLED). */
+    val fallbackPolicy: AiFallbackPolicy = AiFallbackPolicy.DISABLED,
+    /** Provider connection IDs explicitly approved for fallback when policy is APPROVED_PROVIDERS_ONLY. */
+    val approvedFallbackProviderIds: Set<String> = emptySet(),
+    /** Per-task preferred provider & model routes keyed by [AiTaskType.name]. */
+    val taskRoutes: Map<String, AiTaskRoutePref> = emptyMap(),
+    /**
+     * Capabilities confirmed via successful live test requests, keyed by `"$providerId::$modelId"`
+     * mapping to sets of capability names (`TEXT_GENERATION`, `VISION`, `EMBEDDING`, etc.).
+     */
+    val confirmedCapabilities: Map<String, Set<String>> = emptyMap(),
+    /** Explicit user opt-in required before sending bulk document chunks to a remote embedding provider. */
+    val allowRemoteBulkEmbedding: Boolean = false,
+    /** Optional daily token budget cap (null = unlimited). */
+    val dailyTokenBudget: Int? = null,
 ) {
     fun effectiveModelIdFor(targetProviderId: String): String? =
         if (targetProviderId == providerId) modelId ?: providerModels[targetProviderId] else providerModels[targetProviderId]
+
+    fun routeFor(task: AiTaskType): AiTaskRoutePref? = taskRoutes[task.name]?.takeIf { it.enabled }
+
+    fun confirmedCapabilitiesFor(providerId: String, modelId: String): Set<String> =
+        confirmedCapabilities["$providerId::$modelId"].orEmpty()
 
     companion object {
         const val PROVIDER_DISABLED = "disabled"

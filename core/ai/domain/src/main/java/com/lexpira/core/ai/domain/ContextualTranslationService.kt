@@ -262,7 +262,7 @@ class ContextualTranslationService @Inject constructor(
         }
         val provider = registry.active()
         if (provider is NoAiProvider) {
-            return AppResult.err(AppError.FeatureUnavailable("AI is disabled. Configure EVREN in AI settings."))
+            return AppResult.err(AppError.FeatureUnavailable("AI is disabled. Configure an AI provider in AI settings."))
         }
         var effective = TranslationPrompt.bounded(request, prefs.sendSelectedTextOnly)
         if (effective.word.isBlank()) {

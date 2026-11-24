@@ -61,6 +61,10 @@ interface UserPreferenceSource {
 
     suspend fun setDirectFsrsCardOnWordSave(enabled: Boolean) {}
 
+    suspend fun setOcrScript(script: String) {}
+
+    suspend fun setPdfViewOcrEnabled(enabled: Boolean) {}
+
     suspend fun setTranslationTargetLanguage(languageCode: String?) {
         val clean = languageCode?.trim()?.takeIf { it.isNotEmpty() }
         updateAi { it.copy(translationTargetLanguage = clean) }

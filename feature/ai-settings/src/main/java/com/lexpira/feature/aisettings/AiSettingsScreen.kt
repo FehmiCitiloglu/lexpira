@@ -84,10 +84,13 @@ import com.lexpira.core.ai.api.AICapability
 import com.lexpira.core.ai.api.ProviderState
 import com.lexpira.core.common.i18n.SupportedLanguages
 import com.lexpira.core.common.preferences.AiAuthScheme
+import com.lexpira.core.common.preferences.AiFallbackPolicy
 import com.lexpira.core.common.preferences.AiPreferences
 import com.lexpira.core.common.preferences.AiProviderPresetTemplate
 import com.lexpira.core.common.preferences.AiProviderPresets
 import com.lexpira.core.common.preferences.AiProviderProtocol
+import com.lexpira.core.common.preferences.AiTaskType
+import com.lexpira.core.common.preferences.EndpointDiagnostic
 import com.lexpira.core.common.preferences.AppLanguage
 import com.lexpira.core.designsystem.LanguageSelectorPill
 import com.lexpira.core.designsystem.LanguageSelectorSheet
@@ -224,6 +227,15 @@ fun AiSettingsScreen(
                         onSelectModel = viewModel::selectModel,
                         onManualModelInputChange = viewModel::setManualModelInput,
                         onApplyManualModelId = viewModel::applyManualModelId,
+                    )
+
+                    TaskRoutingAndFallbackCard(
+                        state = state,
+                        onSelectFallbackPolicy = viewModel::setFallbackPolicy,
+                        onToggleApprovedFallback = viewModel::toggleApprovedFallbackProvider,
+                        onSetTaskRoute = viewModel::setTaskRoute,
+                        onClearTaskRoute = viewModel::clearTaskRoute,
+                        onAllowRemoteBulkEmbeddingChanged = viewModel::setAllowRemoteBulkEmbedding,
                     )
 
                     PrivacyCard(
@@ -1428,14 +1440,17 @@ private fun ProviderEditorDialog(
                     )
 
                     Text(strings.aiSettings.editorProtocolLabel, style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         FilterChip(
                             selected = editor.protocol == AiProviderProtocol.OPENAI_COMPATIBLE,
                             onClick = {
                                 onUpdateDraft {
                                     it.copy(
                                         protocol = AiProviderProtocol.OPENAI_COMPATIBLE,
-                                        authScheme = if (it.authScheme == AiAuthScheme.X_API_KEY) {
+                                        authScheme = if (it.authScheme == AiAuthScheme.X_API_KEY || it.authScheme == AiAuthScheme.X_GOOG_API_KEY) {
                                             AiAuthScheme.BEARER
                                         } else {
                                             it.authScheme
@@ -1446,16 +1461,112 @@ private fun ProviderEditorDialog(
                             label = { Text(strings.aiSettings.editorProtocolOpenAi) },
                         )
                         FilterChip(
+                            selected = editor.protocol == AiProviderProtocol.OPENAI_RESPONSES,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(protocol = AiProviderProtocol.OPENAI_RESPONSES, authScheme = AiAuthScheme.BEARER, requiresApiKey = true)
+                                }
+                            },
+                            label = { Text("OpenAI Responses") },
+                        )
+                        FilterChip(
                             selected = editor.protocol == AiProviderProtocol.ANTHROPIC_MESSAGES,
                             onClick = {
                                 onUpdateDraft {
                                     it.copy(
                                         protocol = AiProviderProtocol.ANTHROPIC_MESSAGES,
                                         authScheme = AiAuthScheme.X_API_KEY,
+                                        requiresApiKey = true,
                                     )
                                 }
                             },
                             label = { Text(strings.aiSettings.editorProtocolAnthropic) },
+                        )
+                        FilterChip(
+                            selected = editor.protocol == AiProviderProtocol.GOOGLE_GEMINI_NATIVE,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(
+                                        protocol = AiProviderProtocol.GOOGLE_GEMINI_NATIVE,
+                                        authScheme = AiAuthScheme.X_GOOG_API_KEY,
+                                        requiresApiKey = true,
+                                    )
+                                }
+                            },
+                            label = { Text("Gemini Native") },
+                        )
+                        FilterChip(
+                            selected = editor.protocol == AiProviderProtocol.OLLAMA_NATIVE,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(
+                                        protocol = AiProviderProtocol.OLLAMA_NATIVE,
+                                        authScheme = AiAuthScheme.NONE,
+                                        requiresApiKey = false,
+                                    )
+                                }
+                            },
+                            label = { Text("Ollama Native") },
+                        )
+                        FilterChip(
+                            selected = editor.protocol == AiProviderProtocol.LM_STUDIO,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(
+                                        protocol = AiProviderProtocol.LM_STUDIO,
+                                        authScheme = AiAuthScheme.NONE,
+                                        requiresApiKey = false,
+                                    )
+                                }
+                            },
+                            label = { Text("LM Studio") },
+                        )
+                    }
+
+                    val endpointDiag = editor.endpointDiagnostic
+                    if (endpointDiag == EndpointDiagnostic.LOOPBACK_WARNING_ON_ANDROID ||
+                        endpointDiag == EndpointDiagnostic.PRIVATE_LAN_HTTP_REQUIRES_OPT_IN ||
+                        endpointDiag == EndpointDiagnostic.PRIVATE_LAN_HTTP_ALLOWED
+                    ) {
+                        val isTr = strings.language == AppLanguage.TURKISH
+                        val diagText = when (endpointDiag) {
+                            EndpointDiagnostic.LOOPBACK_WARNING_ON_ANDROID -> if (isTr) {
+                                "Android tablette localhost / 127.0.0.1 yalnızca tabletin kendisini gösterir. Mac/PC üzerindeki Ollama veya LM Studio sunucusuna bağlanmak için yerel ağ IP adresini (ör. http://192.168.x.x:11434) veya HTTPS tüneli kullanın."
+                            } else {
+                                "On Android tablets, localhost / 127.0.0.1 points to the tablet itself. To reach Ollama or LM Studio on a PC/Mac, use its LAN IP (e.g. http://192.168.x.x:11434) or an HTTPS tunnel."
+                            }
+                            EndpointDiagnostic.PRIVATE_LAN_HTTP_REQUIRES_OPT_IN -> if (isTr) {
+                                "Yerel ağda şifresiz HTTP algılandı. Şifresiz LAN trafiği aynı Wi-Fi ağında görülebilir; yalnızca güvenilir ev/ofis ağınızda aşağıdan açıkça onaylayın."
+                            } else {
+                                "Cleartext private LAN HTTP detected. Unencrypted traffic is visible on your local Wi-Fi; explicitly opt in below only on trusted networks."
+                            }
+                            else -> if (isTr) {
+                                "Özel LAN HTTP bağlantısı kullanıcı onayıyla etkinleştirildi (yalnızca özel RFC-1918/LAN adresleri)."
+                            } else {
+                                "Private LAN cleartext HTTP enabled by explicit opt-in (private RFC-1918/.local hosts only)."
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = diagText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                        ToggleRow(
+                            title = if (isTr) "Özel LAN HTTP'ye izin ver (Ollama / LM Studio)" else "Allow private LAN HTTP (Ollama / LM Studio)",
+                            description = if (isTr) {
+                                "Yalnızca 10.x / 172.16–31.x / 192.168.x / .local adresleri; genel internette HTTP her zaman engellenir."
+                            } else {
+                                "Restricted to 10.x / 172.16–31.x / 192.168.x / .local hosts; public HTTP is always blocked."
+                            },
+                            checked = editor.allowCleartextLan,
+                            onCheckedChange = { checked -> onUpdateDraft { it.copy(allowCleartextLan = checked) } },
                         )
                     }
 
@@ -1480,6 +1591,15 @@ private fun ProviderEditorDialog(
                             label = { Text(strings.aiSettings.editorAuthXApiKey) },
                         )
                         FilterChip(
+                            selected = editor.authScheme == AiAuthScheme.X_GOOG_API_KEY,
+                            onClick = {
+                                onUpdateDraft {
+                                    it.copy(authScheme = AiAuthScheme.X_GOOG_API_KEY, requiresApiKey = true)
+                                }
+                            },
+                            label = { Text("x-goog-api-key") },
+                        )
+                        FilterChip(
                             selected = editor.authScheme == AiAuthScheme.NONE,
                             onClick = {
                                 onUpdateDraft {
@@ -1497,6 +1617,38 @@ private fun ProviderEditorDialog(
                         singleLine = true,
                         label = { Text(strings.aiSettings.editorDefaultModelLabel) },
                         placeholder = { Text(strings.aiSettings.editorDefaultModelHint) },
+                    )
+                    OutlinedTextField(
+                        value = editor.defaultEmbeddingModelId,
+                        onValueChange = { value -> onUpdateDraft { it.copy(defaultEmbeddingModelId = value) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = {
+                            Text(
+                                if (strings.language == AppLanguage.TURKISH) {
+                                    "Varsayılan Embedding Modeli (isteğe bağlı)"
+                                } else {
+                                    "Default Embedding Model (optional)"
+                                },
+                            )
+                        },
+                        placeholder = { Text("text-embedding-3-small / nomic-embed-text") },
+                    )
+                    OutlinedTextField(
+                        value = editor.defaultVisionModelId,
+                        onValueChange = { value -> onUpdateDraft { it.copy(defaultVisionModelId = value) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = {
+                            Text(
+                                if (strings.language == AppLanguage.TURKISH) {
+                                    "Varsayılan Görsel (Vision) Modeli (isteğe bağlı)"
+                                } else {
+                                    "Default Vision Model (optional)"
+                                },
+                            )
+                        },
+                        placeholder = { Text("gpt-4o / gemini-2.5-flash / qwen3-vl-30b") },
                     )
 
                     ToggleRow(
@@ -1637,4 +1789,217 @@ private fun ToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaskRoutingAndFallbackCard(
+    state: AiSettingsViewModel.UiState,
+    onSelectFallbackPolicy: (AiFallbackPolicy) -> Unit,
+    onToggleApprovedFallback: (String) -> Unit,
+    onSetTaskRoute: (AiTaskType, String, String?) -> Unit,
+    onClearTaskRoute: (AiTaskType) -> Unit,
+    onAllowRemoteBulkEmbeddingChanged: (Boolean) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val isTr = strings.language == AppLanguage.TURKISH
+    var editingTask by remember { mutableStateOf<AiTaskType?>(null) }
+    val activeProviders = remember(state.providerOptions) {
+        state.providerOptions.filter { it.first != AiPreferences.PROVIDER_DISABLED }
+    }
+
+    SettingsSectionCard(
+        title = if (isTr) "Görev Bazlı Yönlendirme & Gizlilik Yedekleme" else "Task-Based Routing & Privacy Fallback",
+        subtitle = if (isTr) {
+            "Belge Soru-Cevap, Embedding, Yeniden Sıralama ve Görsel Analiz için ayrı sağlayıcı/model atayın."
+        } else {
+            "Assign independent providers/models per task and enforce strict privacy fallback rules."
+        },
+        leadingIcon = {
+            Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        },
+    ) {
+        Text(
+            text = if (isTr) "Yedekleme (Fallback) Politikası" else "Fallback Policy",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AiFallbackPolicy.entries.forEach { policy ->
+                val label = when (policy) {
+                    AiFallbackPolicy.DISABLED -> if (isTr) "Kapalı" else "Disabled"
+                    AiFallbackPolicy.SAME_PROVIDER_ONLY -> if (isTr) "Yalnızca Aynı Sağlayıcı" else "Same Provider Only"
+                    AiFallbackPolicy.APPROVED_PROVIDERS_ONLY -> if (isTr) "Onaylı Sağlayıcılar" else "Approved Providers"
+                    AiFallbackPolicy.LOCAL_ONLY -> if (isTr) "Yalnızca Yerel" else "Local Only"
+                }
+                FilterChip(
+                    selected = state.fallbackPolicy == policy,
+                    onClick = { onSelectFallbackPolicy(policy) },
+                    label = { Text(label) },
+                )
+            }
+        }
+
+        if (state.fallbackPolicy == AiFallbackPolicy.APPROVED_PROVIDERS_ONLY && activeProviders.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (isTr) "Yedekleme için onaylı sağlayıcılar:" else "Approved fallback providers:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                activeProviders.forEach { (id, name) ->
+                    FilterChip(
+                        selected = id in state.approvedFallbackProviderIds,
+                        onClick = { onToggleApprovedFallback(id) },
+                        label = { Text(name) },
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 12.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        )
+
+        ToggleRow(
+            title = if (isTr) "Uzak sağlayıcıda toplu embedding'e izin ver" else "Allow remote bulk embedding",
+            description = if (isTr) {
+                "Kapalıyken uzak embedding sağlayıcısına belge parçaları topluca gönderilmez; yalnızca yerel FTS arama çalışır."
+            } else {
+                "When off, bulk document chunks are never uploaded to remote embedding providers; local FTS search stays active."
+            },
+            checked = state.allowRemoteBulkEmbedding,
+            onCheckedChange = onAllowRemoteBulkEmbeddingChanged,
+        )
+
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 12.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        )
+
+        Text(
+            text = if (isTr) "Görev Rotaları" else "Task Routes",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Spacer(Modifier.height(6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AiTaskType.entries.forEach { task ->
+                val route = state.taskRoutes[task.name]
+                val providerLabel = route?.providerId?.let { id ->
+                    state.providerOptions.firstOrNull { it.first == id }?.second ?: id
+                } ?: if (isTr) "Aktif sağlayıcıyı izle" else "Follow active provider"
+                val summary = if (route?.modelId != null) "$providerLabel · ${route.modelId}" else providerLabel
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { editingTask = task },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = task.displayLabel(isTr),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (route != null) {
+                            TextButton(onClick = { onClearTaskRoute(task) }) {
+                                Text(if (isTr) "Sıfırla" else "Reset")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingTask?.let { task ->
+        val existing = state.taskRoutes[task.name]
+        var selectedProviderId by remember(task) {
+            mutableStateOf(existing?.providerId ?: state.providerId)
+        }
+        var modelInput by remember(task) {
+            mutableStateOf(existing?.modelId.orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { editingTask = null },
+            title = { Text(task.displayLabel(isTr)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isTr) "Sağlayıcı Seçin" else "Select Provider",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        activeProviders.forEach { (id, name) ->
+                            FilterChip(
+                                selected = selectedProviderId == id,
+                                onClick = { selectedProviderId = id },
+                                label = { Text(name) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = modelInput,
+                        onValueChange = { modelInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(if (isTr) "Model ID (isteğe bağlı)" else "Model ID (optional)") },
+                        placeholder = { Text(if (isTr) "Boş = sağlayıcı varsayılanı" else "Blank = provider default") },
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetTaskRoute(task, selectedProviderId, modelInput.trim().ifEmpty { null })
+                        editingTask = null
+                    },
+                ) {
+                    Text(strings.common.save)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingTask = null }) {
+                    Text(strings.common.cancel)
+                }
+            },
+        )
+    }
+}
+
+private fun AiTaskType.displayLabel(isTr: Boolean): String = when (this) {
+    AiTaskType.DOCUMENT_QA -> if (isTr) "Belge Soru-Cevap (Ask PDF)" else "Document Q&A (Ask PDF)"
+    AiTaskType.DOCUMENT_SUMMARIZATION -> if (isTr) "Belge Özetleme" else "Document Summarization"
+    AiTaskType.ACADEMIC_EXPLANATION -> if (isTr) "Akademik Açıklama & Sokratik Mod" else "Academic Explanation & Socratic"
+    AiTaskType.CONTEXTUAL_TRANSLATION -> if (isTr) "Bağlamsal Çeviri" else "Contextual Translation"
+    AiTaskType.EMBEDDING -> if (isTr) "Anlamsal Embedding" else "Semantic Embeddings"
+    AiTaskType.RERANKING -> if (isTr) "Yeniden Sıralama (Reranking)" else "Reranking"
+    AiTaskType.VISION_ANALYSIS -> if (isTr) "Görsel Analiz (Formül / Tablo / Şekil)" else "Vision Analysis (Equation / Table / Figure)"
+    AiTaskType.OCR_ASSISTANCE -> if (isTr) "OCR Yardımı" else "OCR Assistance"
+    AiTaskType.RESEARCH_COMPARISON -> if (isTr) "Çoklu Belge Karşılaştırma" else "Multi-Document Comparison"
+    AiTaskType.NOTE_SYNTHESIS -> if (isTr) "Not Sentezi" else "Note Synthesis"
+    AiTaskType.KNOWLEDGE_EXTRACTION -> if (isTr) "Kavram & Bilgi Çıkarımı" else "Knowledge & Concept Extraction"
 }

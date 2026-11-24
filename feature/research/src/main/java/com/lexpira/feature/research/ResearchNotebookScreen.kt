@@ -31,11 +31,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -142,6 +144,8 @@ fun ResearchNotebookScreen(
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showExport by rememberSaveable { mutableStateOf(false) }
     var showTaxonomy by rememberSaveable { mutableStateOf(false) }
+    var showConcepts by rememberSaveable { mutableStateOf(false) }
+    var showComparison by rememberSaveable { mutableStateOf(false) }
     var quickCardSeed by remember { mutableStateOf<QuickFsrsCardSeed?>(null) }
 
     // Refresh when coming back from an edit so result lists reflect changes.
@@ -180,6 +184,37 @@ fun ResearchNotebookScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            viewModel.refreshConcepts()
+                            showConcepts = true
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics {
+                                contentDescription = if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                    "Araştırma Kavramları"
+                                } else {
+                                    "Research Concepts"
+                                }
+                            },
+                    ) {
+                        Icon(Icons.Default.Psychology, contentDescription = null)
+                    }
+                    IconButton(
+                        onClick = { showComparison = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics {
+                                contentDescription = if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                    "Belgeleri Karşılaştır"
+                                } else {
+                                    "Compare Documents"
+                                }
+                            },
+                    ) {
+                        Icon(Icons.Default.CompareArrows, contentDescription = null)
+                    }
                     IconButton(
                         onClick = onOpenMatrix,
                         modifier = Modifier
@@ -244,9 +279,11 @@ fun ResearchNotebookScreen(
                     NotebookListPane(
                         state = state,
                         onQueryChange = viewModel::onQueryChange,
+                        onSearchTabChange = viewModel::setSearchTab,
                         onSortChange = viewModel::setSort,
                         onGroupingChange = viewModel::setGrouping,
                         onSelectRow = viewModel::selectRow,
+                        onNavigateToPdfHit = onNavigateToSource,
                         onOpenFilters = { showFilters = true },
                         modifier = Modifier
                             .width(WIDE_LIST_PANE_WIDTH)
@@ -328,9 +365,11 @@ fun ResearchNotebookScreen(
                 NotebookListPane(
                     state = state,
                     onQueryChange = viewModel::onQueryChange,
+                    onSearchTabChange = viewModel::setSearchTab,
                     onSortChange = viewModel::setSort,
                     onGroupingChange = viewModel::setGrouping,
                     onSelectRow = viewModel::selectRow,
+                    onNavigateToPdfHit = onNavigateToSource,
                     onOpenFilters = { showFilters = true },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -495,6 +534,35 @@ fun ResearchNotebookScreen(
             },
         )
     }
+
+    if (showConcepts) {
+        ResearchConceptsSheet(
+            concepts = state.concepts,
+            documents = state.allDocuments,
+            extracting = state.extractingConcepts,
+            onExtractLocal = { docId -> viewModel.extractConceptsForDocument(docId, useAi = false) },
+            onExtractWithAi = { docId -> viewModel.extractConceptsForDocument(docId, useAi = true) },
+            onConfirmConcept = viewModel::confirmConcept,
+            onRejectConcept = viewModel::rejectConcept,
+            onNavigateToSource = onNavigateToSource,
+            onDismiss = { showConcepts = false },
+        )
+    }
+
+    if (showComparison) {
+        DocumentComparisonSheet(
+            documents = state.allDocuments,
+            selectedDocumentIds = state.comparison.selectedDocumentIds,
+            loading = state.comparison.loading,
+            report = state.comparison.report,
+            error = state.comparison.error,
+            onToggleDocument = viewModel::toggleComparisonDocument,
+            onRunComparison = viewModel::runDocumentComparison,
+            onClearReport = viewModel::clearComparisonReport,
+            onNavigateToSource = onNavigateToSource,
+            onDismiss = { showComparison = false },
+        )
+    }
 }
 
 // ---- list pane ---------------------------------------------------------------
@@ -504,20 +572,31 @@ fun ResearchNotebookScreen(
 private fun NotebookListPane(
     state: ResearchNotebookViewModel.UiState,
     onQueryChange: (String) -> Unit,
+    onSearchTabChange: (ResearchSearchTab) -> Unit,
     onSortChange: (ResearchSortOrder) -> Unit,
     onGroupingChange: (NotebookGrouping) -> Unit,
     onSelectRow: (com.lexpira.core.annotation.model.AnnotationId) -> Unit,
+    onNavigateToPdfHit: (documentId: String, pageIndex: Int) -> Unit,
     onOpenFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val tr = strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH
     val listState = rememberLazyListState()
     Column(modifier = modifier.padding(horizontal = 12.dp)) {
         OutlinedTextField(
             value = state.query,
             onValueChange = onQueryChange,
             singleLine = true,
-            label = { Text(strings.research.searchNotesPlaceholder) },
+            label = {
+                Text(
+                    if (state.searchTab == ResearchSearchTab.PDF_CONTENT) {
+                        if (tr) "PDF içeriğinde ara…" else "Search inside indexed PDFs…"
+                    } else {
+                        strings.research.searchNotesPlaceholder
+                    },
+                )
+            },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (state.query.isNotEmpty()) {
@@ -533,6 +612,66 @@ private fun NotebookListPane(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = state.searchTab == ResearchSearchTab.NOTES,
+                onClick = { onSearchTabChange(ResearchSearchTab.NOTES) },
+                label = { Text(if (tr) "Notlar" else "Notes") },
+            )
+            FilterChip(
+                selected = state.searchTab == ResearchSearchTab.PDF_CONTENT,
+                onClick = { onSearchTabChange(ResearchSearchTab.PDF_CONTENT) },
+                label = { Text(if (tr) "PDF İçeriğinde Ara" else "Search in PDF Content") },
+            )
+        }
+
+        if (state.searchTab == ResearchSearchTab.PDF_CONTENT) {
+            when {
+                state.pdfSearching -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
+                state.query.isBlank() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (tr) "Dizinlenmiş PDF'lerin tam metninde çevrimdışı arama yapmak için bir kelime yazın."
+                        else "Type a keyword to search full text across locally indexed PDFs offline.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                state.pdfHits.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.research.noSearchResults(state.query),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = state.pdfHits,
+                        key = { "${it.documentId}:${it.pageIndex}:${it.stablePageId}" },
+                    ) { hit ->
+                        PdfSearchHitCard(
+                            hit = hit,
+                            onClick = { onNavigateToPdfHit(hit.documentId, hit.pageIndex) },
+                        )
+                    }
+                }
+            }
+            return
+        }
 
         Row(
             modifier = Modifier
@@ -1104,6 +1243,14 @@ private fun NoteDetailCard(
                     }
                 }
             }
+
+            HorizontalDivider()
+
+            RelatedNotesSection(
+                suggestions = detail.relatedNotes,
+                onOpenNote = onSelectRelatedNote,
+                onLinkNote = onAddRelation,
+            )
 
             HorizontalDivider()
 

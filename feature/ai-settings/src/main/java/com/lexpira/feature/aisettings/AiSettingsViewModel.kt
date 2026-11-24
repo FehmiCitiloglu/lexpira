@@ -2,11 +2,15 @@ package com.lexpira.feature.aisettings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lexpira.core.ai.api.AICapability
 import com.lexpira.core.ai.api.AIInferenceRequest
 import com.lexpira.core.ai.api.AIModel
 import com.lexpira.core.ai.api.AIProviderHealth
 import com.lexpira.core.ai.api.AIProviderRegistry
 import com.lexpira.core.ai.api.AIRequestType
+import com.lexpira.core.ai.api.CapabilityClaim
+import com.lexpira.core.ai.api.CapabilityEvidence
+import com.lexpira.core.ai.api.ModelVerificationStatus
 import com.lexpira.core.ai.api.NoAiProvider
 import com.lexpira.core.ai.api.ProviderState
 import com.lexpira.core.ai.api.TermsStatus
@@ -19,11 +23,15 @@ import com.lexpira.core.common.AppResult
 import com.lexpira.core.common.i18n.AppStrings
 import com.lexpira.core.common.i18n.currentStrings
 import com.lexpira.core.common.preferences.AiAuthScheme
+import com.lexpira.core.common.preferences.AiFallbackPolicy
 import com.lexpira.core.common.preferences.AiPreferences
 import com.lexpira.core.common.preferences.AiProviderPresetTemplate
 import com.lexpira.core.common.preferences.AiProviderPresets
 import com.lexpira.core.common.preferences.AiProviderProfile
 import com.lexpira.core.common.preferences.AiProviderProtocol
+import com.lexpira.core.common.preferences.AiTaskRoutePref
+import com.lexpira.core.common.preferences.AiTaskType
+import com.lexpira.core.common.preferences.EndpointDiagnostic
 import com.lexpira.core.common.preferences.UserPreferenceSource
 import com.lexpira.core.security.CredentialStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -73,10 +81,15 @@ data class ProviderEditorState(
     val supportsModelDiscovery: Boolean = true,
     val activateAfterSave: Boolean = true,
     val enableCloudAndHoverTranslation: Boolean = false,
+    val allowCleartextLan: Boolean = false,
+    val defaultEmbeddingModelId: String = "",
+    val defaultVisionModelId: String = "",
     val keyMatchedPreset: AiProviderPresetTemplate? = null,
     val validationError: String? = null,
 ) {
     val isEditing: Boolean get() = editingProviderId != null
+    val endpointDiagnostic: EndpointDiagnostic
+        get() = AiProviderPresets.diagnoseEndpoint(baseUrl, allowCleartextLan)
 }
 
 @HiltViewModel
@@ -124,6 +137,11 @@ class AiSettingsViewModel @Inject constructor(
         val lastTestSuccess: Boolean? = null,
         val presetCatalog: List<AiProviderPresetTemplate> = AiProviderPresets.PRESET_TEMPLATES,
         val editorState: ProviderEditorState? = null,
+        val fallbackPolicy: AiFallbackPolicy = AiFallbackPolicy.DISABLED,
+        val approvedFallbackProviderIds: Set<String> = emptySet(),
+        val taskRoutes: Map<String, AiTaskRoutePref> = emptyMap(),
+        val allowRemoteBulkEmbedding: Boolean = false,
+        val confirmedCapabilities: Map<String, Set<String>> = emptyMap(),
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -229,6 +247,7 @@ class AiSettingsViewModel @Inject constructor(
                 lastTestSuccess = null,
                 message = strings.aiSettings.msgCheckingConnection(provider.displayName),
             )
+            val cachedBefore = provider.modelDiscovery.cached()?.refreshedAtMillis
             val health = provider.health()
             val terms = if (
                 provider.providerId == EVREN_PROVIDER_ID &&
@@ -238,8 +257,14 @@ class AiSettingsViewModel @Inject constructor(
             } else {
                 null
             }
+            val cachedAfterHealth = provider.modelDiscovery.cached()
             val refreshedModels = if (health.state == ProviderState.READY) {
-                (provider.modelDiscovery.refresh() as? AppResult.Ok)?.value
+                // Avoid duplicate GET /models when provider.health() already refreshed discovery cache.
+                if (cachedAfterHealth != null && cachedAfterHealth.refreshedAtMillis != cachedBefore) {
+                    cachedAfterHealth
+                } else {
+                    (provider.modelDiscovery.refresh() as? AppResult.Ok)?.value ?: cachedAfterHealth
+                }
             } else {
                 null
             }
@@ -247,7 +272,11 @@ class AiSettingsViewModel @Inject constructor(
                 isBusy = false,
                 health = health,
                 terms = terms ?: _uiState.value.terms,
-                models = refreshedModels?.models ?: _uiState.value.models,
+                models = mergeConfirmedCapabilities(
+                    models = refreshedModels?.models ?: _uiState.value.models,
+                    providerId = provider.providerId,
+                    confirmed = prefs.confirmedCapabilities,
+                ),
                 modelsRefreshedAt = refreshedModels?.refreshedAtMillis ?: _uiState.value.modelsRefreshedAt,
                 lastTestSuccess = health.state == ProviderState.READY,
                 message = when (health.state) {
@@ -305,17 +334,28 @@ class AiSettingsViewModel @Inject constructor(
                     contextHash = reqHash,
                 ),
             )
-            _uiState.value = when (res) {
-                is AppResult.Ok -> _uiState.value.copy(
-                    isBusy = false,
-                    lastTestSuccess = true,
-                    message = strings.aiSettings.msgTestSuccess(
-                        res.value.modelId,
-                        res.value.latencyMillis,
-                        res.value.text.take(80),
-                    ),
-                )
-                is AppResult.Err -> _uiState.value.copy(
+            when (res) {
+                is AppResult.Ok -> {
+                    val confirmedModelId = res.value.modelId.ifBlank { displayModel }
+                    recordConfirmedCapabilities(
+                        providerId = provider.providerId,
+                        modelId = confirmedModelId,
+                        capabilities = setOf(AICapability.TEXT_GENERATION, AICapability.CONTEXT_EXPLANATION),
+                    )
+                    val updatedConfirmed = preferencesStore.preferences.first().ai.confirmedCapabilities
+                    _uiState.value = _uiState.value.copy(
+                        isBusy = false,
+                        lastTestSuccess = true,
+                        confirmedCapabilities = updatedConfirmed,
+                        models = mergeConfirmedCapabilities(_uiState.value.models, provider.providerId, updatedConfirmed),
+                        message = strings.aiSettings.msgTestSuccess(
+                            res.value.modelId,
+                            res.value.latencyMillis,
+                            res.value.text.take(80),
+                        ),
+                    )
+                }
+                is AppResult.Err -> _uiState.value = _uiState.value.copy(
                     isBusy = false,
                     lastTestSuccess = false,
                     message = res.error.toUserMessage(provider.displayName, strings),
@@ -404,6 +444,9 @@ class AiSettingsViewModel @Inject constructor(
                     requiresApiKey = profile.requiresApiKey,
                     supportsModelDiscovery = profile.supportsModelDiscovery,
                     activateAfterSave = true,
+                    allowCleartextLan = profile.allowCleartextLan,
+                    defaultEmbeddingModelId = profile.defaultEmbeddingModelId.orEmpty(),
+                    defaultVisionModelId = profile.defaultVisionModelId.orEmpty(),
                     keyMatchedPreset = null,
                     validationError = null,
                 ),
@@ -457,8 +500,13 @@ class AiSettingsViewModel @Inject constructor(
     fun submitProviderEditor() {
         val editor = _uiState.value.editorState ?: return
         val cleanName = editor.displayName.trim()
-        val validatedUrl = AiProviderPresets.validateEndpointUrl(editor.baseUrl)
+        val validatedUrl = AiProviderPresets.validateEndpointUrl(
+            rawUrl = editor.baseUrl,
+            allowPrivateLanHttp = editor.allowCleartextLan,
+        )
         val cleanDefaultModel = editor.defaultModelId.trim().ifEmpty { null }
+        val cleanEmbeddingModel = editor.defaultEmbeddingModelId.trim().ifEmpty { null }
+        val cleanVisionModel = editor.defaultVisionModelId.trim().ifEmpty { null }
         val cleanKey = editor.apiKeyInput.trim()
 
         viewModelScope.launch {
@@ -515,6 +563,13 @@ class AiSettingsViewModel @Inject constructor(
                 supportsModelDiscovery = editor.supportsModelDiscovery,
                 requiresApiKey = editor.requiresApiKey && editor.authScheme != AiAuthScheme.NONE,
                 isBuiltInPreset = AiProviderPresets.findTemplate(targetId) != null,
+                definitionId = editor.suggestedPresetId ?: editor.protocol.name.lowercase(),
+                isLocalNetwork = editor.allowCleartextLan ||
+                    editor.protocol == AiProviderProtocol.OLLAMA_NATIVE ||
+                    editor.protocol == AiProviderProtocol.LM_STUDIO,
+                allowCleartextLan = editor.allowCleartextLan,
+                defaultEmbeddingModelId = cleanEmbeddingModel,
+                defaultVisionModelId = cleanVisionModel,
             )
 
             val profileHasCredentials = !profile.requiresApiKey ||
@@ -743,6 +798,74 @@ class AiSettingsViewModel @Inject constructor(
         updateAi { it.copy(webSearchForTranslation = value) }
     fun setContextLengthChars(value: Int) = updateAi { it.copy(contextLengthChars = value.coerceIn(0, 4_000)) }
 
+    fun setFallbackPolicy(policy: AiFallbackPolicy) =
+        updateAi { it.copy(fallbackPolicy = policy) }
+
+    fun toggleApprovedFallbackProvider(providerId: String) = updateAi { current ->
+        val next = current.approvedFallbackProviderIds.toMutableSet()
+        if (!next.add(providerId)) next.remove(providerId)
+        current.copy(approvedFallbackProviderIds = next)
+    }
+
+    fun setTaskRoute(taskType: AiTaskType, providerId: String, modelId: String?) = updateAi { current ->
+        val updated = current.taskRoutes.toMutableMap()
+        if (providerId == AiPreferences.PROVIDER_DISABLED) {
+            updated.remove(taskType.name)
+        } else {
+            updated[taskType.name] = AiTaskRoutePref(
+                providerId = providerId,
+                modelId = modelId?.trim()?.takeIf { it.isNotEmpty() },
+                enabled = true,
+            )
+        }
+        current.copy(taskRoutes = updated)
+    }
+
+    fun clearTaskRoute(taskType: AiTaskType) = updateAi { current ->
+        current.copy(taskRoutes = current.taskRoutes - taskType.name)
+    }
+
+    fun setAllowRemoteBulkEmbedding(allowed: Boolean) =
+        updateAi { it.copy(allowRemoteBulkEmbedding = allowed) }
+
+    private suspend fun recordConfirmedCapabilities(
+        providerId: String,
+        modelId: String,
+        capabilities: Set<AICapability>,
+    ) {
+        val key = "$providerId::$modelId"
+        preferencesStore.updateAi { current ->
+            val map = current.confirmedCapabilities.toMutableMap()
+            val merged = (map[key].orEmpty() + capabilities.map { it.name }).toSet()
+            map[key] = merged
+            current.copy(confirmedCapabilities = map)
+        }
+    }
+
+    private fun mergeConfirmedCapabilities(
+        models: List<AIModel>,
+        providerId: String,
+        confirmed: Map<String, Set<String>>,
+    ): List<AIModel> {
+        if (models.isEmpty() || confirmed.isEmpty()) return models
+        return models.map { model ->
+            val testedNames = confirmed["$providerId::${model.id}"].orEmpty()
+            if (testedNames.isEmpty()) {
+                model
+            } else {
+                val testedCaps = testedNames.mapNotNull { runCatching { AICapability.valueOf(it) }.getOrNull() }
+                val existingByCap = model.capabilities.associateBy { it.capability }.toMutableMap()
+                testedCaps.forEach { cap ->
+                    existingByCap[cap] = CapabilityClaim(cap, CapabilityEvidence.CONFIRMED_BY_TEST)
+                }
+                model.copy(
+                    capabilities = existingByCap.values.toList(),
+                    verificationStatus = ModelVerificationStatus.VERIFIED,
+                )
+            }
+        }
+    }
+
     fun clearAiCache() {
         viewModelScope.launch {
             val strings = preferencesStore.currentStrings()
@@ -849,7 +972,11 @@ class AiSettingsViewModel @Inject constructor(
             termsText = if (clearStatus) null else prev.termsText,
             lastTestSuccess = if (clearStatus) null else prev.lastTestSuccess,
             message = if (clearStatus) null else prev.message,
-            models = cachedModels?.models.orEmpty(),
+            models = mergeConfirmedCapabilities(
+                models = cachedModels?.models.orEmpty(),
+                providerId = prefs.providerId,
+                confirmed = prefs.confirmedCapabilities,
+            ),
             modelsRefreshedAt = cachedModels?.refreshedAtMillis,
             selectedModelId = effectiveModelId,
             manualModelInput = effectiveModelId.orEmpty(),
@@ -866,6 +993,11 @@ class AiSettingsViewModel @Inject constructor(
             requestCount = usageRecorder.requestCount(),
             totalTokens = usageRecorder.totalTokens(),
             cacheEntries = cache.entryCount(),
+            fallbackPolicy = prefs.fallbackPolicy,
+            approvedFallbackProviderIds = prefs.approvedFallbackProviderIds,
+            taskRoutes = prefs.taskRoutes,
+            allowRemoteBulkEmbedding = prefs.allowRemoteBulkEmbedding,
+            confirmedCapabilities = prefs.confirmedCapabilities,
         )
     }
 
@@ -891,5 +1023,9 @@ class AiSettingsViewModel @Inject constructor(
 private fun AiProviderProtocol.shortLabel(strings: AppStrings): String = when (this) {
     AiProviderProtocol.EVREN -> "EVREN"
     AiProviderProtocol.OPENAI_COMPATIBLE -> strings.aiSettings.protocolOpenAi
+    AiProviderProtocol.OPENAI_RESPONSES -> "OpenAI Responses"
     AiProviderProtocol.ANTHROPIC_MESSAGES -> strings.aiSettings.protocolAnthropic
+    AiProviderProtocol.GOOGLE_GEMINI_NATIVE -> "Gemini Native"
+    AiProviderProtocol.OLLAMA_NATIVE -> "Ollama Native"
+    AiProviderProtocol.LM_STUDIO -> "LM Studio"
 }

@@ -88,6 +88,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferencesStore.setHoverButtonMiddleZoneBehavior(behavior) }
     }
 
+    fun setOcrScript(script: String) {
+        viewModelScope.launch { preferencesStore.setOcrScript(script) }
+    }
+
+    fun setPdfViewOcrEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesStore.setPdfViewOcrEnabled(enabled) }
+    }
+
     fun setTtsSpeechRate(rate: Float) {
         val clamped = rate.coerceIn(OfflineSpeechEngine.MIN_SPEECH_RATE, OfflineSpeechEngine.MAX_SPEECH_RATE)
         speechEngine.setSpeechRate(clamped)

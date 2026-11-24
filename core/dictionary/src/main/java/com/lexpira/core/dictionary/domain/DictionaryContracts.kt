@@ -37,8 +37,12 @@ data class DictionaryPack(
 
 @Serializable
 enum class PackCapability {
+    // Legacy EN/TR-specific values preserved for serialized manifest compatibility
     EN_DEFINITIONS, EN_SYNONYMS, EN_ANTONYMS, EN_EXAMPLES, EN_IPA, EN_FORMS,
     TR_GLOSSES, TR_EXAMPLES,
+    // Generalized language-agnostic capabilities for all SupportedLanguages
+    DEFINITIONS, SYNONYMS, ANTONYMS, EXAMPLES, IPA, FORMS,
+    TRANSLATION_GLOSSES, TRANSLATED_EXAMPLES,
 }
 
 /**

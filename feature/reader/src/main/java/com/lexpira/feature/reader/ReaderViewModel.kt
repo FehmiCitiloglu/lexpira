@@ -474,10 +474,16 @@ class ReaderViewModel private constructor(
             val text: String,
             val localEligible: Boolean,
             val localUnavailableReason: String? = null,
+            val localAvailability: com.lexpira.core.dictionary.language.LocalSummaryAvailability? = null,
             val sourceAnchor: DocumentTextAnchor? = null,
             val sourcePageIndex: Int = 0,
         ) : SummaryUi
         data object Working : SummaryUi
+        data class Downloading(
+            val bytesDownloaded: Long = 0L,
+            val totalBytes: Long = 0L,
+            val progressFraction: Float? = null,
+        ) : SummaryUi
         data class Result(
             val text: String,
             val provenance: String,
@@ -508,13 +514,37 @@ class ReaderViewModel private constructor(
             return
         }
         val localValidation = runCatching { com.lexpira.core.dictionary.language.SummaryInputPolicy.validate(trimmed) }
-        _summary.value = SummaryUi.Preview(
+        val initialPreview = SummaryUi.Preview(
             text = trimmed,
             localEligible = localValidation.isSuccess,
             localUnavailableReason = localValidation.exceptionOrNull()?.message,
+            localAvailability = null,
             sourceAnchor = sourceAnchor,
             sourcePageIndex = pageIndex,
         )
+        _summary.value = initialPreview
+        if (localValidation.isSuccess) {
+            summaryJob?.cancel()
+            summaryJob = viewModelScope.launch {
+                val availability = localSummary.checkAvailability()
+                val current = _summary.value as? SummaryUi.Preview ?: return@launch
+                if (current.text == trimmed) {
+                    val stillEligible = availability != com.lexpira.core.dictionary.language.LocalSummaryAvailability.UNAVAILABLE
+                    val reason = when (availability) {
+                        com.lexpira.core.dictionary.language.LocalSummaryAvailability.UNAVAILABLE ->
+                            "On-device AICore summarization is unavailable on this device."
+                        com.lexpira.core.dictionary.language.LocalSummaryAvailability.CONSENT_REQUIRED ->
+                            "Enable on-device Google language tools to use local summarization."
+                        else -> current.localUnavailableReason
+                    }
+                    _summary.value = current.copy(
+                        localEligible = stillEligible,
+                        localUnavailableReason = reason,
+                        localAvailability = availability,
+                    )
+                }
+            }
+        }
     }
     fun runLocalSummary() {
         val preview = _summary.value as? SummaryUi.Preview ?: return
@@ -525,24 +555,44 @@ class ReaderViewModel private constructor(
         summaryJob?.cancel()
         summaryJob = viewModelScope.launch {
             try {
-                _summary.value = SummaryUi.Result(
-                    text = localSummary.summarize(text, true),
-                    provenance = "Google AICore / Gemini Nano",
-                    isCloud = false,
-                    sourceAnchor = anchor,
-                    sourcePageIndex = pageIndex,
-                    sourceText = text,
-                )
-            }
-            catch (_: kotlinx.coroutines.TimeoutCancellationException) {
-                val strings = preferencesStore.currentStrings()
-                val providerLabel = activeAiProviderName.value
-                _summary.value = SummaryUi.Error(
-                    strings.reader.localSummaryTimeout(providerLabel),
-                    originalText = text,
-                    sourceAnchor = anchor,
-                    sourcePageIndex = pageIndex,
-                )
+                localSummary.summarizeWithProgress(text, allowDownload = true).collect { progress ->
+                    when (progress) {
+                        com.lexpira.core.dictionary.language.LocalSummaryProgress.Checking,
+                        com.lexpira.core.dictionary.language.LocalSummaryProgress.Summarizing,
+                        -> _summary.value = SummaryUi.Working
+                        is com.lexpira.core.dictionary.language.LocalSummaryProgress.Downloading -> {
+                            _summary.value = SummaryUi.Downloading(
+                                bytesDownloaded = progress.bytesDownloaded,
+                                totalBytes = progress.totalBytes,
+                                progressFraction = progress.progressFraction,
+                            )
+                        }
+                        is com.lexpira.core.dictionary.language.LocalSummaryProgress.Completed -> {
+                            _summary.value = SummaryUi.Result(
+                                text = progress.summary,
+                                provenance = "Google AICore / Gemini Nano",
+                                isCloud = false,
+                                sourceAnchor = anchor,
+                                sourcePageIndex = pageIndex,
+                                sourceText = text,
+                            )
+                        }
+                        is com.lexpira.core.dictionary.language.LocalSummaryProgress.Failed -> {
+                            val strings = preferencesStore.currentStrings()
+                            val providerLabel = activeAiProviderName.value
+                            _summary.value = SummaryUi.Error(
+                                message = if (progress.isTimeout) {
+                                    strings.reader.localSummaryTimeout(providerLabel)
+                                } else {
+                                    progress.message.ifBlank { strings.reader.localSummaryUnavailable(providerLabel) }
+                                },
+                                originalText = text,
+                                sourceAnchor = anchor,
+                                sourcePageIndex = pageIndex,
+                            )
+                        }
+                    }
+                }
             }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) {
@@ -619,6 +669,40 @@ class ReaderViewModel private constructor(
     fun dismissSummary() { summaryJob?.cancel(); _summary.value = SummaryUi.Hidden }
     private var ocrJob: Job? = null
 
+    fun isPdfViewOcrConsentGranted(): Boolean =
+        languagePreferences.mlKitEnabled && userPreferences.value.pdfViewOcrEnabled
+
+    suspend fun recognizePdfViewBitmap(bitmap: android.graphics.Bitmap): List<com.lexpira.core.pdf.RecognizedOcrToken> {
+        val script = com.lexpira.core.dictionary.language.OcrScript.fromNameOrDefault(userPreferences.value.ocrScript)
+        val key = "pdfview-${documentId ?: "doc"}-${bitmap.width}x${bitmap.height}-${bitmap.generationId}"
+        val page = languageTools.recognize(
+            bitmap = bitmap,
+            widthPoints = bitmap.width.toFloat(),
+            heightPoints = bitmap.height.toFloat(),
+            key = key,
+            script = script,
+        )
+        return page.words.map { w ->
+            com.lexpira.core.pdf.RecognizedOcrToken(
+                text = w.text,
+                boundsPx = android.graphics.Rect(
+                    w.left.toInt(),
+                    w.top.toInt(),
+                    w.right.toInt().coerceAtLeast(w.left.toInt() + 1),
+                    w.bottom.toInt().coerceAtLeast(w.top.toInt() + 1),
+                ),
+            )
+        }
+    }
+
+    fun setPdfViewOcrEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesStore.setPdfViewOcrEnabled(enabled) }
+    }
+
+    fun setOcrScript(script: com.lexpira.core.dictionary.language.OcrScript) {
+        viewModelScope.launch { preferencesStore.setOcrScript(script.name) }
+    }
+
     fun recognizePage(page: Int) {
         if (!languagePreferences.mlKitEnabled) {
             _ocr.value = OcrUi(message = cachedStrings.reader.enableGoogleToolsForOcr)
@@ -642,7 +726,10 @@ class ReaderViewModel private constructor(
                         source.getBitmap(android.util.Size(maxOf(1, (size.widthPoints * scale).toInt()),
                             maxOf(1, (size.heightPoints * scale).toInt())), null)
                     }
-                    try { languageTools.recognize(bitmap, size.widthPoints, size.heightPoints, key) }
+                    try {
+                        val script = com.lexpira.core.dictionary.language.OcrScript.fromNameOrDefault(userPreferences.value.ocrScript)
+                        languageTools.recognize(bitmap, size.widthPoints, size.heightPoints, key, script)
+                    }
                     finally { bitmap.recycle() }
                 }
                 ocrPages[page] = result
@@ -1556,6 +1643,27 @@ class ReaderViewModel private constructor(
                 updatedAt = timeProvider.nowMillis(),
             ) is AppResult.Ok
             withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
+
+    /** Renders a lasso-selected PDF region to a Bitmap for explicit-consent BYOK Vision analysis. */
+    fun renderLassoRegionBitmap(
+        region: com.lexpira.core.ink.LassoRegion,
+        onRendered: (Bitmap?) -> Unit,
+    ) {
+        val pdfSession = session as? AndroidxPdfSession ?: run {
+            onRendered(null)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val cropRect = PageRect(
+                left = region.bounds.left,
+                top = region.bounds.top,
+                right = region.bounds.right,
+                bottom = region.bounds.bottom,
+            )
+            val bitmap = pdfSession.renderRegionBitmap(region.pageIndex, cropRect)
+            withContext(Dispatchers.Main) { onRendered(bitmap) }
         }
     }
 

@@ -73,6 +73,8 @@ internal fun RegionOcrSheet(
     onClipFigureToNote: ((String) -> Unit)? = null,
     onCreateStudyCard: ((String) -> Unit)? = null,
     onCreateImageOcclusion: (() -> Unit)? = null,
+    onAnalyzeWithVision: (() -> Unit)? = null,
+    onSocraticRead: ((String) -> Unit)? = null,
 ) {
     if (state is ReaderViewModel.RegionOcrUi.Hidden) return
     val strings = LocalAppStrings.current
@@ -187,6 +189,19 @@ internal fun RegionOcrSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (onAnalyzeWithVision != null) {
+                            FilledTonalButton(onClick = onAnalyzeWithVision) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                        "Görsel AI (LaTeX / Tablo)"
+                                    } else {
+                                        "Vision AI (LaTeX / Table)"
+                                    },
+                                )
+                            }
+                        }
                         if (onClipFigureToNote != null) {
                             FilledTonalButton(onClick = { onClipFigureToNote("") }) {
                                 Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -279,6 +294,35 @@ internal fun RegionOcrSheet(
                             Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(strings.reader.regionOcrSaveNote)
+                        }
+                        if (onAnalyzeWithVision != null) {
+                            FilledTonalButton(onClick = onAnalyzeWithVision) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                        "Görsel AI (LaTeX / Tablo)"
+                                    } else {
+                                        "Vision AI (LaTeX / Table)"
+                                    },
+                                )
+                            }
+                        }
+                        if (onSocraticRead != null) {
+                            OutlinedButton(
+                                onClick = { onSocraticRead(cleanText) },
+                                enabled = hasText,
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                        "Sokratik"
+                                    } else {
+                                        "Socratic"
+                                    },
+                                )
+                            }
                         }
                         if (onClipFigureToNote != null) {
                             FilledTonalButton(onClick = { onClipFigureToNote(cleanText) }) {

@@ -452,6 +452,53 @@ fun SettingsScreen(
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            val isTrSettings = strings.language == AppLanguage.TURKISH
+            SectionTitle(if (isTrSettings) "Çevrimdışı OCR & Taranmış PDF" else "On-Device OCR & Scanned PDFs")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isTrSettings) "Taranmış PDF'lerde Yerel Metin Seçimi (PdfView OCR)" else "Scanned PDF Text Selection (PdfView OCR)",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        if (isTrSettings) {
+                            "Yalnızca cihaz içi Google dil araçları onayı verildiğinde çalışır; metin sunucuya gönderilmez."
+                        } else {
+                            "Runs strictly on-device when ML Kit consent is granted; never uploads pages."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = prefs.pdfViewOcrEnabled,
+                    onCheckedChange = viewModel::setPdfViewOcrEnabled,
+                )
+            }
+            Text(
+                if (isTrSettings) "OCR Alfabe / Betik (Script)" else "OCR Script",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("LATIN" to "Latin (EN/TR/EU)", "CHINESE" to "Chinese", "DEVANAGARI" to "Devanagari", "JAPANESE" to "Japanese", "KOREAN" to "Korean").forEach { (code, label) ->
+                    FilterChip(
+                        selected = prefs.ocrScript.equals(code, ignoreCase = true),
+                        onClick = { viewModel.setOcrScript(code) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
             SectionTitle(strings.settings.aboutSection)
             Row(
                 modifier = Modifier

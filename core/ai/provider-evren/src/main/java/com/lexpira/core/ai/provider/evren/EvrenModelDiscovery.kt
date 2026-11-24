@@ -5,7 +5,9 @@ import com.lexpira.core.ai.api.AIModel
 import com.lexpira.core.ai.api.AIModelDiscovery
 import com.lexpira.core.ai.api.CapabilityClaim
 import com.lexpira.core.ai.api.CapabilityEvidence
+import com.lexpira.core.ai.api.ModelDescriptor
 import com.lexpira.core.ai.api.ModelRefreshResult
+import com.lexpira.core.ai.api.ModelVerificationStatus
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
 import javax.inject.Inject
@@ -27,6 +29,14 @@ class EvrenModelDiscovery internal constructor(
         credentialStore: com.lexpira.core.security.CredentialStore,
     ) : this(
         http = EvrenHttpClient(),
+        credentialStore = credentialStore,
+    )
+
+    internal constructor(
+        http: EvrenHttpClient,
+        credentialStore: com.lexpira.core.security.CredentialStore,
+    ) : this(
+        http = http,
         apiKeyProvider = {
             when (val key = credentialStore.readApiKey(EvrenConfig.PROVIDER_ID)) {
                 is AppResult.Ok -> AppResult.Ok(key.value)
@@ -49,14 +59,16 @@ class EvrenModelDiscovery internal constructor(
                 when (val decoded = http.decode(response.value.body, EvrenModelsResponse.serializer())) {
                     is AppResult.Err -> decoded
                     is AppResult.Ok -> {
+                        val refreshedAt = System.currentTimeMillis()
                         val models = decoded.value.data
                             .filterNot { it.id.trim().lowercase() in EvrenConfig.RETIRED_MODEL_IDS }
                             .map { it.toAiModel() }
                             .sortedBy(::modelSortPriority)
                         val result = ModelRefreshResult(
                             models = models,
-                            refreshedAtMillis = System.currentTimeMillis(),
+                            refreshedAtMillis = refreshedAt,
                             unknownModelIds = models.filter { it.capabilities.isEmpty() }.map { it.id },
+                            descriptors = models.map { it.toDescriptor(refreshedAt) },
                         )
                         cachedResult = result
                         AppResult.Ok(result)
@@ -67,6 +79,9 @@ class EvrenModelDiscovery internal constructor(
     }
 
     override fun cached(): ModelRefreshResult? = cachedResult
+
+    override fun descriptors(): List<ModelDescriptor> =
+        cachedResult?.let { snap -> snap.descriptors.ifEmpty { snap.models.map { it.toDescriptor(snap.refreshedAtMillis) } } }.orEmpty()
 
     private fun EvrenModelEntry.toAiModel(): AIModel {
         val claims = ArrayList<CapabilityClaim>()
@@ -113,6 +128,11 @@ class EvrenModelDiscovery internal constructor(
         }
 
         val unique = claims.distinctBy { it.capability }
+        val status = if (unique.any { it.evidence == CapabilityEvidence.CONFIRMED_BY_API }) {
+            ModelVerificationStatus.REPORTED_BY_API
+        } else {
+            ModelVerificationStatus.UNKNOWN
+        }
         return AIModel(
             id = id,
             providerId = EvrenConfig.PROVIDER_ID,
@@ -120,6 +140,7 @@ class EvrenModelDiscovery internal constructor(
             capabilities = unique,
             maxContextTokens = contextLength,
             maxOutputTokens = maxOutputTokens,
+            verificationStatus = status,
         )
     }
 

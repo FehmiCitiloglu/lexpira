@@ -44,9 +44,17 @@ import com.lexpira.core.document.bibliography.BibliographyRepository
 import com.lexpira.core.dictionary.domain.LexicalProvenance
 import com.lexpira.core.learning.ai.AiCardSuggestionPreview
 import com.lexpira.core.learning.ai.ProposedCardItem
+import com.lexpira.core.ai.domain.rag.RelatedNoteSuggestion
+import com.lexpira.core.ai.domain.rag.RelatedNotesEngine
+import com.lexpira.core.ai.domain.research.ConceptWithOccurrences
+import com.lexpira.core.ai.domain.research.DocumentComparisonEngine
+import com.lexpira.core.ai.domain.research.DocumentComparisonReport
+import com.lexpira.core.ai.domain.research.ResearchConceptService
 import com.lexpira.core.learning.bridge.LearningCaptureBridge
 import com.lexpira.core.learning.bridge.QuickCardRequest
 import com.lexpira.core.learning.domain.LearningDeck
+import com.lexpira.core.pdf.rag.PdfFullTextSearchHit
+import com.lexpira.core.pdf.rag.PdfFullTextSearchService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +71,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
+
+/** Search scope toggle in the Research Notebook list pane. */
+enum class ResearchSearchTab {
+    NOTES,
+    PDF_CONTENT,
+}
 
 /** Date range presets used by the notebook filter sheet. */
 enum class DateRangePreset {
@@ -98,6 +112,10 @@ class ResearchNotebookViewModel @Inject constructor(
     private val timeProvider: TimeProvider,
     private val preferencesSource: UserPreferenceSource,
     private val learningCaptureBridge: LearningCaptureBridge,
+    private val pdfFullTextSearchService: PdfFullTextSearchService,
+    private val relatedNotesEngine: RelatedNotesEngine,
+    private val conceptService: ResearchConceptService,
+    private val comparisonEngine: DocumentComparisonEngine,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -158,10 +176,21 @@ class ResearchNotebookViewModel @Inject constructor(
         val excerptsById: Map<String, FigureExcerpt> = emptyMap(),
         val hasAnchorWarning: Boolean = false,
         val sourceReference: SourceReference? = null,
+        val relatedNotes: List<RelatedNoteSuggestion> = emptyList(),
+    )
+
+    data class ComparisonUiState(
+        val selectedDocumentIds: Set<String> = emptySet(),
+        val loading: Boolean = false,
+        val report: DocumentComparisonReport? = null,
+        val error: String? = null,
     )
 
     data class UiState(
         val query: String = "",
+        val searchTab: ResearchSearchTab = ResearchSearchTab.NOTES,
+        val pdfHits: List<PdfFullTextSearchHit> = emptyList(),
+        val pdfSearching: Boolean = false,
         val filter: ResearchFilter = ResearchFilter(),
         val dateRangePreset: DateRangePreset = DateRangePreset.ANYTIME,
         val sort: ResearchSortOrder = ResearchSortOrder.BY_DATE_DESC,
@@ -180,6 +209,9 @@ class ResearchNotebookViewModel @Inject constructor(
         val message: String? = null,
         val learningDecks: List<LearningDeck> = emptyList(),
         val quickCardAi: QuickCardAiUiState = QuickCardAiUiState(),
+        val concepts: List<ConceptWithOccurrences> = emptyList(),
+        val extractingConcepts: Boolean = false,
+        val comparison: ComparisonUiState = ComparisonUiState(),
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -216,11 +248,37 @@ class ResearchNotebookViewModel @Inject constructor(
                 Triple(query, filter.copy(query = query), sort)
             }
                 .debounce(SEARCH_DEBOUNCE_MS)
-                .collect { (query, filter, sort) -> refresh(query, filter, sort) }
+                .collect { (query, filter, sort) ->
+                    refresh(query, filter, sort)
+                    if (_uiState.value.searchTab == ResearchSearchTab.PDF_CONTENT) {
+                        runPdfContentSearch(query)
+                    }
+                }
         }
     }
 
     // ---- search / filter / sort ----------------------------------------------
+
+    fun setSearchTab(tab: ResearchSearchTab) {
+        _uiState.update { it.copy(searchTab = tab) }
+        if (tab == ResearchSearchTab.PDF_CONTENT) {
+            viewModelScope.launch { runPdfContentSearch(_uiState.value.query) }
+        }
+    }
+
+    private suspend fun runPdfContentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _uiState.update { it.copy(pdfHits = emptyList(), pdfSearching = false) }
+            return
+        }
+        _uiState.update { it.copy(pdfSearching = true) }
+        val docFilter = _uiState.value.filter.documentId?.value
+        val hits = runCatching {
+            pdfFullTextSearchService.searchPdfContent(rawQuery = clean, documentId = docFilter, limit = 50)
+        }.getOrDefault(emptyList())
+        _uiState.update { it.copy(pdfHits = hits, pdfSearching = false) }
+    }
 
     /** Debounced query text; blank browses the notebook instead of searching. */
     fun onQueryChange(query: String) {
@@ -403,6 +461,9 @@ class ResearchNotebookViewModel @Inject constructor(
                 strings.research.workspace2.synthesisNoteBadge
             }
             val excerptsById = figureExcerptRepository.all().associateBy { it.id.value }
+            val relatedNotes = runCatching {
+                relatedNotesEngine.findRelatedNotes(annotationId.value, limit = 5)
+            }.getOrDefault(emptyList())
             val detail = NoteDetail(
                 annotation = annotation,
                 documentTitle = documentTitle,
@@ -417,6 +478,7 @@ class ResearchNotebookViewModel @Inject constructor(
                 excerptsById = excerptsById,
                 hasAnchorWarning = hasAnchorWarning,
                 sourceReference = reference,
+                relatedNotes = relatedNotes,
             )
             _uiState.update { it.copy(selection = SelectionState.Detail(detail)) }
         }
@@ -1120,6 +1182,84 @@ class ResearchNotebookViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    // ---- Phase 8: Concepts & Multi-Document Comparison -----------------------
+
+    fun refreshConcepts() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = runCatching { conceptService.allConceptsWithOccurrences() }.getOrDefault(emptyList())
+            _uiState.update { it.copy(concepts = loaded) }
+        }
+    }
+
+    fun extractConceptsForDocument(documentId: String, useAi: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(extractingConcepts = true) }
+            // Ensure local index exists before extracting concepts
+            pdfFullTextSearchService.indexDocument(documentId)
+            val res = conceptService.extractConceptsForDocument(
+                documentId = documentId,
+                useAiWhenAvailable = useAi,
+                explicitConsent = useAi,
+            )
+            val refreshed = runCatching { conceptService.allConceptsWithOccurrences() }.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    extractingConcepts = false,
+                    concepts = refreshed,
+                    message = when (res) {
+                        is AppResult.Ok -> "Extracted ${res.value.size} concept(s)."
+                        is AppResult.Err -> res.error.toString()
+                    },
+                )
+            }
+        }
+    }
+
+    fun confirmConcept(conceptId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            conceptService.confirmConcept(conceptId)
+            val refreshed = conceptService.allConceptsWithOccurrences()
+            _uiState.update { it.copy(concepts = refreshed) }
+        }
+    }
+
+    fun rejectConcept(conceptId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            conceptService.rejectConcept(conceptId)
+            val refreshed = conceptService.allConceptsWithOccurrences()
+            _uiState.update { it.copy(concepts = refreshed) }
+        }
+    }
+
+    fun toggleComparisonDocument(documentId: String) {
+        _uiState.update { state ->
+            val current = state.comparison.selectedDocumentIds
+            val next = if (documentId in current) current - documentId else current + documentId
+            state.copy(comparison = state.comparison.copy(selectedDocumentIds = next, error = null))
+        }
+    }
+
+    fun runDocumentComparison() {
+        val selectedIds = _uiState.value.comparison.selectedDocumentIds.toList()
+        if (selectedIds.size < 2 || _uiState.value.comparison.loading) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(comparison = it.comparison.copy(loading = true, error = null)) }
+            selectedIds.forEach { pdfFullTextSearchService.indexDocument(it) }
+            when (val res = comparisonEngine.compareDocuments(selectedIds, explicitConsent = true)) {
+                is AppResult.Ok -> _uiState.update {
+                    it.copy(comparison = it.comparison.copy(loading = false, report = res.value, error = null))
+                }
+                is AppResult.Err -> _uiState.update {
+                    it.copy(comparison = it.comparison.copy(loading = false, error = res.error.toString()))
+                }
+            }
+        }
+    }
+
+    fun clearComparisonReport() {
+        _uiState.update { it.copy(comparison = it.comparison.copy(report = null, error = null)) }
     }
 
     private fun exportFileName(format: ExportFormat): String {

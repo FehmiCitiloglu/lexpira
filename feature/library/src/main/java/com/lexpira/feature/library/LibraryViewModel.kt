@@ -36,10 +36,15 @@ import com.lexpira.core.document.bibliography.RemoteLookupPreview
 import com.lexpira.core.document.bibliography.RemoteMetadataResolver
 import com.lexpira.core.document.bibliography.ResolvedMetadataCandidate
 import com.lexpira.core.pdf.PdfThumbnailGenerator
+import com.lexpira.core.pdf.rag.PdfFullTextIndexScheduler
+import com.lexpira.core.pdf.rag.PdfFullTextSearchHit
+import com.lexpira.core.pdf.rag.PdfFullTextSearchService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -93,7 +98,26 @@ class LibraryViewModel @Inject constructor(
     private val metadataReader: DocumentMetadataReader,
     private val remoteMetadataResolver: RemoteMetadataResolver,
     private val focusTimerManager: FocusTimerManager,
+    private val pdfFullTextSearchService: PdfFullTextSearchService,
+    private val pdfFullTextIndexScheduler: PdfFullTextIndexScheduler,
 ) : ViewModel() {
+
+    private val _pdfContentSearchMode = MutableStateFlow(false)
+    val pdfContentSearchMode: StateFlow<Boolean> = _pdfContentSearchMode.asStateFlow()
+
+    private val _pdfContentHits = MutableStateFlow<List<PdfFullTextSearchHit>>(emptyList())
+    val pdfContentHits: StateFlow<List<PdfFullTextSearchHit>> = _pdfContentHits.asStateFlow()
+
+    private val _isSearchingPdfContent = MutableStateFlow(false)
+    val isSearchingPdfContent: StateFlow<Boolean> = _isSearchingPdfContent.asStateFlow()
+
+    private val _isIndexingPaused = MutableStateFlow(false)
+    val isIndexingPaused: StateFlow<Boolean> = _isIndexingPaused.asStateFlow()
+
+    val indexStatuses = pdfFullTextSearchService.observeIndexStatuses()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private var pdfContentSearchJob: Job? = null
 
     data class PendingDeletion(
         val document: LibraryDocument,
@@ -283,6 +307,51 @@ class LibraryViewModel @Inject constructor(
 
     fun setSearchQuery(query: String) {
         searchQuery.value = query
+        if (_pdfContentSearchMode.value) {
+            triggerPdfContentSearch(query)
+        }
+    }
+
+    fun setPdfContentSearchMode(enabled: Boolean) {
+        _pdfContentSearchMode.value = enabled
+        if (enabled) {
+            triggerPdfContentSearch(searchQuery.value)
+        } else {
+            pdfContentSearchJob?.cancel()
+            _pdfContentHits.value = emptyList()
+            _isSearchingPdfContent.value = false
+        }
+    }
+
+    fun indexAllDocumentsNow() {
+        _isIndexingPaused.value = false
+        pdfFullTextIndexScheduler.enqueueAllPending()
+    }
+
+    fun togglePauseIndexing() {
+        val nextPaused = !_isIndexingPaused.value
+        _isIndexingPaused.value = nextPaused
+        if (nextPaused) {
+            pdfFullTextIndexScheduler.pauseIndexing()
+        } else {
+            pdfFullTextIndexScheduler.resumeIndexing()
+        }
+    }
+
+    private fun triggerPdfContentSearch(query: String) {
+        pdfContentSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _pdfContentHits.value = emptyList()
+            _isSearchingPdfContent.value = false
+            return
+        }
+        pdfContentSearchJob = viewModelScope.launch {
+            _isSearchingPdfContent.value = true
+            delay(200L)
+            _pdfContentHits.value = pdfFullTextSearchService.searchPdfContent(trimmed, limit = 60)
+            _isSearchingPdfContent.value = false
+        }
     }
 
     fun setSort(sort: LibrarySort) {
@@ -567,6 +636,9 @@ class LibraryViewModel @Inject constructor(
                 when (val result = repository.importFromUriWithStatus(uris.first(), copyToStorage = copyImports.value)) {
                     is AppResult.Ok -> {
                         val outcome = result.value
+                        if (!outcome.wasDuplicate) {
+                            pdfFullTextIndexScheduler.enqueueDocument(outcome.document.id.value)
+                        }
                         message.value = if (outcome.wasDuplicate) {
                             strings.library.duplicateAlreadyInLibrary(outcome.document.title)
                         } else {
@@ -585,7 +657,12 @@ class LibraryViewModel @Inject constructor(
                 for (uri in uris) {
                     when (val result = repository.importFromUriWithStatus(uri, copyToStorage = copyImports.value)) {
                         is AppResult.Ok -> {
-                            if (result.value.wasDuplicate) duplicates++ else added++
+                            if (result.value.wasDuplicate) {
+                                duplicates++
+                            } else {
+                                added++
+                                pdfFullTextIndexScheduler.enqueueDocument(result.value.document.id.value)
+                            }
                         }
                         is AppResult.Err -> {
                             lastError = result.error.toUserMessage(strings.library.importFailedFallback)

@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.lexpira.core.database.LexpiraDatabase
 import com.lexpira.core.database.LexpiraMigrations
 import com.lexpira.core.database.dao.AiMetadataDao
+import com.lexpira.core.database.dao.AiV2MetricsDao
 import com.lexpira.core.database.dao.LookupHistoryDao
 import com.lexpira.core.database.dao.AnnotationDao
 import com.lexpira.core.database.dao.BrushPresetDao
@@ -20,10 +21,12 @@ import com.lexpira.core.database.dao.FigureExcerptDao
 import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.dao.LibraryShelfDao
 import com.lexpira.core.database.dao.PdfEditDao
+import com.lexpira.core.database.dao.PdfSearchIndexDao
 import com.lexpira.core.database.dao.ReadingPositionDao
 import com.lexpira.core.database.dao.ReadingSessionDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
+import com.lexpira.core.database.dao.ResearchRagDao
 import com.lexpira.core.database.dao.SynthesisMatrixDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.dao.CardSchedulingStateDao
@@ -161,4 +164,13 @@ object DatabaseModule {
 
     @Provides
     fun providePdfEditDao(db: LexpiraDatabase): PdfEditDao = db.pdfEditDao()
+
+    @Provides
+    fun providePdfSearchIndexDao(db: LexpiraDatabase): PdfSearchIndexDao = db.pdfSearchIndexDao()
+
+    @Provides
+    fun provideResearchRagDao(db: LexpiraDatabase): ResearchRagDao = db.researchRagDao()
+
+    @Provides
+    fun provideAiV2MetricsDao(db: LexpiraDatabase): AiV2MetricsDao = db.aiV2MetricsDao()
 }

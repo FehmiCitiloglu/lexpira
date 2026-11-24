@@ -424,6 +424,13 @@ class DefaultPdfEditEngine @Inject constructor(
                 // Invalidate stale OCR cache from superseded revisions.
                 database.pdfEditDao().invalidateOcrCacheExceptRevision(latest.sourceDocumentId, savedRevId)
 
+                // Mark cross-PDF FTS & RAG chunk index stale so background worker reindexes the new revision.
+                database.pdfSearchIndexDao().updateStatus(
+                    documentId = latest.sourceDocumentId,
+                    status = "STALE",
+                    updatedAt = now,
+                )
+
                 database.pdfEditDao().updateSessionState(
                     sessionId = sessionId,
                     state = EditSessionState.COMMITTED.name,

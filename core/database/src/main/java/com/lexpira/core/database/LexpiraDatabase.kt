@@ -3,6 +3,7 @@ package com.lexpira.core.database
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.lexpira.core.database.dao.AiMetadataDao
+import com.lexpira.core.database.dao.AiV2MetricsDao
 import com.lexpira.core.database.dao.LookupHistoryDao
 import com.lexpira.core.database.dao.AnnotationDao
 import com.lexpira.core.database.dao.BrushPresetDao
@@ -18,10 +19,12 @@ import com.lexpira.core.database.dao.FigureExcerptDao
 import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.dao.LibraryShelfDao
 import com.lexpira.core.database.dao.PdfEditDao
+import com.lexpira.core.database.dao.PdfSearchIndexDao
 import com.lexpira.core.database.dao.ReadingPositionDao
 import com.lexpira.core.database.dao.ReadingSessionDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
+import com.lexpira.core.database.dao.ResearchRagDao
 import com.lexpira.core.database.dao.SynthesisMatrixDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.dao.CardSchedulingStateDao
@@ -50,16 +53,21 @@ import com.lexpira.core.database.entity.SchedulerPresetEntity
 import com.lexpira.core.database.entity.StudyCardEntity
 import com.lexpira.core.database.entity.StudySessionEntity
 import com.lexpira.core.database.entity.AiCacheEntity
+import com.lexpira.core.database.entity.AiProviderConnectionEntity
+import com.lexpira.core.database.entity.AiTaskRouteEntity
 import com.lexpira.core.database.entity.AiUsageEntity
+import com.lexpira.core.database.entity.AiUsageMetricsEntity
 import com.lexpira.core.database.entity.AnnotationEntity
 import com.lexpira.core.database.entity.AnnotationRelationEntity
 import com.lexpira.core.database.entity.AnnotationTagEntity
 import com.lexpira.core.database.entity.AnchorHistoryEntity
 import com.lexpira.core.database.entity.BrushPresetEntity
+import com.lexpira.core.database.entity.ChunkEmbeddingEntity
 import com.lexpira.core.database.entity.CollectionEntity
 import com.lexpira.core.database.entity.CollectionItemEntity
 import com.lexpira.core.database.entity.CommentEntity
 import com.lexpira.core.database.entity.CommentThreadEntity
+import com.lexpira.core.database.entity.ConceptOccurrenceEntity
 import com.lexpira.core.database.entity.DocumentAnchorEntity
 import com.lexpira.core.database.entity.DocumentBookmarkEntity
 import com.lexpira.core.database.entity.DocumentEntity
@@ -67,6 +75,7 @@ import com.lexpira.core.database.entity.DocumentMetadataEntity
 import com.lexpira.core.database.entity.DocumentPageIdentityEntity
 import com.lexpira.core.database.entity.DocumentRevisionEntity
 import com.lexpira.core.database.entity.DocumentTocCacheEntity
+import com.lexpira.core.database.entity.EmbeddingProfileEntity
 import com.lexpira.core.database.entity.FigureExcerptEntity
 import com.lexpira.core.database.entity.ImportedPdfAnnotationEntity
 import com.lexpira.core.database.entity.InkStrokeEntity
@@ -74,11 +83,17 @@ import com.lexpira.core.database.entity.LibraryShelfEntity
 import com.lexpira.core.database.entity.MatrixCellEntity
 import com.lexpira.core.database.entity.MatrixColumnEntity
 import com.lexpira.core.database.entity.NoteCategoryEntity
+import com.lexpira.core.database.entity.NoteEmbeddingEntity
 import com.lexpira.core.database.entity.OcrPageCacheEntity
 import com.lexpira.core.database.entity.PdfEditSessionEntity
+import com.lexpira.core.database.entity.PdfIndexStatusEntity
+import com.lexpira.core.database.entity.PdfPageFtsEntity
 import com.lexpira.core.database.entity.PdfPendingOperationEntity
 import com.lexpira.core.database.entity.ReadingPositionEntity
 import com.lexpira.core.database.entity.ReadingSessionEntity
+import com.lexpira.core.database.entity.ResearchChunkEntity
+import com.lexpira.core.database.entity.ResearchChunksFtsEntity
+import com.lexpira.core.database.entity.ResearchConceptEntity
 import com.lexpira.core.database.entity.ResearchFtsEntity
 import com.lexpira.core.database.entity.ShelfDocumentEntity
 import com.lexpira.core.database.entity.SynthesisMatrixEntity
@@ -145,8 +160,20 @@ import com.lexpira.core.database.entity.WordLookupHistoryEntity
         PdfPendingOperationEntity::class,
         ImportedPdfAnnotationEntity::class,
         OcrPageCacheEntity::class,
+        PdfPageFtsEntity::class,
+        PdfIndexStatusEntity::class,
+        AiProviderConnectionEntity::class,
+        AiTaskRouteEntity::class,
+        ResearchChunkEntity::class,
+        ResearchChunksFtsEntity::class,
+        EmbeddingProfileEntity::class,
+        ChunkEmbeddingEntity::class,
+        NoteEmbeddingEntity::class,
+        ResearchConceptEntity::class,
+        ConceptOccurrenceEntity::class,
+        AiUsageMetricsEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class LexpiraDatabase : RoomDatabase() {
@@ -186,6 +213,9 @@ abstract class LexpiraDatabase : RoomDatabase() {
     abstract fun learningNoteTagDao(): LearningNoteTagDao
     abstract fun incrementalReadingDao(): IncrementalReadingDao
     abstract fun pdfEditDao(): PdfEditDao
+    abstract fun pdfSearchIndexDao(): PdfSearchIndexDao
+    abstract fun researchRagDao(): ResearchRagDao
+    abstract fun aiV2MetricsDao(): AiV2MetricsDao
 
     companion object {
         const val NAME = "lexpira.db"

@@ -2,6 +2,12 @@ package com.lexpira.core.ai.provider.evren
 
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -13,8 +19,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.TreeMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Thin, well-behaved HTTP executor for the EVREN gateway:
@@ -33,6 +41,8 @@ class EvrenHttpClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(65, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build(),
     private val json: Json = Json {
         ignoreUnknownKeys = true
@@ -47,6 +57,13 @@ class EvrenHttpClient(
         val body: String,
         val headers: Map<String, String>,
     )
+
+    sealed interface SseEvent {
+        data class Data(val payload: String) : SseEvent
+        data class NonStreamJson(val result: HttpResult) : SseEvent
+        data object Done : SseEvent
+        data class Error(val error: AppError) : SseEvent
+    }
 
     suspend fun get(
         path: String,
@@ -87,8 +104,104 @@ class EvrenHttpClient(
     fun encodeChatRequest(request: EvrenChatRequest): String =
         json.encodeToString(EvrenChatRequest.serializer(), request)
 
+    fun encodeEmbeddingRequest(request: EvrenEmbeddingRequest): String =
+        json.encodeToString(EvrenEmbeddingRequest.serializer(), request)
+
+    fun encodeRerankRequest(request: EvrenRerankRequest): String =
+        json.encodeToString(EvrenRerankRequest.serializer(), request)
+
     fun encodeTermsAccept(version: Int): String =
         json.encodeToString(EvrenTermsAcceptRequest.serializer(), EvrenTermsAcceptRequest(version))
+
+    fun postSseStream(
+        path: String,
+        apiKey: String,
+        bodyJson: String,
+        timeoutMillis: Long,
+    ): Flow<SseEvent> = flow {
+        val request = Request.Builder()
+            .url(baseUrl.trimEnd('/') + path)
+            .header(EvrenConfig.HEADER_API_KEY, apiKey)
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream, application/json")
+            .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val readTimeoutMs = timeoutMillis.coerceIn(30_000L, 180_000L)
+        val call = client.newBuilder()
+            .connectTimeout(20_000L, TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            // Never kill an active SSE stream with a short total wall-clock callTimeout;
+            // readTimeout guards stalled streams and coroutine cancellation calls call.cancel().
+            .callTimeout(0L, TimeUnit.MILLISECONDS)
+            .build()
+            .newCall(request)
+        try {
+            val response = suspendCancellableCoroutine<Response> { cont ->
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        if (cont.isActive) cont.resume(response) else response.close()
+                    }
+                })
+            }
+            response.use { res ->
+                val headers = TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
+                for (name in res.headers.names()) {
+                    headers[name] = res.header(name).orEmpty()
+                }
+                if (!res.isSuccessful) {
+                    val body = res.body?.string().orEmpty()
+                    emit(SseEvent.Error(mapError(HttpResult(res.code, body, headers))))
+                    return@flow
+                }
+                val contentType = res.header("Content-Type").orEmpty().lowercase()
+                if ("text/event-stream" !in contentType) {
+                    val body = res.body?.string().orEmpty()
+                    emit(SseEvent.NonStreamJson(HttpResult(res.code, body, headers)))
+                    return@flow
+                }
+                val source = res.body?.source()
+                if (source == null) {
+                    emit(SseEvent.Error(AppError.InvalidResponse("Empty EVREN SSE stream")))
+                    return@flow
+                }
+                while (!source.exhausted()) {
+                    currentCoroutineContext().ensureActive()
+                    val line = source.readUtf8Line() ?: break
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty() || trimmed.startsWith(":")) continue
+                    if (trimmed.startsWith("data:")) {
+                        val payload = trimmed.removePrefix("data:").trim()
+                        if (payload == "[DONE]") {
+                            emit(SseEvent.Done)
+                            return@flow
+                        }
+                        if (payload.isNotEmpty()) {
+                            emit(SseEvent.Data(payload))
+                        }
+                    }
+                }
+                emit(SseEvent.Done)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            call.cancel()
+            val cause = e.cause
+            if (cause is java.io.InterruptedIOException) {
+                emit(SseEvent.Error(AppError.Timeout()))
+            } else if (cause is IOException) {
+                emit(SseEvent.Error(AppError.Network("Network error: ${cause.message}", cause)))
+            } else {
+                throw e
+            }
+        } catch (e: java.io.InterruptedIOException) {
+            emit(SseEvent.Error(AppError.Timeout()))
+        } catch (e: IOException) {
+            emit(SseEvent.Error(AppError.Network("Network error: ${e.message}", e)))
+        }
+    }.flowOn(Dispatchers.IO)
 
     /** Maps a completed HTTP response (non-2xx) onto the typed error taxonomy. */
     fun mapError(result: HttpResult): AppError {
@@ -184,14 +297,17 @@ class EvrenHttpClient(
     }
 
     private suspend fun executeOnce(request: Request, timeoutMillis: Long): AppResult<HttpResult> {
+        val bounded = timeoutMillis.coerceIn(1_000L, 120_000L)
         val call = client.newBuilder()
-            .callTimeout(timeoutMillis.coerceIn(1_000L, 120_000L), TimeUnit.MILLISECONDS)
+            .readTimeout(bounded, TimeUnit.MILLISECONDS)
+            .callTimeout(bounded, TimeUnit.MILLISECONDS)
             .build()
             .newCall(request)
         return suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
+                    if (!continuation.isActive) return
                     val error = when (e) {
                         // Covers SocketTimeoutException and OkHttp call-timeout
                         // (plain InterruptedIOException: "timeout").
@@ -203,8 +319,9 @@ class EvrenHttpClient(
 
                 override fun onResponse(call: Call, response: Response) {
                     response.use {
+                        if (!continuation.isActive) return
                         val body = it.body?.string().orEmpty()
-                        val headers = HashMap<String, String>()
+                        val headers = TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
                         for (name in it.headers.names()) {
                             headers[name] = it.header(name).orEmpty()
                         }

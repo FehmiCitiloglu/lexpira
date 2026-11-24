@@ -379,4 +379,36 @@ class AiSettingsViewModelTest {
         assertTrue(prefs.currentAi.sendSelectedTextOnly)
         assertFalse(prefs.currentAi.rememberConsent)
     }
+
+    @Test
+    fun `testChatCompletion persists CONFIRMED_BY_TEST and task routes plus fallback policies persist cleanly`() = runTest(testDispatcher) {
+        val (vm, prefs, creds) = buildVm()
+        creds.keys["evren"] = "evren-key"
+        advanceUntilIdle()
+
+        vm.testChatCompletion()
+        advanceUntilIdle()
+
+        assertTrue(
+            "Successful live test must persist verified capability evidence",
+            prefs.currentAi.confirmedCapabilities.keys.any { it.contains("evren") },
+        )
+
+        vm.setFallbackPolicy(com.lexpira.core.common.preferences.AiFallbackPolicy.APPROVED_PROVIDERS_ONLY)
+        vm.setTaskRoute(
+            com.lexpira.core.common.preferences.AiTaskType.DOCUMENT_QA,
+            providerId = "evren",
+            modelId = "default-model",
+        )
+        advanceUntilIdle()
+
+        assertEquals(
+            com.lexpira.core.common.preferences.AiFallbackPolicy.APPROVED_PROVIDERS_ONLY,
+            prefs.currentAi.fallbackPolicy,
+        )
+        assertEquals(
+            "default-model",
+            prefs.currentAi.routeFor(com.lexpira.core.common.preferences.AiTaskType.DOCUMENT_QA)?.modelId,
+        )
+    }
 }

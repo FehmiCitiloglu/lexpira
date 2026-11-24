@@ -2,6 +2,73 @@ package com.lexpira.core.ai.api
 
 import com.lexpira.core.common.AppError
 import com.lexpira.core.common.AppResult
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+
+/**
+ * Bounded image attachment for multimodal vision requests (strictly capped at 1 MiB).
+ */
+data class AiImageAttachment(
+    val mimeType: String,
+    val bytes: ByteArray,
+    val widthPx: Int? = null,
+    val heightPx: Int? = null,
+    val caption: String? = null,
+) {
+    fun validate(): AppError? = when {
+        bytes.isEmpty() -> AppError.InvalidResponse("Image attachment is empty.")
+        bytes.size > MAX_BYTES -> AppError.FeatureUnavailable(
+            "Image attachment exceeds maximum size (${bytes.size} bytes > $MAX_BYTES bytes).",
+        )
+        mimeType !in ALLOWED_MIME_TYPES -> AppError.FeatureUnavailable(
+            "Unsupported image MIME type: $mimeType",
+        )
+        else -> null
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AiImageAttachment) return false
+        return mimeType == other.mimeType &&
+            bytes.contentEquals(other.bytes) &&
+            widthPx == other.widthPx &&
+            heightPx == other.heightPx &&
+            caption == other.caption
+    }
+
+    override fun hashCode(): Int {
+        var result = mimeType.hashCode()
+        result = 31 * result + bytes.contentHashCode()
+        result = 31 * result + (widthPx ?: 0)
+        result = 31 * result + (heightPx ?: 0)
+        result = 31 * result + (caption?.hashCode() ?: 0)
+        return result
+    }
+
+    companion object {
+        const val MAX_BYTES: Int = 1_048_576 // 1 MiB strict guardrail
+        val ALLOWED_MIME_TYPES: Set<String> = setOf("image/png", "image/jpeg", "image/webp")
+    }
+}
+
+/**
+ * Optional structured output request contract.
+ * Callers must still validate returned JSON in application code.
+ */
+data class StructuredOutputSpec(
+    val schemaName: String,
+    val jsonSchema: String? = null,
+    val requireJsonObject: Boolean = true,
+)
+
+/**
+ * Streaming token/completion events emitted by [AIProvider.streamComplete] and [StreamingProvider].
+ */
+sealed interface AIStreamEvent {
+    data class TokenDelta(val text: String) : AIStreamEvent
+    data class Completed(val response: AIInferenceResponse) : AIStreamEvent
+    data class Failed(val error: AppError) : AIStreamEvent
+}
 
 data class AIInferenceRequest(
     /** High-level intent; providers may adapt prompts but must honor semantics. */
@@ -21,6 +88,10 @@ data class AIInferenceRequest(
     /** Hash of transmitted context only, stored as cache provenance. */
     val contextHash: String,
     val metadata: Map<String, String> = emptyMap(),
+    /** Optional bounded multimodal image attachments (<= 1 MiB each). */
+    val imageAttachments: List<AiImageAttachment> = emptyList(),
+    /** Optional structured JSON output instruction. */
+    val responseFormat: StructuredOutputSpec? = null,
 )
 
 enum class AIRequestType {
@@ -28,6 +99,12 @@ enum class AIRequestType {
     TRANSLATION,
     SUMMARIZATION,
     GENERIC_CHAT,
+    DOCUMENT_QA,
+    DOCUMENT_COMPARISON,
+    NOTE_SYNTHESIS,
+    KNOWLEDGE_EXTRACTION,
+    VISION_ANALYSIS,
+    SOCRATIC_READING,
 }
 
 data class AIInferenceResponse(
@@ -38,6 +115,7 @@ data class AIInferenceResponse(
     val finishReason: String?,
     val latencyMillis: Long,
     val fromCache: Boolean = false,
+    val timeToFirstTokenMillis: Long? = null,
 )
 
 data class AIUsageRecord(
@@ -65,6 +143,25 @@ interface AIProvider {
     suspend fun health(): AIProviderHealth
 
     suspend fun complete(request: AIInferenceRequest): AppResult<AIInferenceResponse>
+
+    /**
+     * Streams completion tokens progressively. Providers implementing native SSE / NDJSON
+     * streaming override this; others transparently emit the completed response as a single delta.
+     */
+    fun streamComplete(request: AIInferenceRequest): Flow<AIStreamEvent> = flow {
+        when (val result = complete(request.copy(stream = false))) {
+            is AppResult.Ok -> {
+                if (result.value.text.isNotEmpty()) {
+                    emit(AIStreamEvent.TokenDelta(result.value.text))
+                }
+                emit(AIStreamEvent.Completed(result.value))
+            }
+            is AppResult.Err -> emit(AIStreamEvent.Failed(result.error))
+        }
+    }
+
+    /** True when this provider runs locally or on user-managed LAN rather than a public cloud API. */
+    val isLocalProvider: Boolean get() = false
 
     suspend fun termsStatus(): AppResult<TermsStatus>
 

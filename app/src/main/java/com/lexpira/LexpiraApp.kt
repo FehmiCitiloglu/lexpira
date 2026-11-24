@@ -102,6 +102,9 @@ fun LexpiraApp(
                     onOpenDocument = { documentId ->
                         navController.navigate(Routes.reader(documentId))
                     },
+                    onOpenDocumentAtPage = { documentId, pageIndex ->
+                        navController.navigate(Routes.reader(documentId, page = pageIndex))
+                    },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onOpenAiSettings = { navController.navigate(Routes.AI_SETTINGS) },
                     onOpenResearch = { navController.navigate(Routes.RESEARCH_NOTEBOOK) },

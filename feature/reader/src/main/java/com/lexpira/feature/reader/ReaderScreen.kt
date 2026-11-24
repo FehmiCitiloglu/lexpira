@@ -252,10 +252,13 @@ fun ReaderScreen(
     onOpenAiSettings: () -> Unit = onOpenSettings,
     onOpenSameInSidePane: ((targetPage: Int) -> Unit)? = null,
     onOpenResearchSidePane: (() -> Unit)? = null,
+    onOpenAskPdfSidePane: ((pageIndex: Int, selectedText: String?) -> Unit)? = null,
     onAddQuoteToSideNote: ((formattedSnippet: String) -> Unit)? = null,
     syncScrollEnabled: Boolean = false,
     externalSyncScrollFraction: Pair<Long, Float>? = null,
+    externalNavigateToPage: Pair<Long, Int>? = null,
     onReportScrollFraction: ((Float) -> Unit)? = null,
+    onCurrentPageChanged: ((Int) -> Unit)? = null,
     onOpenImageOcclusion: ((excerptId: String) -> Unit)? = null,
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
@@ -307,6 +310,10 @@ fun ReaderScreen(
     val textState by textAnnotationViewModel.uiState.collectAsState()
     val pdfEditViewModel: PdfEditViewModel = hiltViewModel()
     val pdfEditState by pdfEditViewModel.uiState.collectAsState()
+    val aiV2ViewModel: ReaderAiV2ViewModel = hiltViewModel()
+    val visionState by aiV2ViewModel.visionState.collectAsState()
+    val socraticState by aiV2ViewModel.socraticState.collectAsState()
+    var showAskPdfModal by remember { mutableStateOf(false) }
     val batchOcrProgress by pdfEditViewModel.ocrProgress.collectAsState()
     var editingTextBox by remember { mutableStateOf<PdfTextBoxSpec?>(null) }
     var showFormInspector by remember { mutableStateOf(false) }
@@ -556,6 +563,9 @@ fun ReaderScreen(
     val isWideInspector = paneWidthDp >= 840.dp
 
     val currentPageIndex = (currentPageNumber?.minus(1) ?: 0).coerceAtLeast(0)
+    LaunchedEffect(currentPageIndex) {
+        onCurrentPageChanged?.invoke(currentPageIndex)
+    }
     val isCurrentPageBookmarked = remember(bookmarks, currentPageIndex) {
         bookmarks.any { it.pageIndex == currentPageIndex }
     }
@@ -862,6 +872,13 @@ fun ReaderScreen(
         if (!hoverAllowed) {
             clearHoverState()
         }
+    }
+    LaunchedEffect(externalNavigateToPage, readerView, state) {
+        val incoming = externalNavigateToPage ?: return@LaunchedEffect
+        val ready = state as? ReaderViewModel.UiState.Ready ?: return@LaunchedEffect
+        val target = incoming.second.coerceIn(0, (ready.pageCount - 1).coerceAtLeast(0))
+        if (hoverPopup != null) clearHoverState() else pipeline.cancelPendingLookup()
+        jumpToPageWithHistory(target, 0f, NavJumpReason.INTERNAL_LINK)
     }
     LaunchedEffect(
         userPrefs.hoverButtonScrollMode,
@@ -1326,6 +1343,25 @@ fun ReaderScreen(
                         IconButton(onClick = { command(ReaderCommand.SEARCH) }) {
                             Icon(Icons.Default.Search, contentDescription = strings.reader.searchInDocumentDesc)
                         }
+                        IconButton(
+                            onClick = {
+                                val sel = textState.selection?.text
+                                if (onOpenAskPdfSidePane != null) {
+                                    onOpenAskPdfSidePane(currentPageIndex, sel)
+                                } else {
+                                    showAskPdfModal = true
+                                }
+                            },
+                        ) {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                    "PDF'e Sor"
+                                } else {
+                                    "Ask PDF"
+                                },
+                            )
+                        }
                         Box {
                             IconButton(onClick = { showMore = true }) {
                                 Icon(Icons.Default.MoreVert, contentDescription = strings.reader.readerActionsDesc)
@@ -1541,6 +1577,28 @@ fun ReaderScreen(
                                     )
                                 }
                                 DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                                "PDF'e Sor (AI Araştırma Asistanı)"
+                                            } else {
+                                                "Ask PDF (AI Research Assistant)"
+                                            },
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                                    onClick = {
+                                        action {
+                                            val sel = textState.selection?.text
+                                            if (onOpenAskPdfSidePane != null) {
+                                                onOpenAskPdfSidePane(currentPageIndex, sel)
+                                            } else {
+                                                showAskPdfModal = true
+                                            }
+                                        }
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text(strings.reader.workspace.focusTimerMenuLabel) },
                                     leadingIcon = { Icon(Icons.Default.Timer, contentDescription = null) },
                                     onClick = { action { showFocusTimer = true } },
@@ -1738,6 +1796,10 @@ fun ReaderScreen(
                         factory = { context ->
                             PdfReaderView(context).apply {
                                 readerView = this
+                                attachConsentGatedOcrProvider(
+                                    isConsentGranted = viewModel::isPdfViewOcrConsentGranted,
+                                    recognizeBitmap = viewModel::recognizePdfViewBitmap,
+                                )
                                 setOnTouchListener { _, event ->
                                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                                         focus.requestFocus()
@@ -2855,6 +2917,15 @@ fun ReaderScreen(
                                 ),
                             )
                         },
+                        onSocraticRead = { result ->
+                            viewModel.dismissExplanation()
+                            aiV2ViewModel.openSocraticReading(
+                                documentId = documentId,
+                                documentTitle = current.title,
+                                pageIndex = result.sourcePageIndex,
+                                passageText = result.sourceQuote.ifBlank { result.explanation.word },
+                            )
+                        },
                         modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
                     )
 
@@ -3598,6 +3669,52 @@ fun ReaderScreen(
             ) {
                 when (val result = summaryState) {
                     is ReaderViewModel.SummaryUi.Preview -> {
+                        val availabilityLabel = when (result.localAvailability) {
+                            com.lexpira.core.dictionary.language.LocalSummaryAvailability.AVAILABLE ->
+                                if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                    "Cihaz içi AICore özetleme hazır"
+                                } else {
+                                    "On-device AICore summarization ready"
+                                }
+                            com.lexpira.core.dictionary.language.LocalSummaryAvailability.DOWNLOADABLE ->
+                                if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                    "Cihaz içi model indirilebilir (onayınızla indirilir)"
+                                } else {
+                                    "On-device model downloadable (downloads on confirmation)"
+                                }
+                            com.lexpira.core.dictionary.language.LocalSummaryAvailability.DOWNLOADING ->
+                                if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                    "Cihaz içi model indiriliyor…"
+                                } else {
+                                    "On-device model currently downloading…"
+                                }
+                            com.lexpira.core.dictionary.language.LocalSummaryAvailability.UNAVAILABLE ->
+                                if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                    "Cihaz içi özetleme bu cihazda desteklenmiyor"
+                                } else {
+                                    "On-device summarization unavailable on this device"
+                                }
+                            com.lexpira.core.dictionary.language.LocalSummaryAvailability.CONSENT_REQUIRED ->
+                                if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                    "Cihaz içi Google dil araçları onayı gerekiyor"
+                                } else {
+                                    "On-device Google language tools consent required"
+                                }
+                            null -> null
+                        }
+                        if (availabilityLabel != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Text(
+                                    availabilityLabel,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                        }
                         if (result.localEligible) {
                             Text(
                                 strings.reader.summaryLocalNeedsConsent(activeAiProviderName),
@@ -3624,6 +3741,23 @@ fun ReaderScreen(
                                 modifier = Modifier.padding(10.dp),
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                        }
+                    }
+                    is ReaderViewModel.SummaryUi.Downloading -> {
+                        val pct = result.progressFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
+                        val downloadText = if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                            if (pct != null) "Cihaz içi özet modeli indiriliyor… %$pct" else "Cihaz içi özet modeli indiriliyor…"
+                        } else {
+                            if (pct != null) "Downloading on-device summary model… $pct%" else "Downloading on-device summary model…"
+                        }
+                        Text(downloadText, style = MaterialTheme.typography.bodyMedium)
+                        if (result.progressFraction != null) {
+                            LinearProgressIndicator(
+                                progress = { result.progressFraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                     }
                     ReaderViewModel.SummaryUi.Working -> {
@@ -3948,7 +4082,120 @@ fun ReaderScreen(
             } else {
                 null
             },
+            onAnalyzeWithVision = {
+                val region = when (val s = regionOcrState) {
+                    is ReaderViewModel.RegionOcrUi.Ready -> s.region
+                    is ReaderViewModel.RegionOcrUi.Empty -> s.region
+                    else -> null
+                }
+                if (region != null) {
+                    viewModel.dismissRegionOcr()
+                    viewModel.renderLassoRegionBitmap(region) { bmp ->
+                        if (bmp != null) {
+                            aiV2ViewModel.openVisionConsentForBitmap(bmp, region.pageIndex)
+                        }
+                    }
+                }
+            },
+            onSocraticRead = { text ->
+                val page = (regionOcrState as? ReaderViewModel.RegionOcrUi.Ready)?.region?.pageIndex ?: currentPageIndex
+                viewModel.dismissRegionOcr()
+                aiV2ViewModel.openSocraticReading(
+                    documentId = documentId,
+                    documentTitle = (state as? ReaderViewModel.UiState.Ready)?.title.orEmpty(),
+                    pageIndex = page,
+                    passageText = text,
+                )
+            },
         )
+    }
+    VisionAcademicHost(
+        state = visionState,
+        onSelectTask = aiV2ViewModel::updateVisionTask,
+        onHintChange = aiV2ViewModel::updateVisionHint,
+        onConfirmSend = aiV2ViewModel::confirmAndRunVision,
+        onDismiss = aiV2ViewModel::dismissVision,
+        onCopy = { text ->
+            regionClipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+        },
+        onSaveAsResearchNote = { res, pageIdx ->
+            textAnnotationViewModel.saveResearchNote(
+                body = res.content,
+                title = res.task.name.replace('_', ' '),
+                anchor = null,
+                fallbackQuote = res.latexFormula ?: res.content.take(240),
+                fallbackPageIndex = pageIdx,
+                isAiGenerated = true,
+                aiProvenance = "${res.providerId}/${res.modelId}",
+            )
+            aiV2ViewModel.dismissVision()
+            scope.launch {
+                snackbarHostState.showSnackbar(strings.common.savedWithCheck, duration = SnackbarDuration.Short)
+            }
+        },
+        onSendToMatrix = { res, pageIdx ->
+            aiV2ViewModel.dismissVision()
+            viewModel.refreshMatricesForSend()
+            pendingMatrixSend = PendingMatrixSend(
+                initialSnippet = res.content,
+                pageIndex = pageIdx,
+                annotationId = null,
+            )
+        },
+        onCreateFormulaCard = { res, pageIdx ->
+            aiV2ViewModel.dismissVision()
+            openQuickCardSheet(
+                QuickFsrsCardSeed(
+                    promptFront = res.latexFormula ?: res.content.take(240),
+                    answerBack = res.content,
+                    sourceSentence = res.latexFormula ?: res.content.take(240),
+                    documentId = documentId,
+                    documentTitle = (state as? ReaderViewModel.UiState.Ready)?.title,
+                    pageIndex = pageIdx,
+                ),
+            )
+        },
+    )
+    SocraticReadingSheet(
+        state = socraticState,
+        onSelectMode = aiV2ViewModel::selectSocraticMode,
+        onConfirmSend = aiV2ViewModel::confirmAndRunSocratic,
+        onCancelStream = aiV2ViewModel::cancelSocraticStream,
+        onSaveAsResearchNote = { title, body, provenance ->
+            textAnnotationViewModel.saveResearchNote(
+                body = body,
+                title = title,
+                anchor = null,
+                fallbackQuote = socraticState.passageText.take(240),
+                fallbackPageIndex = socraticState.pageIndex,
+                isAiGenerated = true,
+                aiProvenance = provenance,
+            )
+            aiV2ViewModel.dismissSocratic()
+            scope.launch {
+                snackbarHostState.showSnackbar(strings.common.savedWithCheck, duration = SnackbarDuration.Short)
+            }
+        },
+        onDismiss = aiV2ViewModel::dismissSocratic,
+    )
+    if (showAskPdfModal) {
+        ModalBottomSheet(onDismissRequest = { showAskPdfModal = false }) {
+            AskPdfPanel(
+                documentId = documentId,
+                currentPageIndex = currentPageIndex,
+                initialSelection = textState.selection?.text,
+                onNavigateToCitation = { _, pageIdx ->
+                    showAskPdfModal = false
+                    jumpToPageWithHistory(pageIdx, 0f, NavJumpReason.INTERNAL_LINK)
+                },
+                onOpenAiSettings = {
+                    showAskPdfModal = false
+                    onOpenAiSettings()
+                },
+                onClose = { showAskPdfModal = false },
+                modifier = Modifier.heightIn(min = 360.dp, max = 640.dp),
+            )
+        }
     }
     pendingMatrixSend?.let { pending ->
         SendToMatrixSheet(
@@ -5019,6 +5266,7 @@ internal fun ExplanationCard(
     onSaveAsResearchNote: (ReaderViewModel.ExplanationUi.Result) -> Unit = {},
     onOpenResearch: () -> Unit = {},
     onCreateStudyCard: ((ReaderViewModel.ExplanationUi.Result) -> Unit)? = null,
+    onSocraticRead: ((ReaderViewModel.ExplanationUi.Result) -> Unit)? = null,
     modifier: Modifier = Modifier,
     providerName: String = "EVREN",
     currentLanguageCode: String? = null,
@@ -5307,6 +5555,17 @@ internal fun ExplanationCard(
                         if (onCreateStudyCard != null) {
                             OutlinedButton(onClick = { onCreateStudyCard(state) }) {
                                 Text(strings.learning.ecosystem.createFsrsCardAction)
+                            }
+                        }
+                        if (onSocraticRead != null) {
+                            OutlinedButton(onClick = { onSocraticRead(state) }) {
+                                Text(
+                                    if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                                        "Sokratik"
+                                    } else {
+                                        "Socratic"
+                                    },
+                                )
                             }
                         }
                         if (state.savedAsResearchNote) {

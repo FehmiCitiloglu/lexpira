@@ -35,10 +35,14 @@ kotlin {
 
 dependencies {
     implementation(project(":core:common"))
+    implementation(project(":core:database"))
     implementation(project(":core:annotation"))
     implementation(project(":core:dictionary"))
     implementation(project(":core:learning"))
     implementation(project(":core:document"))
+    implementation(project(":core:pdf"))
+    implementation(project(":core:ai:api"))
+    implementation(project(":core:ai:domain"))
     implementation(project(":core:designsystem"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

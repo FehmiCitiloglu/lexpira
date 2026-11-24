@@ -14,7 +14,9 @@ import com.lexpira.core.database.dao.DocumentDao
 import com.lexpira.core.database.dao.DocumentMetadataDao
 import com.lexpira.core.database.dao.DocumentWithPosition
 import com.lexpira.core.database.dao.InkStrokeDao
+import com.lexpira.core.database.dao.PdfSearchIndexDao
 import com.lexpira.core.database.dao.ReadingPositionDao
+import com.lexpira.core.database.dao.ResearchRagDao
 import com.lexpira.core.database.entity.DocumentEntity
 import com.lexpira.core.database.entity.ReadingPositionEntity
 import com.lexpira.core.document.bibliography.BibliographicMetadata
@@ -34,6 +36,8 @@ import javax.inject.Singleton
 
 private data class RepositoryOptionalDeps(
     val documentMetadataDao: DocumentMetadataDao? = null,
+    val pdfSearchIndexDao: PdfSearchIndexDao? = null,
+    val researchRagDao: ResearchRagDao? = null,
 )
 
 @Singleton
@@ -62,6 +66,8 @@ class DefaultDocumentRepository private constructor(
         metadataReader: DocumentMetadataReader,
         timeProvider: TimeProvider,
         documentMetadataDao: DocumentMetadataDao,
+        pdfSearchIndexDao: PdfSearchIndexDao,
+        researchRagDao: ResearchRagDao,
     ) : this(
         context = context,
         documentDao = documentDao,
@@ -71,7 +77,11 @@ class DefaultDocumentRepository private constructor(
         aiMetadataDao = aiMetadataDao,
         metadataReader = metadataReader,
         timeProvider = timeProvider,
-        optionalDeps = RepositoryOptionalDeps(documentMetadataDao = documentMetadataDao),
+        optionalDeps = RepositoryOptionalDeps(
+            documentMetadataDao = documentMetadataDao,
+            pdfSearchIndexDao = pdfSearchIndexDao,
+            researchRagDao = researchRagDao,
+        ),
     )
 
     constructor(
@@ -317,7 +327,10 @@ class DefaultDocumentRepository private constructor(
         val entity = documentDao.getById(id.value) ?: return AppResult.Ok(Unit)
         entity.localFileName?.let { File(storageDir(), it).delete() }
         aiMetadataDao.clearCacheForDocument(id.value)
-        documentDao.delete(id.value) // cascades to positions and anchors
+        // Virtual FTS4 tables do not support FK cascades — purge explicitly before deleting document.
+        optionalDeps.pdfSearchIndexDao?.deletePdfPagesForDocument(id.value)
+        optionalDeps.researchRagDao?.deleteChunkFtsForDocument(id.value)
+        documentDao.delete(id.value) // cascades to positions, anchors, chunks, embeddings, concepts
         return AppResult.Ok(Unit)
     }
 

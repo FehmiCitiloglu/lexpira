@@ -122,14 +122,35 @@ class MlKitLanguageTools @Inject constructor(@ApplicationContext private val con
         return TranslateLanguage.fromLanguageTag(norm)
             ?: TranslateLanguage.fromLanguageTag(primary)
     }
+    override fun availableOcrScripts(): Set<OcrScript> = buildSet {
+        add(OcrScript.LATIN)
+        if (hasClass("com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions")) add(OcrScript.CHINESE)
+        if (hasClass("com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions")) add(OcrScript.DEVANAGARI)
+        if (hasClass("com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions")) add(OcrScript.JAPANESE)
+        if (hasClass("com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions")) add(OcrScript.KOREAN)
+    }
+
     override suspend fun cachedOcr(key: String): OcrPage? = read("ocr:$key")?.let {
         runCatching { json.decodeFromString<OcrPage>(it) }.getOrNull()
     }
-    override suspend fun recognize(bitmap: Bitmap, widthPoints: Float, heightPoints: Float, key: String): OcrPage {
+
+    override suspend fun recognize(bitmap: Bitmap, widthPoints: Float, heightPoints: Float, key: String): OcrPage =
+        recognize(bitmap, widthPoints, heightPoints, key, OcrScript.LATIN)
+
+    override suspend fun recognize(
+        bitmap: Bitmap,
+        widthPoints: Float,
+        heightPoints: Float,
+        key: String,
+        script: OcrScript,
+    ): OcrPage {
         activate()
-        cachedOcr(key)?.let { return it }
+        val effectiveScript = if (script in availableOcrScripts()) script else OcrScript.LATIN
+        val cacheKey = if (effectiveScript == OcrScript.LATIN) key else "$key:${effectiveScript.name}"
+        cachedOcr(cacheKey)?.let { return it }
         require(widthPoints > 0 && heightPoints > 0)
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val options = createScriptOptions(effectiveScript)
+        val recognizer = TextRecognition.getClient(options)
         return try {
             val result = recognizer.process(InputImage.fromBitmap(bitmap, 0)).result()
             currentCoroutineContext().ensureActive()
@@ -146,8 +167,28 @@ class MlKitLanguageTools @Inject constructor(@ApplicationContext private val con
                 }
                 text.append('\n')
             } }
-            OcrPage(text.toString(), words).also { write("ocr:$key", json.encodeToString(it)) }
+            OcrPage(text.toString(), words).also { write("ocr:$cacheKey", json.encodeToString(it)) }
         } finally { recognizer.close() }
+    }
+
+    private fun hasClass(className: String): Boolean =
+        runCatching { Class.forName(className) }.isSuccess
+
+    private fun createScriptOptions(script: OcrScript): com.google.mlkit.vision.text.TextRecognizerOptionsInterface {
+        val className = when (script) {
+            OcrScript.LATIN -> return TextRecognizerOptions.DEFAULT_OPTIONS
+            OcrScript.CHINESE -> "com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions"
+            OcrScript.DEVANAGARI -> "com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions"
+            OcrScript.JAPANESE -> "com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions"
+            OcrScript.KOREAN -> "com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions"
+        }
+        return runCatching {
+            val clazz = Class.forName(className)
+            val builderClass = Class.forName("$className\$Builder")
+            val builder = builderClass.getDeclaredConstructor().newInstance()
+            val built = builderClass.getMethod("build").invoke(builder)
+            built as com.google.mlkit.vision.text.TextRecognizerOptionsInterface
+        }.getOrDefault(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
     override suspend fun clearCache() = withContext(Dispatchers.IO) { synchronized(lock) {
         dir.listFiles()?.forEach { it.delete() }; Unit

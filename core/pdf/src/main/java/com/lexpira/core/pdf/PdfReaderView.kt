@@ -84,6 +84,38 @@ class PdfReaderView @JvmOverloads constructor(
     private var lastKnownPageWidthPoints: Float = 612f
     private var lastKnownPageHeightPoints: Float = 792f
 
+    @OptIn(androidx.pdf.ExperimentalPdfApi::class)
+    private var activeOcrProvider: androidx.pdf.ocr.OcrProvider? = null
+
+    /**
+     * Attaches or detaches a consent-gated [androidx.pdf.ocr.OcrProvider] on the underlying
+     * AndroidX `PdfView`. Passing `null` disables OCR selection/search immediately.
+     */
+    @OptIn(androidx.pdf.ExperimentalPdfApi::class)
+    fun setOcrProvider(provider: androidx.pdf.ocr.OcrProvider?) {
+        if (activeOcrProvider === provider) return
+        val previous = activeOcrProvider
+        activeOcrProvider = provider
+        pdfView.setOcrProvider(provider)
+        if (previous != null && previous !== provider) {
+            runCatching { previous.close() }
+        }
+    }
+
+    /** Non-experimental wrapper for attaching a [ConsentGatedPdfOcrProvider] cleanly from UI layers. */
+    @OptIn(androidx.pdf.ExperimentalPdfApi::class)
+    fun attachConsentGatedOcrProvider(
+        isConsentGranted: () -> Boolean,
+        recognizeBitmap: suspend (android.graphics.Bitmap) -> List<RecognizedOcrToken>,
+    ) {
+        setOcrProvider(
+            ConsentGatedPdfOcrProvider(
+                isConsentGranted = isConsentGranted,
+                recognizeBitmap = recognizeBitmap,
+            ),
+        )
+    }
+
     /** Optional callback fired on DeX / desktop mouse right-click (`BUTTON_SECONDARY`). */
     var onSecondaryClick: ((viewX: Float, viewY: Float) -> Unit)? = null
 

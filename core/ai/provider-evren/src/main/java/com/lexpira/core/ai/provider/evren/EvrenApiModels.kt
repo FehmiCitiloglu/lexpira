@@ -15,6 +15,8 @@ object EvrenConfig {
 
     const val PATH_MODELS = "/models"
     const val PATH_CHAT = "/chat/completions"
+    const val PATH_EMBEDDINGS = "/embeddings"
+    const val PATH_RERANK = "/rerank"
     const val PATH_TERMS_STATUS = "/terms/status"
     const val PATH_TERMS_TEXT = "/terms/text"
     const val PATH_TERMS_ACCEPT = "/terms/accept"
@@ -189,3 +191,65 @@ object EvrenErrorCodes {
     const val MODEL_NOT_FOUND = "model_not_found"
     const val UNAUTHORIZED = "unauthorized"
 }
+
+@Serializable
+data class EvrenStreamChunk(
+    val id: String? = null,
+    val model: String? = null,
+    val choices: List<EvrenStreamChoice> = emptyList(),
+    val usage: EvrenUsage? = null,
+)
+
+@Serializable
+data class EvrenStreamChoice(
+    val index: Int? = null,
+    val delta: EvrenStreamDelta? = null,
+    @SerialName("finish_reason") val finishReason: String? = null,
+)
+
+@Serializable
+data class EvrenStreamDelta(
+    val role: String? = null,
+    val content: String? = null,
+    val reasoning: String? = null,
+    @SerialName("reasoning_content") val reasoningContent: String? = null,
+)
+
+@Serializable
+data class EvrenEmbeddingRequest(
+    val model: String,
+    val input: List<String>,
+)
+
+@Serializable
+data class EvrenEmbeddingResponse(
+    val model: String? = null,
+    val data: List<EvrenEmbeddingItem> = emptyList(),
+    val usage: EvrenUsage? = null,
+)
+
+@Serializable
+data class EvrenEmbeddingItem(
+    val index: Int = 0,
+    val embedding: List<Float> = emptyList(),
+)
+
+@Serializable
+data class EvrenRerankRequest(
+    val model: String,
+    val query: String,
+    val documents: List<String>,
+    @SerialName("top_n") val topN: Int? = null,
+)
+
+@Serializable
+data class EvrenRerankResponse(
+    val model: String? = null,
+    val results: List<EvrenRerankItem> = emptyList(),
+)
+
+@Serializable
+data class EvrenRerankItem(
+    val index: Int,
+    @SerialName("relevance_score") val relevanceScore: Float,
+)

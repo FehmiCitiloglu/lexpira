@@ -181,7 +181,7 @@ object PackValidator {
                 builtAt = builtAt,
                 checksumSha256 = computedChecksum,
                 sizeBytes = dbFile.length(),
-                capabilities = deriveCapabilities(db),
+                capabilities = deriveCapabilities(db, sourceLanguage, targetLanguage),
             )
 
             val resolved = if (manifest == null) {
@@ -332,35 +332,54 @@ object PackValidator {
 
     /**
      * Derives the [PackCapability] list from actual data presence (cheap `LIMIT 1`
-     * probes). Capabilities are never claimed for content a pack does not contain.
+     * probes) and the pack's declared [sourceLanguage]/[targetLanguage].
+     * Emits generalized language-agnostic capabilities for all `SupportedLanguages`
+     * plus legacy `EN_*` / `TR_*` aliases when matching English/Turkish packs.
      */
-    private fun deriveCapabilities(db: SQLiteDatabase): List<PackCapability> {
+    private fun deriveCapabilities(
+        db: SQLiteDatabase,
+        sourceLanguage: String,
+        targetLanguage: String?,
+    ): List<PackCapability> {
         val capabilities = mutableListOf<PackCapability>()
         fun has(sql: String): Boolean = db.rawQuery(sql, null).use { it.moveToFirst() }
 
+        val src = sourceLanguage.trim().lowercase().substringBefore('-').substringBefore('_')
+        val dst = targetLanguage?.trim()?.lowercase()?.substringBefore('-')?.substringBefore('_')
+        val isEnSource = src == "en"
+        val isTrTarget = dst == "tr" || (dst == null && isEnSource)
+
         if (has("SELECT 1 FROM ${PackSchema.TABLE_SENSES} LIMIT 1")) {
-            capabilities += PackCapability.EN_DEFINITIONS
+            capabilities += PackCapability.DEFINITIONS
+            if (isEnSource) capabilities += PackCapability.EN_DEFINITIONS
         }
         if (has("SELECT 1 FROM ${PackSchema.TABLE_SENSE_RELATIONS} WHERE kind = 'SYNONYM' LIMIT 1")) {
-            capabilities += PackCapability.EN_SYNONYMS
+            capabilities += PackCapability.SYNONYMS
+            if (isEnSource) capabilities += PackCapability.EN_SYNONYMS
         }
         if (has("SELECT 1 FROM ${PackSchema.TABLE_SENSE_RELATIONS} WHERE kind = 'ANTONYM' LIMIT 1")) {
-            capabilities += PackCapability.EN_ANTONYMS
+            capabilities += PackCapability.ANTONYMS
+            if (isEnSource) capabilities += PackCapability.EN_ANTONYMS
         }
         if (has("SELECT 1 FROM ${PackSchema.TABLE_EXAMPLES} LIMIT 1")) {
-            capabilities += PackCapability.EN_EXAMPLES
+            capabilities += PackCapability.EXAMPLES
+            if (isEnSource) capabilities += PackCapability.EN_EXAMPLES
         }
         if (has("SELECT 1 FROM ${PackSchema.TABLE_ENTRIES} WHERE pronunciation_ipa IS NOT NULL AND pronunciation_ipa != '' LIMIT 1")) {
-            capabilities += PackCapability.EN_IPA
+            capabilities += PackCapability.IPA
+            if (isEnSource) capabilities += PackCapability.EN_IPA
         }
         if (has("SELECT 1 FROM ${PackSchema.TABLE_FORMS} LIMIT 1")) {
-            capabilities += PackCapability.EN_FORMS
+            capabilities += PackCapability.FORMS
+            if (isEnSource) capabilities += PackCapability.EN_FORMS
         }
         if (has("SELECT 1 FROM ${PackSchema.TABLE_SENSE_TRANSLATIONS} LIMIT 1")) {
-            capabilities += PackCapability.TR_GLOSSES
+            capabilities += PackCapability.TRANSLATION_GLOSSES
+            if (isTrTarget) capabilities += PackCapability.TR_GLOSSES
         }
         if (has("SELECT 1 FROM ${PackSchema.TABLE_EXAMPLES} WHERE translation IS NOT NULL AND translation != '' LIMIT 1")) {
-            capabilities += PackCapability.TR_EXAMPLES
+            capabilities += PackCapability.TRANSLATED_EXAMPLES
+            if (isTrTarget) capabilities += PackCapability.TR_EXAMPLES
         }
         return capabilities
     }

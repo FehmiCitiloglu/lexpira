@@ -51,6 +51,8 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         val ERASER_DIAMETER_DP = floatPreferencesKey("eraser_diameter_dp")
         val DOCUMENT_EXTENDED_MARGINS_JSON = stringPreferencesKey("document_extended_margins_json")
         val DIRECT_FSRS_CARD_ON_WORD_SAVE = booleanPreferencesKey("direct_fsrs_card_on_word_save")
+        val OCR_SCRIPT = stringPreferencesKey("ocr_script")
+        val PDF_VIEW_OCR_ENABLED = booleanPreferencesKey("pdf_view_ocr_enabled")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
         val HOVER_PREVIEW_ENABLED = booleanPreferencesKey("hover_preview_enabled")
         val COPY_IMPORTED_DOCUMENTS = booleanPreferencesKey("copy_imported_documents")
@@ -69,6 +71,12 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         val AI_CONTEXT_LENGTH_CHARS = intPreferencesKey("ai_context_length_chars")
         val AI_CUSTOM_PROVIDERS_JSON = stringPreferencesKey("ai_custom_providers_json")
         val AI_PROVIDER_MODELS_JSON = stringPreferencesKey("ai_provider_models_json")
+        val AI_FALLBACK_POLICY = stringPreferencesKey("ai_fallback_policy")
+        val AI_APPROVED_FALLBACK_IDS_JSON = stringPreferencesKey("ai_approved_fallback_ids_json")
+        val AI_TASK_ROUTES_JSON = stringPreferencesKey("ai_task_routes_json")
+        val AI_CONFIRMED_CAPABILITIES_JSON = stringPreferencesKey("ai_confirmed_capabilities_json")
+        val AI_ALLOW_REMOTE_BULK_EMBEDDING = booleanPreferencesKey("ai_allow_remote_bulk_embedding")
+        val AI_DAILY_TOKEN_BUDGET = intPreferencesKey("ai_daily_token_budget")
     }
 
     override val preferences: Flow<UserPreferences> = context.lexpiraDataStore.data.map { prefs ->
@@ -115,6 +123,8 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
             eraserDiameterDp = (prefs[Keys.ERASER_DIAMETER_DP] ?: 24f).coerceIn(8f, 48f),
             documentExtendedMargins = decodeExtendedMargins(prefs[Keys.DOCUMENT_EXTENDED_MARGINS_JSON]),
             directFsrsCardOnWordSave = prefs[Keys.DIRECT_FSRS_CARD_ON_WORD_SAVE] ?: true,
+            ocrScript = prefs[Keys.OCR_SCRIPT]?.takeIf { it.isNotBlank() } ?: "LATIN",
+            pdfViewOcrEnabled = prefs[Keys.PDF_VIEW_OCR_ENABLED] ?: false,
         )
     }
 
@@ -244,6 +254,12 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
     override suspend fun setDirectFsrsCardOnWordSave(enabled: Boolean) =
         edit { it[Keys.DIRECT_FSRS_CARD_ON_WORD_SAVE] = enabled }
 
+    override suspend fun setOcrScript(script: String) =
+        edit { it[Keys.OCR_SCRIPT] = script.trim().uppercase(Locale.ROOT).ifEmpty { "LATIN" } }
+
+    override suspend fun setPdfViewOcrEnabled(enabled: Boolean) =
+        edit { it[Keys.PDF_VIEW_OCR_ENABLED] = enabled }
+
     override suspend fun updateAi(transform: (AiPreferences) -> AiPreferences) {
         context.lexpiraDataStore.edit { prefs ->
             val current = readAiPreferences(prefs)
@@ -278,6 +294,30 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
             } else {
                 prefs[Keys.AI_PROVIDER_MODELS_JSON] = json.encodeToString(updated.providerModels)
             }
+            prefs[Keys.AI_FALLBACK_POLICY] = updated.fallbackPolicy.name
+            if (updated.approvedFallbackProviderIds.isEmpty()) {
+                prefs.remove(Keys.AI_APPROVED_FALLBACK_IDS_JSON)
+            } else {
+                prefs[Keys.AI_APPROVED_FALLBACK_IDS_JSON] = json.encodeToString(updated.approvedFallbackProviderIds.toList())
+            }
+            if (updated.taskRoutes.isEmpty()) {
+                prefs.remove(Keys.AI_TASK_ROUTES_JSON)
+            } else {
+                prefs[Keys.AI_TASK_ROUTES_JSON] = json.encodeToString(updated.taskRoutes)
+            }
+            if (updated.confirmedCapabilities.isEmpty()) {
+                prefs.remove(Keys.AI_CONFIRMED_CAPABILITIES_JSON)
+            } else {
+                prefs[Keys.AI_CONFIRMED_CAPABILITIES_JSON] = json.encodeToString(
+                    updated.confirmedCapabilities.mapValues { (_, set) -> set.toList() },
+                )
+            }
+            prefs[Keys.AI_ALLOW_REMOTE_BULK_EMBEDDING] = updated.allowRemoteBulkEmbedding
+            if (updated.dailyTokenBudget == null) {
+                prefs.remove(Keys.AI_DAILY_TOKEN_BUDGET)
+            } else {
+                prefs[Keys.AI_DAILY_TOKEN_BUDGET] = updated.dailyTokenBudget
+            }
         }
     }
 
@@ -296,7 +336,34 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         contextLengthChars = prefs[Keys.AI_CONTEXT_LENGTH_CHARS] ?: 600,
         customProviders = decodeCustomProviders(prefs[Keys.AI_CUSTOM_PROVIDERS_JSON]),
         providerModels = decodeProviderModels(prefs[Keys.AI_PROVIDER_MODELS_JSON]),
+        fallbackPolicy = prefs[Keys.AI_FALLBACK_POLICY]?.let {
+            runCatching { AiFallbackPolicy.valueOf(it) }.getOrNull()
+        } ?: AiFallbackPolicy.DISABLED,
+        approvedFallbackProviderIds = decodeStringSet(prefs[Keys.AI_APPROVED_FALLBACK_IDS_JSON]),
+        taskRoutes = decodeTaskRoutes(prefs[Keys.AI_TASK_ROUTES_JSON]),
+        confirmedCapabilities = decodeConfirmedCapabilities(prefs[Keys.AI_CONFIRMED_CAPABILITIES_JSON]),
+        allowRemoteBulkEmbedding = prefs[Keys.AI_ALLOW_REMOTE_BULK_EMBEDDING] ?: false,
+        dailyTokenBudget = prefs[Keys.AI_DAILY_TOKEN_BUDGET]?.takeIf { it > 0 },
     )
+
+    private fun decodeStringSet(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return runCatching { json.decodeFromString<List<String>>(raw).toSet() }
+            .getOrDefault(emptySet())
+    }
+
+    private fun decodeTaskRoutes(raw: String?): Map<String, AiTaskRoutePref> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, AiTaskRoutePref>>(raw) }
+            .getOrDefault(emptyMap())
+    }
+
+    private fun decodeConfirmedCapabilities(raw: String?): Map<String, Set<String>> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            json.decodeFromString<Map<String, List<String>>>(raw).mapValues { (_, list) -> list.toSet() }
+        }.getOrDefault(emptyMap())
+    }
 
     private fun decodeCustomProviders(raw: String?): List<AiProviderProfile> {
         if (raw.isNullOrBlank()) return emptyList()

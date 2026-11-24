@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -134,6 +136,7 @@ import com.lexpira.core.document.bibliography.ReadingStatus
 @Composable
 fun LibraryScreen(
     onOpenDocument: (String) -> Unit,
+    onOpenDocumentAtPage: (documentId: String, pageIndex: Int) -> Unit = { id, _ -> onOpenDocument(id) },
     onOpenSettings: () -> Unit,
     onOpenAiSettings: () -> Unit,
     onOpenResearch: () -> Unit = {},
@@ -145,6 +148,11 @@ fun LibraryScreen(
     val pendingBibImport by viewModel.pendingBibImport.collectAsState()
     val pendingExport by viewModel.pendingExport.collectAsState()
     val focusTimerState by viewModel.focusTimerState.collectAsState()
+    val pdfContentSearchMode by viewModel.pdfContentSearchMode.collectAsState()
+    val pdfContentHits by viewModel.pdfContentHits.collectAsState()
+    val isSearchingPdfContent by viewModel.isSearchingPdfContent.collectAsState()
+    val isIndexingPaused by viewModel.isIndexingPaused.collectAsState()
+    val indexStatuses by viewModel.indexStatuses.collectAsState()
 
     val strings = LocalAppStrings.current
     val v2 = strings.library.v2
@@ -388,6 +396,7 @@ fun LibraryScreen(
             ) { padding ->
                 Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                     if (searchOpen) {
+                        val isTr = strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH
                         OutlinedTextField(
                             value = state.searchQuery,
                             onValueChange = viewModel::setSearchQuery,
@@ -396,7 +405,15 @@ fun LibraryScreen(
                                 .padding(horizontal = 16.dp, vertical = 6.dp),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
-                            placeholder = { Text(v2.searchPlaceholderRich) },
+                            placeholder = {
+                                Text(
+                                    if (pdfContentSearchMode) {
+                                        if (isTr) "Tüm PDF içeriklerinde ara (çevrimdışı FTS)…" else "Search inside all PDF pages (offline FTS)…"
+                                    } else {
+                                        v2.searchPlaceholderRich
+                                    },
+                                )
+                            },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (state.searchQuery.isNotEmpty()) {
@@ -406,6 +423,112 @@ fun LibraryScreen(
                                 }
                             },
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterChip(
+                                selected = !pdfContentSearchMode,
+                                onClick = { viewModel.setPdfContentSearchMode(false) },
+                                label = { Text(if (isTr) "Kütüphane Künyesi" else "Library Metadata") },
+                            )
+                            FilterChip(
+                                selected = pdfContentSearchMode,
+                                onClick = { viewModel.setPdfContentSearchMode(true) },
+                                label = { Text(if (isTr) "PDF İçeriğinde Ara" else "Search in PDF Content") },
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (pdfContentSearchMode) {
+                                val indexedCount = indexStatuses.count { it.status == "INDEXED" }
+                                Text(
+                                    text = "$indexedCount/${state.totalDocumentCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = viewModel::indexAllDocumentsNow) {
+                                    Text(if (isTr) "İndeksle" else "Index")
+                                }
+                                TextButton(onClick = viewModel::togglePauseIndexing) {
+                                    Text(
+                                        if (isIndexingPaused) {
+                                            if (isTr) "Devam" else "Resume"
+                                        } else {
+                                            if (isTr) "Duraklat" else "Pause"
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        if (pdfContentSearchMode) {
+                            if (isSearchingPdfContent) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            }
+                            if (pdfContentHits.isNotEmpty()) {
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 320.dp)
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    items(pdfContentHits, key = { "${it.documentId}:${it.pageIndex}:${it.snippet.hashCode()}" }) { hit ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onOpenDocumentAtPage(hit.documentId, hit.pageIndex) },
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Text(
+                                                        text = hit.documentTitle,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Text(
+                                                        text = if (isTr) "Sayfa ${hit.pageIndex + 1}" else "Page ${hit.pageIndex + 1}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                }
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    text = hit.snippet,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (state.searchQuery.trim().length >= 2 && !isSearchingPdfContent) {
+                                Text(
+                                    text = if (isTr) {
+                                        "Eşleşen PDF sayfası bulunamadı. Henüz indekslenmemiş PDF'ler için 'İndeksle'ye dokunun."
+                                    } else {
+                                        "No matching PDF pages found. Tap 'Index' to index pending PDFs locally."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
                     }
 
                     if (state.totalDocumentCount > 0) {

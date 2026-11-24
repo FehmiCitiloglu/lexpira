@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
@@ -150,6 +151,13 @@ sealed interface WorkspacePane {
     data class KnowledgeGraph(
         override val instanceKey: String = "knowledge-graph",
     ) : WorkspacePane
+
+    data class AskPdf(
+        val documentId: String,
+        val currentPage: Int = 0,
+        val initialSelection: String? = null,
+        override val instanceKey: String = "ask-pdf",
+    ) : WorkspacePane
 }
 
 private enum class PickerMode { SECONDARY_PANE, NEW_TAB }
@@ -210,6 +218,10 @@ fun ReaderWorkspaceScreen(
     var primaryIncomingSync by remember { mutableStateOf<Pair<Long, Float>?>(null) }
     var secondaryIncomingSync by remember { mutableStateOf<Pair<Long, Float>?>(null) }
     var pendingSideNoteQuote by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var pendingTabPageJump by remember { mutableStateOf<Triple<Long, String, Int>?>(null) }
+    var primaryCurrentPage by remember(activeTab.tabId) {
+        mutableIntStateOf(activeTab.initialPage.coerceAtLeast(0))
+    }
 
     // Keep each open tab's NavHostController alive above adaptive layout branches.
     val tabControllers: Map<String, NavHostController> = openTabs.associate { tab ->
@@ -254,6 +266,9 @@ fun ReaderWorkspaceScreen(
             if (existing != null) {
                 activeTabId = existing.tabId
                 activePane = 0
+                if (targetPage >= 0) {
+                    pendingTabPageJump = Triple(System.nanoTime(), existing.tabId, targetPage)
+                }
                 return
             }
         }
@@ -458,6 +473,11 @@ fun ReaderWorkspaceScreen(
                     is WorkspacePane.NoteEditor -> strings.reader.researchNoteTitle
                     is WorkspacePane.SynthesisMatrix -> strings.research.workspace2.matrixTitle
                     is WorkspacePane.KnowledgeGraph -> strings.research.workspace2.graphTitle
+                    is WorkspacePane.AskPdf -> if (strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH) {
+                        "PDF'e Sor"
+                    } else {
+                        "Ask PDF"
+                    }
                 }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -587,6 +607,18 @@ fun ReaderWorkspaceScreen(
                                 onOpenResearchSidePane = {
                                     openSecondary(WorkspacePane.ResearchNotebook())
                                 },
+                                onOpenAskPdfSidePane = { pageIdx, selectedText ->
+                                    openSecondary(
+                                        WorkspacePane.AskPdf(
+                                            documentId = activeTab.documentId,
+                                            currentPage = pageIdx,
+                                            initialSelection = selectedText,
+                                        ),
+                                    )
+                                },
+                                externalNavigateToPage = pendingTabPageJump
+                                    ?.takeIf { it.second == activeTab.tabId }
+                                    ?.let { it.first to it.third },
                                 onAddQuoteToSideNote = if (canSendQuoteToSideNote) {
                                     { formattedSnippet ->
                                         when (secondaryPane) {
@@ -619,6 +651,7 @@ fun ReaderWorkspaceScreen(
                                         secondaryIncomingSync = System.nanoTime() to fraction
                                     }
                                 },
+                                onCurrentPageChanged = { pageIdx -> primaryCurrentPage = pageIdx },
                                 onOpenImageOcclusion = onOpenImageOcclusion,
                             )
                         }
@@ -781,9 +814,35 @@ fun ReaderWorkspaceScreen(
                                                 openOrFocusTab(
                                                     docId = targetDocId,
                                                     targetPage = targetPage,
-                                                    allowDuplicate = targetDocId == activeTab.documentId && targetPage >= 0,
+                                                    allowDuplicate = false,
                                                 )
                                             },
+                                        )
+                                    }
+                                }
+                            }
+
+                            is WorkspacePane.AskPdf -> {
+                                val livePage = if (activeSecondary.documentId == activeTab.documentId) {
+                                    primaryCurrentPage
+                                } else {
+                                    activeSecondary.currentPage
+                                }
+                                NavHost(secondaryController, startDestination = "side-ask-pdf") {
+                                    composable("side-ask-pdf") {
+                                        AskPdfPanel(
+                                            documentId = activeSecondary.documentId,
+                                            currentPageIndex = livePage,
+                                            initialSelection = activeSecondary.initialSelection,
+                                            onNavigateToCitation = { targetDocId, targetPage ->
+                                                openOrFocusTab(
+                                                    docId = targetDocId,
+                                                    targetPage = targetPage,
+                                                    allowDuplicate = false,
+                                                )
+                                            },
+                                            onOpenAiSettings = onOpenAiSettings,
+                                            onClose = ::closeSecondary,
                                         )
                                     }
                                 }
@@ -904,6 +963,51 @@ fun ReaderWorkspaceScreen(
                                     Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(ws.openNoteEditorSidePane)
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        val tr = strings.language == com.lexpira.core.common.preferences.AppLanguage.TURKISH
+                        Card(
+                            onClick = {
+                                openSecondary(
+                                    WorkspacePane.AskPdf(
+                                        documentId = activeTab.documentId,
+                                        currentPage = primaryCurrentPage,
+                                    ),
+                                )
+                                pickerMode = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (tr) "PDF'e Sor · AI Araştırma Asistanı" else "Ask PDF · AI Research Assistant",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = if (tr) "Kaynaklı [S#] alıntılar, belge özeti ve hibrit arama" else "Source-grounded [S#] citations, summaries & hybrid RAG",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -1046,10 +1150,13 @@ private fun ReaderPane(
     activate: () -> Unit,
     onOpenSameInSidePane: ((targetPage: Int) -> Unit)? = null,
     onOpenResearchSidePane: (() -> Unit)? = null,
+    onOpenAskPdfSidePane: ((pageIndex: Int, selectedText: String?) -> Unit)? = null,
     onAddQuoteToSideNote: ((formattedSnippet: String) -> Unit)? = null,
     syncScrollEnabled: Boolean = false,
     externalSyncScrollFraction: Pair<Long, Float>? = null,
+    externalNavigateToPage: Pair<Long, Int>? = null,
     onReportScrollFraction: ((Float) -> Unit)? = null,
+    onCurrentPageChanged: ((Int) -> Unit)? = null,
     onOpenImageOcclusion: ((excerptId: String) -> Unit)? = null,
 ) {
     DocumentPaneHost(controller, id) { documentId ->
@@ -1067,10 +1174,13 @@ private fun ReaderPane(
             onActivatePane = activate,
             onOpenSameInSidePane = onOpenSameInSidePane,
             onOpenResearchSidePane = onOpenResearchSidePane,
+            onOpenAskPdfSidePane = onOpenAskPdfSidePane,
             onAddQuoteToSideNote = onAddQuoteToSideNote,
             syncScrollEnabled = syncScrollEnabled,
             externalSyncScrollFraction = externalSyncScrollFraction,
+            externalNavigateToPage = externalNavigateToPage,
             onReportScrollFraction = onReportScrollFraction,
+            onCurrentPageChanged = onCurrentPageChanged,
             onOpenImageOcclusion = onOpenImageOcclusion,
         )
     }
