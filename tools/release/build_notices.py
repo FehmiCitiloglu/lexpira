@@ -56,13 +56,20 @@ def licenses(coordinate, cache, fetched, fetch, seen=None):
         root = ET.parse(path).getroot()
     except ET.ParseError:
         return [], str(path)
-    values = [(item.findtext("m:name", "", NS).strip(), item.findtext("m:url", "", NS).strip())
-              for item in root.findall("m:licenses/m:license", NS)]
+    ns_match = re.match(r"^\{([^}]+)\}", root.tag)
+    if ns_match:
+        ns = {"m": ns_match.group(1)}
+        prefix = "m:"
+    else:
+        ns = {}
+        prefix = ""
+    values = [(item.findtext(f"{prefix}name", "", ns).strip(), item.findtext(f"{prefix}url", "", ns).strip())
+              for item in root.findall(f"{prefix}licenses/{prefix}license", ns)]
     if values:
         return values, hashlib.sha256(path.read_bytes()).hexdigest()
-    parent = root.find("m:parent", NS)
+    parent = root.find(f"{prefix}parent", ns)
     if parent is not None:
-        parts = [parent.findtext("m:" + name, "", NS) for name in ("groupId", "artifactId", "version")]
+        parts = [parent.findtext(f"{prefix}{name}", "", ns) for name in ("groupId", "artifactId", "version")]
         if all(parts):
             return licenses(":".join(parts), cache, fetched, fetch, seen)
     return [], hashlib.sha256(path.read_bytes()).hexdigest()

@@ -46,6 +46,7 @@ import com.lexpira.core.common.audio.OfflineSpeechEngine
 import com.lexpira.core.common.audio.SpeechStatus
 import com.lexpira.core.common.preferences.AppLanguage
 import com.lexpira.core.common.preferences.AppThemeMode
+import com.lexpira.core.common.preferences.HoverButtonScrollMode
 import com.lexpira.core.common.preferences.SPenButtonAction
 import com.lexpira.core.designsystem.LocalAppStrings
 import kotlin.math.roundToInt
@@ -369,6 +370,68 @@ fun SettingsScreen(
                     modifier = Modifier.semantics { contentDescription = strings.settings.sPenAirActionsTitle },
                     checked = prefs.sPenAirActionsEnabled,
                     onCheckedChange = viewModel::setSPenAirActionsEnabled,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(strings.settings.hoverButtonScrollTitle, style = MaterialTheme.typography.bodyLarge)
+            Text(strings.settings.hoverButtonScrollSubtitle, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                HoverButtonScrollMode.entries.forEach { modeOption ->
+                    val label = when (modeOption) {
+                        HoverButtonScrollMode.OFF -> strings.settings.hoverButtonScrollOff
+                        HoverButtonScrollMode.ZONE_TAP_HOLD -> strings.settings.hoverButtonScrollZoneTapHold
+                        HoverButtonScrollMode.HOVER_DRAG_PAN -> strings.settings.hoverButtonScrollDragPan
+                    }
+                    FilterChip(
+                        selected = prefs.hoverButtonScrollMode == modeOption,
+                        onClick = { viewModel.setHoverButtonScrollMode(modeOption) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            if (prefs.hoverButtonScrollMode != HoverButtonScrollMode.OFF) {
+                Spacer(Modifier.height(8.dp))
+                if (prefs.hoverButtonScrollMode == HoverButtonScrollMode.ZONE_TAP_HOLD) {
+                    Text(strings.settings.hoverButtonScrollStepTitle, style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(0.20f to "20%", 0.35f to "35%", 0.50f to "50%", 0.75f to "75%").forEach { (frac, label) ->
+                            FilterChip(
+                                selected = kotlin.math.abs(prefs.hoverButtonScrollStepFraction - frac) < 0.05f,
+                                onClick = { viewModel.setHoverButtonScrollStepFraction(frac) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                var hoverSpeedSlider by remember(prefs.hoverButtonScrollSpeed) {
+                    mutableFloatStateOf(prefs.hoverButtonScrollSpeed)
+                }
+                Text(
+                    strings.settings.hoverButtonScrollSpeedLabel(
+                        String.format(strings.locale, "%.1f", hoverSpeedSlider),
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Slider(
+                    value = hoverSpeedSlider,
+                    onValueChange = { raw -> hoverSpeedSlider = ((raw * 10f).roundToInt() / 10f).coerceIn(0.3f, 2.0f) },
+                    onValueChangeFinished = { viewModel.setHoverButtonScrollSpeed(hoverSpeedSlider) },
+                    valueRange = 0.3f..2.0f,
+                )
+                Text(
+                    strings.settings.hoverButtonScrollAirCommandTip,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
                 )
             }
             Row(

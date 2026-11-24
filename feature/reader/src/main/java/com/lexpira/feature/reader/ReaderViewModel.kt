@@ -1830,6 +1830,10 @@ class ReaderViewModel private constructor(
         viewModelScope.launch { preferencesStore.setReadingRulerFollowHover(follow) }
     }
 
+    fun setReadingRulerAutoScroll(enabled: Boolean) {
+        viewModelScope.launch { preferencesStore.setReadingRulerAutoScroll(enabled) }
+    }
+
     fun setDocumentExtendedMargin(pref: com.lexpira.core.common.preferences.ExtendedMarginPref) {
         val id = documentId ?: return
         viewModelScope.launch { preferencesStore.setDocumentExtendedMargin(id, pref) }

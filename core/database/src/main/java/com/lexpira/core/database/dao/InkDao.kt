@@ -18,6 +18,9 @@ interface InkStrokeDao {
     @Query("SELECT * FROM ink_strokes WHERE documentId = :documentId ORDER BY zOrder ASC")
     fun observeForDocument(documentId: String): Flow<List<InkStrokeEntity>>
 
+    @Query("SELECT * FROM ink_strokes WHERE documentId = :documentId ORDER BY zOrder ASC")
+    suspend fun listForDocument(documentId: String): List<InkStrokeEntity>
+
     @Query("SELECT * FROM ink_strokes WHERE documentId = :documentId AND pageIndex = :pageIndex ORDER BY zOrder ASC")
     suspend fun forPage(documentId: String, pageIndex: Int): List<InkStrokeEntity>
 

@@ -7,6 +7,8 @@ import com.lexpira.core.common.audio.SpeechStatus
 import com.lexpira.core.common.audio.SpeechVoiceOption
 import com.lexpira.core.common.preferences.AppLanguage
 import com.lexpira.core.common.preferences.AppThemeMode
+import com.lexpira.core.common.preferences.HoverButtonScrollMode
+import com.lexpira.core.common.preferences.HoverMiddleZoneBehavior
 import com.lexpira.core.common.preferences.SPenButtonAction
 import com.lexpira.core.common.preferences.UserPreferences
 import com.lexpira.core.common.preferences.UserPreferencesStore
@@ -68,6 +70,22 @@ class SettingsViewModel @Inject constructor(
 
     fun setHoldToSnapEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesStore.setHoldToSnapEnabled(enabled) }
+    }
+
+    fun setHoverButtonScrollMode(mode: HoverButtonScrollMode) {
+        viewModelScope.launch { preferencesStore.setHoverButtonScrollMode(mode) }
+    }
+
+    fun setHoverButtonScrollStepFraction(fraction: Float) {
+        viewModelScope.launch { preferencesStore.setHoverButtonScrollStepFraction(fraction) }
+    }
+
+    fun setHoverButtonScrollSpeed(speed: Float) {
+        viewModelScope.launch { preferencesStore.setHoverButtonScrollSpeed(speed) }
+    }
+
+    fun setHoverButtonMiddleZoneBehavior(behavior: HoverMiddleZoneBehavior) {
+        viewModelScope.launch { preferencesStore.setHoverButtonMiddleZoneBehavior(behavior) }
     }
 
     fun setTtsSpeechRate(rate: Float) {

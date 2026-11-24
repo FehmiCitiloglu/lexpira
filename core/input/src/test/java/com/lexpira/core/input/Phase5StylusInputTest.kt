@@ -32,6 +32,11 @@ class Phase5StylusInputTest {
             SPenButtonRouter.TouchBehavior.ERASE,
             SPenButtonRouter.resolveTouch(false, true, SPenButtonAction.ERASER, inReadMode = false, hasStrokes = true),
         )
+        // When pen mode is OFF (inReadMode = true), barrel button does NOT trigger eraser even if strokes exist.
+        assertEquals(
+            SPenButtonRouter.TouchBehavior.PASS_THROUGH_TEXT_SELECT,
+            SPenButtonRouter.resolveTouch(false, true, SPenButtonAction.ERASER, inReadMode = true, hasStrokes = true),
+        )
         assertEquals(
             SPenButtonRouter.TouchBehavior.LASSO,
             SPenButtonRouter.resolveTouch(false, true, SPenButtonAction.LASSO, inReadMode = false, hasStrokes = true),

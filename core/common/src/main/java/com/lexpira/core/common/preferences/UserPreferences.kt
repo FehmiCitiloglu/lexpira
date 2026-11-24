@@ -51,6 +51,22 @@ enum class SPenButtonAction {
     QUICK_TRANSLATE,
 }
 
+/** S Pen side-button scrolling behavior while hovering over a PDF page (EMR/USI, no BLE required). */
+enum class HoverButtonScrollMode {
+    /** Hover side-button scrolling disabled. */
+    OFF,
+    /** Zone-aware short-tap smooth step scroll (< 280 ms) + press-and-hold continuous scroll. */
+    ZONE_TAP_HOLD,
+    /** Hold side button in mid-air and move stylus vertically to pan the document directly. */
+    HOVER_DRAG_PAN,
+}
+
+/** Behavior when pressing the S Pen hover side button in the middle 40%-60% viewport band. */
+enum class HoverMiddleZoneBehavior {
+    NEUTRAL,
+    STEP_DOWN,
+}
+
 /** Which horizontal side of a PDF page carries the extended virtual note-taking margin. */
 @Serializable
 enum class ExtendedMarginSide {
@@ -103,11 +119,16 @@ data class UserPreferences(
     val readingRulerHeightDp: Float = 72f,
     val readingRulerDimAlpha: Float = 0.35f,
     val readingRulerFollowHover: Boolean = true,
+    val readingRulerAutoScroll: Boolean = true,
     val ttsSpeechRate: Float = 1.0f,
     val ttsPreferredVoiceEn: String? = null,
     val ttsPreferredVoiceTr: String? = null,
     val sPenButtonAction: SPenButtonAction = SPenButtonAction.ERASER,
     val sPenAirActionsEnabled: Boolean = true,
+    val hoverButtonScrollMode: HoverButtonScrollMode = HoverButtonScrollMode.ZONE_TAP_HOLD,
+    val hoverButtonScrollStepFraction: Float = 0.35f,
+    val hoverButtonScrollSpeed: Float = 1.0f,
+    val hoverButtonMiddleZoneBehavior: HoverMiddleZoneBehavior = HoverMiddleZoneBehavior.NEUTRAL,
     val holdToSnapEnabled: Boolean = true,
     val straightHighlighterEnabled: Boolean = false,
     val eraserPartialMode: Boolean = false,

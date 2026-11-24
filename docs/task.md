@@ -210,38 +210,39 @@
 > **Referans Master Prompt:** [phase6-advanced-pdf-editing-documentation-intelligence.md](prompts/phase6-advanced-pdf-editing-documentation-intelligence.md) *(Uygulamaya başlamadan önce oku; Bölüm 31 EVREN referanslarını mevcut çoklu AI sağlayıcı mimarisiyle sağlayıcıdan bağımsız uygula.)*
 
 ### 7.1 Ön Denetim, PDF Düzenleme Motoru Değerlendirmesi & Room `v10 → v11`
-- [ ] Depo denetimi ve motor değerlendirmesi yap: `docs/research/phase-6-readiness.md` ve `docs/research/pdf-editing-engine-evaluation.md` oluştur (AndroidX PDF vs Apache-2.0 `PDFBox-Android` / `qpdf`, 20 kriter, sıfır GPL/AGPL MuPDF).
-- [ ] `core/pdf/` *(veya `:core:pdf-edit`)*: Okuma motorundan (`DocumentEngine`) ayrık `PdfEditEngine`, `PdfEditSession`, `PdfDocumentMutation`, `PdfPageMutation`, `PdfAnnotationCodec`, `PdfObjectEditor`, `PdfFormEditor`, `PdfOcrLayerWriter`, `PdfValidationService`, `PdfSignatureInspector`, `PdfDocumentRevisionManager` sözleşmelerini oluştur.
-- [ ] `core/database/`: Room `v10 → v11` migrasyonu (`document_revisions`, `document_page_identities`, `pdf_edit_sessions`, `pdf_pending_operations`, `imported_pdf_annotations`, `ocr_page_cache`), `version = 11`, `schemas/.../11.json` üret.
+- [x] Depo denetimi ve motor değerlendirmesi yap: `docs/research/phase-6-readiness.md` ve `docs/research/pdf-editing-engine-evaluation.md` oluştur (AndroidX PDF vs Apache-2.0 `PDFBox-Android` / `qpdf`, 20 kriter, sıfır GPL/AGPL MuPDF).
+- [x] `core/pdf/` *(veya `:core:pdf-edit`)*: Okuma motorundan (`DocumentEngine`) ayrık `PdfEditEngine`, `PdfEditSession`, `PdfDocumentMutation`, `PdfPageMutation`, `PdfAnnotationCodec`, `PdfObjectEditor`, `PdfFormEditor`, `PdfOcrLayerWriter`, `PdfValidationService`, `PdfSignatureInspector`, `PdfDocumentRevisionManager` sözleşmelerini oluştur.
+- [x] `core/database/`: Room `v10 → v11` migrasyonu (`document_revisions`, `document_page_identities`, `pdf_edit_sessions`, `pdf_pending_operations`, `imported_pdf_annotations`, `ocr_page_cache`), `version = 11`, `schemas/.../11.json` üret.
 
 ### 7.2 Tahribatsız Düzenleme, Aşamalı Güvenli Kayıt & Kararlı Sayfa Kimliği
-- [ ] `PdfEditSession` & `PdfDocumentRevisionManager`: Orijinal PDF'i varsayılan olarak hiç değiştirmeden bekleyen operasyon kuyruğu, çalışma revizyonu, kesintiye uğrayan oturum kurtarma, geçici dosyada aşamalı yazma, bağımsız PDF ayrıştırıcı doğrulaması ve SAF `Save As` / kopya dışa aktarma akışını uygula.
-- [ ] `DocumentPageIdentity` & `AnchorRemapper`: Sayfa sıralama, çoğaltma, silme ve dışa aktarma sırasında yorumların, vurguların, mürekkep çizimlerinin, araştırma notlarının ve FSRS kelime çapalarının `stablePageId` üzerinden yeniden eşlenmesini (silinen sayfalarda alıntıyı koruyup `ORPHANED` işaretleme + yeniden bağlama akışıyla) uygula.
+- [x] `PdfEditSession` & `PdfDocumentRevisionManager`: Orijinal PDF'i varsayılan olarak hiç değiştirmeden bekleyen operasyon kuyruğu, çalışma revizyonu, kesintiye uğrayan oturum kurtarma, geçici dosyada aşamalı yazma, bağımsız PDF ayrıştırıcı doğrulaması ve SAF `Save As` / kopya dışa aktarma akışını uygula.
+- [x] `DocumentPageIdentity` & `AnchorRemapper`: Sayfa sıralama, çoğaltma, silme ve dışa aktarma sırasında yorumların, vurguların, mürekkep çizimlerinin, araştırma notlarının ve FSRS kelime çapalarının `stablePageId` üzerinden yeniden eşlenmesini (silinen sayfalarda alıntıyı koruyup `ORPHANED` işaretleme + yeniden bağlama akışıyla) uygula.
 
 ### 7.3 Sayfa Düzenleyici (`PAGES` Modu) & PDF Birleştirme / Bölme (Merge & Split)
-- [ ] `feature/reader/`: Sınırlı tembel küçük resim önbellekli `PageOrganizerScreen` (`PAGES` modu) ekle — çoklu seçim, S Pen/parmak sürükle-bırak, klavye/fare, sıralama, sola/sağa döndürme, silme (etkilenen not uyarısı), çoğaltma, boş sayfa ekleme, görselden sayfa ekleme, başka PDF'ten sayfa içe aktarma ve geri al/yinele.
-- [ ] `core/pdf/` & `feature/reader/`: Çoklu PDF birleştirme (Merge: dosya sıralama, sayfa aralıkları, boyut/yön/anotasyon/yer imi/form çakışması/imza raporu) ve bölme (Split: sayfa aralığı, seçili sayfalar, her N sayfa + korunacak veri özeti) iş akışlarını uygula.
+- [x] `feature/reader/`: Sınırlı tembel küçük resim önbellekli `PageOrganizerScreen` (`PAGES` modu) ekle — çoklu seçim, S Pen/parmak sürükle-bırak, klavye/fare, sıralama, sola/sağa döndürme, silme (etkilenen not uyarısı), çoğaltma, boş sayfa ekleme, görselden sayfa ekleme, başka PDF'ten sayfa içe aktarma ve geri al/yinele.
+- [x] `core/pdf/` & `feature/reader/`: Çoklu PDF birleştirme (Merge: dosya sıralama, sayfa aralıkları, boyut/yön/anotasyon/yer imi/form çakışması/imza raporu) ve bölme (Split: sayfa aralığı, seçili sayfalar, her N sayfa + korunacak veri özeti) iş akışlarını uygula.
 
 ### 7.4 Standart PDF Anotasyon Birlikte Çalışabilirliği (Acrobat / Foxit İçe & Dışa Aktarım)
-- [ ] `PdfAnnotationCodec`: Sürümlü çift yönlü `Lexpira ↔ Standard PDF Annotation` (`Ink`, `Highlight`, `Underline`, `StrikeOut`, `Text`, `FreeText`, `Square`, `Circle`, `Line`) dışa/içe aktarımını uygula; düzenlenebilir Ink ile açık kullanıcı seçimiyle düzleştirilmiş (flattened) Ink modlarını ayır, okuma temasını dışa aktarılan PDF renklerine asla otomatik uygulama.
-- [ ] Üçüncü parti PDF anotasyon içe aktarma (Acrobat/Foxit vb.): Köken-farkındalıklı tekrarsız içe aktarma, bilinmeyen anotasyon tiplerini silmeden koruma ve yorum/araştırma notları için `FULLY_PORTABLE | PARTIALLY_PORTABLE | LEXPIRA_ONLY` uyumluluk uyarısı ekle.
+- [x] `PdfAnnotationCodec`: Sürümlü çift yönlü `Lexpira ↔ Standard PDF Annotation` (`Ink`, `Highlight`, `Underline`, `StrikeOut`, `Text`, `FreeText`, `Square`, `Circle`, `Line`) dışa/içe aktarımını uygula; düzenlenebilir Ink ile açık kullanıcı seçimiyle düzleştirilmiş (flattened) Ink modlarını ayır, okuma temasını dışa aktarılan PDF renklerine asla otomatik uygulama.
+- [x] Üçüncü parti PDF anotasyon içe aktarma (Acrobat/Foxit vb.): Köken-farkındalıklı tekrarsız içe aktarma, bilinmeyen anotasyon tiplerini silmeden koruma ve yorum/araştırma notları için `FULLY_PORTABLE | PARTIALLY_PORTABLE | LEXPIRA_ONLY` uyumluluk uyarısı ekle.
 
-### 7.5 Metin Kutusu (`FreeText`), Nesne/Görsel Ekleme, AcroForm & Mevcut Metin Fizibilitesi (`EDIT` Modu)
-- [ ] `feature/reader/` & `core/input/`: 4-modlu çalışma alanı (`READ | ANNOTATE | EDIT | PAGES`), S Pen nesne seçme/taşıma/boyutlandırma tutamaçları ve resmi jest durum makinesi (`OBJECT_SELECTED`, `OBJECT_DRAGGING`, `OBJECT_RESIZING`, `FORM_EDITING`, `PAGE_DRAGGING`) ekle.
-- [ ] `FreeText` metin kutusu editörü (ekle/taşı/boyutlandır/yazı tipi boyutu/renk/hizalama/arka plan/kenarlık/sil/çoğalt) ile EXIF yönünü ve en-boy oranını koruyan kullanıcı görseli/şekil ekleme akışını uygula.
-- [ ] `PdfFormEditor`: AcroForm alanlarını (metin, onay kutusu, radyo, seçim listesi, çok satırlı, zorunlu/salt-okunur) algılama, doldurma, görünüm akışlarıyla kaydetme ve isteğe bağlı düzleştirme ekle (XFA ve gömülü PDF JavaScript yürütülmez, açıkça uyarılır).
-- [ ] `docs/research/native-pdf-text-editing-feasibility.md` oluştur; mevcut PDF metnini yalnızca motorun güvenle desteklediği dar alt kümede uygula (beyaz dikdörtgenle sahte metin düzenleme kesinlikle yasak; desteklenmeyen belgelerde devre dışı açıklama + FreeText yönlendirmesi sun).
+### 7.5 Metin Kutusu (`FreeText`), Nesne/Görsel Ekleme, AcroForm, Hover Tuşlu Kaydırma & Mevcut Metin Fizibilitesi (`EDIT` Modu)
+- [x] `feature/reader/` & `core/input/`: 4-modlu çalışma alanı (`READ | ANNOTATE | EDIT | PAGES`), S Pen nesne seçme/taşıma/boyutlandırma tutamaçları ve resmi jest durum makinesi (`HOVER_SCROLLING`, `OBJECT_SELECTED`, `OBJECT_DRAGGING`, `OBJECT_RESIZING`, `FORM_EDITING`, `PAGE_DRAGGING`) ekle.
+- [x] `core/input/.../HoverButtonScrollController.kt`, `feature/reader/` & `feature/settings/`: S Pen hover modundayken yan tuşla (`BUTTON_STYLUS_PRIMARY`) bölge duyarlı aşağı/yukarı kaydırma (`ZONE_TAP_HOLD`: kısa basış yumuşak adım + basılı tutmada akıcı sürekli kaydırma) ve opsiyonel havada sürükle-kaydır (`HOVER_DRAG_PAN`) akışını ekle; ekrana temasta silgi/kement önceliğini, `HoverWordPipeline` geçici bastırmayı (`300ms` cooldown), Split View aktif panel izolasyonunu, `↑/↓` kenar göstergesini ve `UserPreferences` ayarlarını (`OFF | ZONE_TAP_HOLD | HOVER_DRAG_PAN`, adım boyutu, hız + Air Command ipucu) bağla.
+- [x] `FreeText` metin kutusu editörü (ekle/taşı/boyutlandır/yazı tipi boyutu/renk/hizalama/arka plan/kenarlık/sil/çoğalt) ile EXIF yönünü ve en-boy oranını koruyan kullanıcı görseli/şekil ekleme akışını uygula.
+- [x] `PdfFormEditor`: AcroForm alanlarını (metin, onay kutusu, radyo, seçim listesi, çok satırlı, zorunlu/salt-okunur) algılama, doldurma, görünüm akışlarıyla kaydetme ve isteğe bağlı düzleştirme ekle (XFA ve gömülü PDF JavaScript yürütülmez, açıkça uyarılır).
+- [x] `docs/research/native-pdf-text-editing-feasibility.md` oluştur; mevcut PDF metnini yalnızca motorun güvenle desteklediği dar alt kümede uygula (beyaz dikdörtgenle sahte metin düzenleme kesinlikle yasak; desteklenmeyen belgelerde devre dışı açıklama + FreeText yönlendirmesi sun).
 
 ### 7.6 Belge Düzeyi OCR, Gerçek Aranabilir PDF Katmanı & Güvenlik/İmza/Redaksiyon Politikası
-- [ ] `core/dictionary/` & `core/pdf/`: Seçili/tüm sayfalarda iptal edilebilir toplu OCR, iki sütunlu okuma sırası, OCR düzeltme arayüzü ve doğrulanmış yazıcı mevcutsa `PdfOcrLayerWriter` ile gerçek seçilebilir/aranabilir görünmez metin katmanı ekle (bağımsız çıkarıcıyla doğrulama; güvenilir yazıcı yoksa yan OCR aramasını koruyup aranabilir PDF dışa aktarımını dürüstçe ertele).
-- [ ] `PdfSignatureInspector` & güvenlik politikası: Şifreleme/izin durumları (`UNPROTECTED | PASSWORD_REQUIRED | OPENED_WITH_PERMISSIONS | EDITING_NOT_ALLOWED | UNSUPPORTED_ENCRYPTION`), kriptografik dijital imza tespiti + geçersizlik uyarısı; doğrulanmış gerçek redaksiyon motoru yoksa siyah kutu ile "Güvenli Redaksiyon" sunma.
-- [ ] Mimari dokümanları (`docs/architecture/pdf-edit-engine.md`, `document-revisions.md`, `page-identity.md`, `annotation-interoperability.md`) ve `docs/PHASE_6_COMPLETION.md` raporunu oluştur.
+- [x] `core/dictionary/` & `core/pdf/`: Seçili/tüm sayfalarda iptal edilebilir toplu OCR, iki sütunlu okuma sırası, OCR düzeltme arayüzü ve doğrulanmış yazıcı mevcutsa `PdfOcrLayerWriter` ile gerçek seçilebilir/aranabilir görünmez metin katmanı ekle (bağımsız çıkarıcıyla doğrulama; güvenilir yazıcı yoksa yan OCR aramasını koruyup aranabilir PDF dışa aktarımını dürüstçe ertele).
+- [x] `PdfSignatureInspector` & güvenlik politikası: Şifreleme/izin durumları (`UNPROTECTED | PASSWORD_REQUIRED | OPENED_WITH_PERMISSIONS | EDITING_NOT_ALLOWED | UNSUPPORTED_ENCRYPTION`), kriptografik dijital imza tespiti + geçersizlik uyarısı; doğrulanmış gerçek redaksiyon motoru yoksa siyah kutu ile "Güvenli Redaksiyon" sunma.
+- [x] Mimari dokümanları (`docs/architecture/pdf-edit-engine.md`, `document-revisions.md`, `page-identity.md`, `annotation-interoperability.md`) ve `docs/PHASE_6_COMPLETION.md` raporunu oluştur.
 
 ### Doğrulama (Verification) — Faz 7
-- [ ] `Migration10To11Test` + `v1 → v11` migrasyon testi yaz ve doğrula.
-- [ ] PDF mutasyon testleri (sayfa ekle/sil/çoğalt/sırala/döndür, merge/split, undo/redo, kesinti kurtarma), `AnchorRemapperTest` (silinen/taşınan sayfada not ve kelime kartı koruması), anotasyon round-trip / tekrarsız içe aktarma testi, AcroForm kayıt testi ve OCR/aranabilir katman testlerini yaz.
-- [ ] Bağımsız PDF ayrıştırıcı/araç (örn. `qpdf` / `PDFBox`) ile dışa aktarılan PDF'lerin sayfa sayısı, metin çıkarımı, anotasyon ve form değerlerini doğrula.
-- [ ] `./gradlew testDebugUnitTest :app:lintDebug` ve `./tools/release/check_release.sh` çalıştır (0 hata, 0 GPL/AGPL, 16 KiB native hizalama yeşil).
+- [x] `Migration10To11Test` + `v1 → v11` migrasyon testi yaz ve doğrula.
+- [x] PDF mutasyon testleri (sayfa ekle/sil/çoğalt/sırala/döndür, merge/split, undo/redo, kesinti kurtarma), `AnchorRemapperTest` (silinen/taşınan sayfada not ve kelime kartı koruması), `HoverButtonScrollTest` (üst/alt bölge yönü, kısa basış vs basılı tutma, temasta silgiye güvenli devir, hover sözlük bastırma/cooldown), anotasyon round-trip / tekrarsız içe aktarma testi, AcroForm kayıt testi ve OCR/aranabilir katman testlerini yaz.
+- [x] Bağımsız PDF ayrıştırıcı/araç (örn. `qpdf` / `PDFBox`) ile dışa aktarılan PDF'lerin sayfa sayısı, metin çıkarımı, anotasyon ve form değerlerini doğrula.
+- [x] `./gradlew testDebugUnitTest :app:lintDebug` ve `./tools/release/check_release.sh` çalıştır (0 hata, 0 GPL/AGPL, 16 KiB native hizalama yeşil).
 
 ---
 
@@ -313,8 +314,9 @@
 - [ ] Jetpack Macrobenchmark & Baseline Profiles yapılandırmasını kur (`docs/performance/baseline-profiles.md`, `pdf-rendering.md`, `spen-latency.md`, `hover-dictionary.md`, `memory-analysis.md`, `battery-and-thermal.md`); gerçek P50/P90/P95 ölçümlerini kaydet (uydurma sonuç yasak).
 - [ ] PDF önbellek katmanlarını (küçük resim, karo, metin geometrisi, OCR, anotasyon) belge revizyonuna göre ayrıştır; 50–1.000 sayfalık ve binlerce anotasyonlu stres senaryoları, S Pen çizim yolu gecikme/hover optimizasyonu ve pil/arka plan iş sınırlandırmasını doğrula.
 
-### 10.3 Premium Tablet UX, Samsung DeX & Erişilebilirlik Denetimi
+### 10.3 Premium Tablet UX, Samsung S Pen Air Actions, Samsung DeX & Erişilebilirlik Denetimi
 - [ ] `docs/ux/tablet-ux-audit.md`, `docs/ux/dex-compatibility.md`, `docs/ux/accessibility-audit.md` ve `docs/ux/reading-ergonomics.md` denetimlerini tamamla; yatay/dikey/split-screen/yüzen pencere ve Samsung DeX (`Ctrl+O/F/S/Shift+S/Z/Y/Esc`, fare hover/tekerlek/sağ tık, sürükle-bırak) düzen geçişlerinde belgeyi yeniden yüklemeden durum korumasını doğrula.
+- [ ] `app/src/main/res/xml/spen_remote_actions.xml`, `core/input/.../SpenAirActionBridge.kt` & `feature/reader/`: Samsung S Pen Air Actions (Temassız Eylemler) havada hareket jestlerini (`swipe_up`, `swipe_down`, `swipe_left`, `swipe_right`, isteğe bağlı `circle_cw` / `circle_ccw`) tanımlayıp `KeyEvent` üzerinden okuyucu kaydırma / sayfa geçişi / yakınlaştırma aksiyonlarına bağla; One UI'nin *"Bu ekran söz konusu eylemi desteklemiyor"* uyarısını gider ve birim testleriyle doğrula.
 - [ ] TalkBack semantikleri, Switch Access, yalnızca klavye gezinmesi, kontrast/dinamik yazı tipi, OCR/indeksleme erişilebilirlik anonsları ile hover/S Pen/sürükleme/kement akışlarının erişilebilir alternatiflerini eksiksiz uygula ve Compose erişilebilirlik testleriyle doğrula.
 
 ### 10.4 Multi-Provider AI, RAG, FSRS, Galaxy AI Yetenek & Güvenlik Sertleştirme Denetimi
@@ -328,7 +330,7 @@
 
 ### 10.6 Fiziksel Samsung Galaxy Tab S10 Ultra Kabul Testi & Nihai Yayın Kararı
 - [ ] `docs/testing/spen-device-test-plan.md`, `docs/testing/phase-5-device-checklist.md`, `docs/testing/device-test-matrix.md` ve `docs/testing/regression-report.md` dosyalarını Faz 1–10 maddeleriyle güncelle.
-- [ ] Fiziksel Galaxy Tab S10 Ultra üzerinde (`./tools/connect-tablet.sh --install`): S Pen gecikme, avuç içi reddi, Hold-to-Snap, genişletilmiş kenar boşluğu, kısmi silgi, yan tuş/Air Actions, DeX pencereleme, çift PDF + Not Editörü split view, PDF düzenleme/sayfa sıralama, hue-korumalı karanlık mod, çevrimdışı Read-Aloud TTS, RAG/AI ve TalkBack doğrulaması yap *(cihaz bağlı değilse UNVERIFIED bırak)*.
+- [ ] Fiziksel Galaxy Tab S10 Ultra üzerinde (`./tools/connect-tablet.sh --install`): S Pen gecikme, avuç içi reddi, Hold-to-Snap, genişletilmiş kenar boşluğu, kısmi silgi, yan tuş/hover tuşlu kaydırma (One UI Air Command etkileşimi dahil)/Air Actions, DeX pencereleme, çift PDF + Not Editörü split view, PDF düzenleme/sayfa sıralama, hue-korumalı karanlık mod, çevrimdışı Read-Aloud TTS, RAG/AI ve TalkBack doğrulaması yap *(cihaz bağlı değilse UNVERIFIED bırak)*.
 - [ ] Üretilen PDF anotasyonları, `.apkg` ve `.bib`/Obsidian Markdown dosyalarını gerçek Adobe Acrobat/Foxit, Anki Desktop, Zotero ve Obsidian üzerinde uçtan uca birlikte çalışabilirlik testiyle doğrula.
 
 ### Doğrulama (Verification) — Faz 10

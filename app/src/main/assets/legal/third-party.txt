@@ -1080,6 +1080,11 @@ POM license metadata SHA-256: 3320a24236b2b43db1515b56587b18a8a1cdf238f4465e20e3
 License: The Apache Software License, Version 2.0
 License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 
+Coordinate: com.tom-roush:pdfbox-android:2.0.27.0
+POM license metadata SHA-256: 92438da87a07bc5e1acf4de9e27c2fb3f4015a61e13c493975c7e1d5bb2060b6
+License: The Apache Software License, Version 2.0
+License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
+
 Coordinate: jakarta.inject:jakarta.inject-api:2.0.1
 POM license metadata SHA-256: e7fd7232e96307a575b2494c9367d68cf43ec98244aace3ccc23e1773ffa6fda
 License: The Apache Software License, Version 2.0
@@ -1087,9 +1092,23 @@ License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 
 Coordinate: javax.inject:javax.inject:1
 POM license metadata SHA-256: 943e12b100627804638fa285805a0ab788a680266531e650921ebfe4621a8bfa
-License evidence (upstream declaration, POM omitted license): https://github.com/javax-inject/javax-inject/blob/master/src/javax/inject/Inject.java
-License: Apache License, Version 2.0
-License URL: https://www.apache.org/licenses/LICENSE-2.0
+License: The Apache Software License, Version 2.0
+License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
+
+Coordinate: org.bouncycastle:bcpkix-jdk15to18:1.72
+POM license metadata SHA-256: f08dc01210f4d1c8ea9de1350b6a7fd9d25ad355e46f5b0a99f5509cabb49feb
+License: Bouncy Castle Licence
+License URL: http://www.bouncycastle.org/licence.html
+
+Coordinate: org.bouncycastle:bcprov-jdk15to18:1.72
+POM license metadata SHA-256: 96de53b7e4cd5b156a59c9748986bbd26c4e4739afb80d56abf59ac9f6154e9e
+License: Bouncy Castle Licence
+License URL: http://www.bouncycastle.org/licence.html
+
+Coordinate: org.bouncycastle:bcutil-jdk15to18:1.72
+POM license metadata SHA-256: b5a6fee3e65ff71cb5b0c0261ef2b64718a043bf21241e9eced0f1092d0c75cf
+License: Bouncy Castle Licence
+License URL: http://www.bouncycastle.org/licence.html
 
 Coordinate: org.checkerframework:checker-qual:3.33.0
 POM license metadata SHA-256: f55a922027a78fdd8b3ea15a0d8bfe3fec6a5ceac30c86aa8afa4a5b9b0df603

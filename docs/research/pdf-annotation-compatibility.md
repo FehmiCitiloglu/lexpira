@@ -74,3 +74,27 @@ Engine coordinates are PDF points, origin top-left, in the engine's normalized p
 space (same convention as Phase 2 ink). We do not re-derive page rotation; the
 engine's `PdfPoint` mapping is authoritative (limitation: externally-rotated pages
 depend on engine semantics, unverified on hardware).
+
+---
+
+# Phase 7 Update — Bidirectional ISO-32000 Annotation Codec (`:core:pdf-edit`, PDFBox-Android 2.0.27.0)
+
+Date: 2026-11-24
+
+While `:core:pdf` retains `AndroidX PDF 1.0.0-beta01` strictly for sandboxed reading and rendering, Phase 7 introduces `:core:pdf-edit` backed by Apache-2.0 `com.tom-roush:pdfbox-android:2.0.27.0`. This resolves every Phase 3 AndroidX PDF annotation export gap without adding native `.so` libraries or GPL/AGPL dependencies:
+
+| Lexpira Type | Phase 7 PDF Export Target (`PdfBoxAnnotationCodec` v1) | Appearance (`/AP`) | Independent Apache PDFBox 3.0.8 Verified |
+|---|---|---|---|
+| `TEXT_HIGHLIGHT` | Standard `/Subtype /Highlight` + `/QuadPoints` + `/C` + `/CA` | Yes (`PDAppearanceStream` + `PDResources`) | PASS (`PdfAnnotationInteropAndObjectsTest`) |
+| `TEXT_UNDERLINE` | Standard `/Subtype /Underline` + `/QuadPoints` (no longer approximated as highlight) | Yes | PASS |
+| `TEXT_STRIKETHROUGH` | Standard `/Subtype /StrikeOut` + `/QuadPoints` | Yes | PASS |
+| `TEXT_COMMENT` / `MARGIN_NOTE` / Replies | Standard `/Subtype /Text` sticky note + `/IRT` + `/RT /R` reply chain | Standard dict | PASS |
+| `FreeText` Text Box (`EDIT` mode) | Standard `/Subtype /FreeText` + `/DA` + `/Q` + embedded Unicode TTF (`PDType0Font`) | Yes (Turkish Unicode verified) | PASS |
+| `Square`, `Circle`, `Line` Shapes | Standard `/Subtype /Square`, `/Circle`, `/Line` + `/IC` + `/BS` | Yes | PASS |
+| S Pen `Ink` (Default) | Standard `/Subtype /Ink` + `/InkList` + `/BS` + `/CA` (`EDITABLE_PDF_INK`, `PARTIALLY_PORTABLE`) | Yes | PASS |
+| S Pen `Ink` (Explicit Opt-in) | Vector paths in page content stream (`FLATTENED_INK`, warns non-editable in copy) | Page stream | PASS |
+| Third-Party Unknown Subtypes (e.g., `/Sound`) | Preserved untouched during unrelated export; tracked raw in `imported_pdf_annotations` | Original preserved | PASS |
+
+### Remaining Caveat (Honest Status)
+- **Automated Independent Verification:** All exported subtypes, `/NM`, `/AP`, `/QuadPoints`, `/InkList`, `/IRT`, Unicode Turkish contents, AcroForm values, and searchable OCR text layers are verified automatically by **upstream Apache PDFBox 3.0.8** (`org.apache.pdfbox.Loader`) in `:core:pdf-edit:testDebugUnitTest`.
+- **Manual Desktop/Mobile Third-Party Viewer Opening (Adobe Acrobat, Foxit PDF Editor, macOS Preview, Chrome PDFium):** Still **UNVERIFIED** on external GUI applications in this headless CLI environment; scheduled for manual cross-viewer sign-off alongside physical Galaxy Tab S10 Ultra testing.

@@ -37,6 +37,9 @@ interface VocabularyDao {
     suspend fun count(): Int
     @Query("UPDATE vocabulary_captures SET documentAnchorId = :anchorId, pageIndex = :page, documentRevision = :revision WHERE captureId = :id")
     suspend fun updateSource(id: String, anchorId: String, page: Int, revision: Int)
+
+    @Query("UPDATE vocabulary_captures SET pageIndex = :page, documentRevision = :revision WHERE captureId = :id")
+    suspend fun updatePageAndRevision(id: String, page: Int, revision: Int)
 }
 
 @Dao

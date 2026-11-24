@@ -1,6 +1,7 @@
 package com.lexpira.feature.reader
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -33,8 +34,12 @@ import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
+import com.lexpira.core.input.ReadingRulerEdgeScrollController
+import kotlinx.coroutines.delay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -373,9 +378,14 @@ fun ReadingRulerOverlay(
     dimAlpha: Float,
     followHover: Boolean,
     hoverY: Float?,
+    hoverActive: Boolean = false,
+    autoScrollEnabled: Boolean = true,
+    autoScrollPref: Boolean = true,
     onHeightChange: (Float) -> Unit,
     onDimAlphaChange: (Float) -> Unit,
     onFollowHoverChange: (Boolean) -> Unit,
+    onAutoScrollChange: (Boolean) -> Unit = {},
+    onEdgeAutoScroll: (deltaPx: Int) -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -385,6 +395,9 @@ fun ReadingRulerOverlay(
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var centerYFraction by remember { mutableFloatStateOf(0.45f) }
     var showControls by remember { mutableStateOf(false) }
+    var isDraggingHandle by remember { mutableStateOf(false) }
+    val edgeScrollController = remember { ReadingRulerEdgeScrollController() }
+    var activeEdge by remember { mutableStateOf(ReadingRulerEdgeScrollController.EdgeDirection.NONE) }
 
     LaunchedEffect(hoverY, followHover, containerSize.height) {
         if (followHover && hoverY != null && containerSize.height > 0) {
@@ -394,6 +407,30 @@ fun ReadingRulerOverlay(
 
     val bandHeightPx = with(density) { bandHeightDp.coerceIn(40f, 180f).dp.toPx() }
     val clampedAlpha = dimAlpha.coerceIn(0.10f, 0.70f)
+
+    LaunchedEffect(enabled, autoScrollEnabled, followHover, hoverActive, isDraggingHandle, containerSize.height, bandHeightPx) {
+        val inputActive = (followHover && hoverActive) || isDraggingHandle
+        if (!autoScrollEnabled || !inputActive || containerSize.height <= 0) {
+            edgeScrollController.reset()
+            activeEdge = ReadingRulerEdgeScrollController.EdgeDirection.NONE
+            return@LaunchedEffect
+        }
+        while (true) {
+            val step = edgeScrollController.evaluateTick(
+                enabled = true,
+                activeInputPresent = true,
+                centerYFraction = centerYFraction,
+                viewportHeightPx = containerSize.height.toFloat(),
+                bandHeightPx = bandHeightPx,
+                nowMs = SystemClock.uptimeMillis(),
+            )
+            activeEdge = edgeScrollController.activeEdge
+            if (step != null) {
+                onEdgeAutoScroll(step.deltaPx.roundToInt())
+            }
+            delay(50L)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -419,8 +456,49 @@ fun ReadingRulerOverlay(
                 )
             }
             val guideColor = Color(0x994DA3FF)
-            drawLine(guideColor, Offset(0f, bandTop), Offset(size.width, bandTop), strokeWidth = 1.5.dp.toPx())
-            drawLine(guideColor, Offset(0f, bandBottom), Offset(size.width, bandBottom), strokeWidth = 1.5.dp.toPx())
+            val activeEdgeColor = Color(0xEE38BDF8)
+            val topHighlight = activeEdge == ReadingRulerEdgeScrollController.EdgeDirection.UP
+            val bottomHighlight = activeEdge == ReadingRulerEdgeScrollController.EdgeDirection.DOWN
+            drawLine(
+                color = if (topHighlight) activeEdgeColor else guideColor,
+                start = Offset(0f, bandTop),
+                end = Offset(size.width, bandTop),
+                strokeWidth = if (topHighlight) 2.5.dp.toPx() else 1.5.dp.toPx(),
+            )
+            drawLine(
+                color = if (bottomHighlight) activeEdgeColor else guideColor,
+                start = Offset(0f, bandBottom),
+                end = Offset(size.width, bandBottom),
+                strokeWidth = if (bottomHighlight) 2.5.dp.toPx() else 1.5.dp.toPx(),
+            )
+        }
+
+        if (activeEdge != ReadingRulerEdgeScrollController.EdgeDirection.NONE) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(
+                        if (activeEdge == ReadingRulerEdgeScrollController.EdgeDirection.UP) {
+                            Alignment.TopCenter
+                        } else {
+                            Alignment.BottomCenter
+                        },
+                    )
+                    .padding(vertical = 10.dp),
+            ) {
+                Icon(
+                    imageVector = if (activeEdge == ReadingRulerEdgeScrollController.EdgeDirection.UP) {
+                        Icons.Default.KeyboardArrowUp
+                    } else {
+                        Icons.Default.KeyboardArrowDown
+                    },
+                    contentDescription = strings.reader.nav.readingRulerAutoScrollLabel,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(4.dp).size(20.dp),
+                )
+            }
         }
 
         // Right-edge draggable handle pill
@@ -437,7 +515,11 @@ fun ReadingRulerOverlay(
                     .align(Alignment.TopEnd)
                     .offset { IntOffset(0, handleTop.roundToInt()) }
                     .pointerInput(containerSize.height) {
-                        detectDragGestures { change, dragAmount ->
+                        detectDragGestures(
+                            onDragStart = { isDraggingHandle = true },
+                            onDragEnd = { isDraggingHandle = false },
+                            onDragCancel = { isDraggingHandle = false },
+                        ) { change, dragAmount ->
                             change.consume()
                             if (containerSize.height > 0) {
                                 centerYFraction = (centerYFraction + dragAmount.y / containerSize.height.toFloat())
@@ -519,6 +601,17 @@ fun ReadingRulerOverlay(
                             modifier = Modifier.weight(1f),
                         )
                         Switch(checked = followHover, onCheckedChange = onFollowHoverChange)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            strings.reader.nav.readingRulerAutoScrollLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(checked = autoScrollPref, onCheckedChange = onAutoScrollChange)
                     }
                 }
             }

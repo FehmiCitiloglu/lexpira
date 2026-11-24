@@ -148,6 +148,9 @@ class InkOverlayView private constructor(
     /** Optional callback fired when a valid stylus/finger stroke begins on this overlay. */
     var onTouchStrokeStarted: (() -> Unit)? = null
 
+    /** Optional callback fired immediately on raw `ACTION_DOWN` (for hover-button scroll handoff). */
+    var onRawTouchDown: ((MotionEvent) -> Unit)? = null
+
     /** When true, single-finger drags in non-READ mode author strokes (2+ fingers still zoom/scroll). */
     var allowFingerDrawing: Boolean = false
 
@@ -695,6 +698,7 @@ class InkOverlayView private constructor(
         return when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (action == MotionEvent.ACTION_DOWN) {
+                    onRawTouchDown?.invoke(event)
                     activeFingerPointerId = -1
                     barrelLassoPointerId = -1
                     consumedStylusQuickActionPointerId = -1
@@ -1932,7 +1936,7 @@ class InkOverlayView private constructor(
 
     private fun updateEraserHoverCursor(event: MotionEvent) {
         val shouldShow = mode == InkToolStateMachine.InkMode.ERASE ||
-            (event.pointerCount > 0 && isEraserTip(event, 0))
+            (mode != InkToolStateMachine.InkMode.READ && event.pointerCount > 0 && isEraserTip(event, 0))
         if (!shouldShow) {
             if (eraserCursorViewPos != null) {
                 eraserCursorViewPos = null

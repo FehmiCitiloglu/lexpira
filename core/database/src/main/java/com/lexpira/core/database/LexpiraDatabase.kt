@@ -17,6 +17,7 @@ import com.lexpira.core.database.dao.DocumentTocCacheDao
 import com.lexpira.core.database.dao.FigureExcerptDao
 import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.dao.LibraryShelfDao
+import com.lexpira.core.database.dao.PdfEditDao
 import com.lexpira.core.database.dao.ReadingPositionDao
 import com.lexpira.core.database.dao.ReadingSessionDao
 import com.lexpira.core.database.dao.RelationDao
@@ -63,13 +64,19 @@ import com.lexpira.core.database.entity.DocumentAnchorEntity
 import com.lexpira.core.database.entity.DocumentBookmarkEntity
 import com.lexpira.core.database.entity.DocumentEntity
 import com.lexpira.core.database.entity.DocumentMetadataEntity
+import com.lexpira.core.database.entity.DocumentPageIdentityEntity
+import com.lexpira.core.database.entity.DocumentRevisionEntity
 import com.lexpira.core.database.entity.DocumentTocCacheEntity
 import com.lexpira.core.database.entity.FigureExcerptEntity
+import com.lexpira.core.database.entity.ImportedPdfAnnotationEntity
 import com.lexpira.core.database.entity.InkStrokeEntity
 import com.lexpira.core.database.entity.LibraryShelfEntity
 import com.lexpira.core.database.entity.MatrixCellEntity
 import com.lexpira.core.database.entity.MatrixColumnEntity
 import com.lexpira.core.database.entity.NoteCategoryEntity
+import com.lexpira.core.database.entity.OcrPageCacheEntity
+import com.lexpira.core.database.entity.PdfEditSessionEntity
+import com.lexpira.core.database.entity.PdfPendingOperationEntity
 import com.lexpira.core.database.entity.ReadingPositionEntity
 import com.lexpira.core.database.entity.ReadingSessionEntity
 import com.lexpira.core.database.entity.ResearchFtsEntity
@@ -132,8 +139,14 @@ import com.lexpira.core.database.entity.WordLookupHistoryEntity
         MatrixCellEntity::class,
         LearningNoteTagEntity::class,
         IncrementalReadingItemEntity::class,
+        DocumentRevisionEntity::class,
+        DocumentPageIdentityEntity::class,
+        PdfEditSessionEntity::class,
+        PdfPendingOperationEntity::class,
+        ImportedPdfAnnotationEntity::class,
+        OcrPageCacheEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class LexpiraDatabase : RoomDatabase() {
@@ -172,6 +185,7 @@ abstract class LexpiraDatabase : RoomDatabase() {
     abstract fun synthesisMatrixDao(): SynthesisMatrixDao
     abstract fun learningNoteTagDao(): LearningNoteTagDao
     abstract fun incrementalReadingDao(): IncrementalReadingDao
+    abstract fun pdfEditDao(): PdfEditDao
 
     companion object {
         const val NAME = "lexpira.db"

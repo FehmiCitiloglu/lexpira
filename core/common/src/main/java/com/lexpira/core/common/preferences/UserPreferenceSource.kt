@@ -29,6 +29,8 @@ interface UserPreferenceSource {
 
     suspend fun setReadingRulerFollowHover(follow: Boolean) {}
 
+    suspend fun setReadingRulerAutoScroll(enabled: Boolean) {}
+
     suspend fun setTtsSpeechRate(rate: Float) {}
 
     suspend fun setTtsPreferredVoice(languageTag: String, voiceId: String?) {}
@@ -36,6 +38,14 @@ interface UserPreferenceSource {
     suspend fun setSPenButtonAction(action: SPenButtonAction) {}
 
     suspend fun setSPenAirActionsEnabled(enabled: Boolean) {}
+
+    suspend fun setHoverButtonScrollMode(mode: HoverButtonScrollMode) {}
+
+    suspend fun setHoverButtonScrollStepFraction(fraction: Float) {}
+
+    suspend fun setHoverButtonScrollSpeed(speed: Float) {}
+
+    suspend fun setHoverButtonMiddleZoneBehavior(behavior: HoverMiddleZoneBehavior) {}
 
     suspend fun setHoldToSnapEnabled(enabled: Boolean) {}
 

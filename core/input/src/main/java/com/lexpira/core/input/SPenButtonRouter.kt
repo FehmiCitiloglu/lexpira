@@ -48,7 +48,7 @@ object SPenButtonRouter {
 
         return when (configuredAction) {
             SPenButtonAction.ERASER ->
-                if (!inReadMode || hasStrokes) TouchBehavior.ERASE else TouchBehavior.PASS_THROUGH_TEXT_SELECT
+                if (!inReadMode) TouchBehavior.ERASE else TouchBehavior.PASS_THROUGH_TEXT_SELECT
             SPenButtonAction.LASSO ->
                 if (inReadMode) TouchBehavior.LASSO else TouchBehavior.LASSO
             SPenButtonAction.TEXT_SELECT ->

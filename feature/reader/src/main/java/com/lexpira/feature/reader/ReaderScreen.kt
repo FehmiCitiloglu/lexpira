@@ -197,9 +197,20 @@ import com.lexpira.feature.annotate.text.findMarksOverlappingSelection
 import com.lexpira.feature.annotate.text.hasVisibleTextMark
 import com.lexpira.feature.annotate.text.rememberPagePointMapper
 import com.lexpira.core.input.AndroidStylusInputSource
+import com.lexpira.core.input.DocumentGestureStateMachine
+import com.lexpira.core.input.HoverButtonScrollController
 import com.lexpira.core.input.HoverWordPipeline
 import com.lexpira.core.input.HoverWordResult
 import com.lexpira.core.input.StylusEvent
+import com.lexpira.core.input.WorkspaceDocumentMode
+import com.lexpira.core.pdfedit.InkExportStrategy
+import com.lexpira.core.pdfedit.PdfPageRectDto
+import com.lexpira.core.pdfedit.PdfStandardAnnotationSpec
+import com.lexpira.core.pdfedit.PdfStandardAnnotationType
+import com.lexpira.core.pdfedit.PdfTextBoxSpec
+import androidx.compose.runtime.withFrameNanos
+import java.util.UUID
+import kotlin.math.roundToInt
 import com.lexpira.core.pdf.AndroidxPdfSession
 import com.lexpira.core.pdf.PdfReaderView
 import com.lexpira.core.pdf.ResolvedSelectionResult
@@ -294,6 +305,23 @@ fun ReaderScreen(
     val annotationState by annotationViewModel.uiState.collectAsState()
     val textAnnotationViewModel: TextAnnotationViewModel = hiltViewModel()
     val textState by textAnnotationViewModel.uiState.collectAsState()
+    val pdfEditViewModel: PdfEditViewModel = hiltViewModel()
+    val pdfEditState by pdfEditViewModel.uiState.collectAsState()
+    val batchOcrProgress by pdfEditViewModel.ocrProgress.collectAsState()
+    var editingTextBox by remember { mutableStateOf<PdfTextBoxSpec?>(null) }
+    var showFormInspector by remember { mutableStateOf(false) }
+    var showDocumentOcrSheet by remember { mutableStateOf(false) }
+    var showMergeSplitDialog by remember { mutableStateOf(false) }
+    var showNativeTextUnavailable by remember { mutableStateOf(false) }
+    var showDiscardEditConfirm by remember { mutableStateOf(false) }
+    var pendingImageInsertTarget by remember { mutableStateOf<String?>(null) }
+    var pendingPageInsertIndex by remember { mutableIntStateOf(0) }
+    var pendingSplitRange by remember { mutableStateOf("1") }
+    val hoverScrollController = remember(documentId) { HoverButtonScrollController() }
+    var hoverScrollIndicator by remember {
+        mutableStateOf(HoverButtonScrollController.ScrollDirection.NONE)
+    }
+    var hoverScrollHolding by remember { mutableStateOf(false) }
     var inkOverlay by remember { mutableStateOf<InkOverlayView?>(null) }
     var annotationMode by remember { mutableStateOf(InkToolStateMachine.InkMode.WRITE) }
     var showPenDock by rememberSaveable(documentId) { mutableStateOf(true) }
@@ -347,6 +375,7 @@ fun ReaderScreen(
     var liveZoomPercent by remember { mutableIntStateOf(100) }
     var currentOffsetFraction by remember { mutableFloatStateOf(0f) }
     var lastHoverY by remember { mutableStateOf<Float?>(null) }
+    var isHoverActive by remember { mutableStateOf(false) }
     var suppressHistoryForNextJump by remember { mutableStateOf(false) }
 
     var readerView by remember { mutableStateOf<PdfReaderView?>(null) }
@@ -834,6 +863,168 @@ fun ReaderScreen(
             clearHoverState()
         }
     }
+    LaunchedEffect(
+        userPrefs.hoverButtonScrollMode,
+        userPrefs.hoverButtonScrollStepFraction,
+        userPrefs.hoverButtonScrollSpeed,
+        userPrefs.hoverButtonMiddleZoneBehavior,
+        annotationState.mode,
+        pdfEditState.workspaceMode,
+    ) {
+        val hoverScrollEnabled = annotationState.mode == InkToolStateMachine.InkMode.READ &&
+            pdfEditState.workspaceMode != WorkspaceDocumentMode.PAGES
+        hoverScrollController.mode = userPrefs.hoverButtonScrollMode
+        hoverScrollController.enabled = hoverScrollEnabled
+        hoverScrollController.stepFraction = userPrefs.hoverButtonScrollStepFraction
+        hoverScrollController.speedMultiplier = userPrefs.hoverButtonScrollSpeed
+        hoverScrollController.middleZoneBehavior = userPrefs.hoverButtonMiddleZoneBehavior
+        if (!hoverScrollEnabled) {
+            hoverScrollController.cancel(SystemClock.uptimeMillis())
+            hoverScrollHolding = false
+            hoverScrollIndicator = HoverButtonScrollController.ScrollDirection.NONE
+            pdfEditViewModel.onGestureEvent(DocumentGestureStateMachine.Event.HoverScrollEnded)
+        }
+    }
+    LaunchedEffect(documentId, state) {
+        if (state is ReaderViewModel.UiState.Ready) {
+            pdfEditViewModel.bindDocument(documentId)
+        }
+    }
+    LaunchedEffect(pdfEditState.statusMessage, pdfEditState.errorMessage) {
+        val msg = pdfEditState.errorMessage ?: pdfEditState.statusMessage ?: return@LaunchedEffect
+        pdfEditViewModel.clearMessages()
+        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+    }
+    LaunchedEffect(hoverScrollHolding) {
+        if (!hoverScrollHolding) return@LaunchedEffect
+        var lastNanos = 0L
+        while (hoverScrollHolding && hoverScrollController.isButtonHeldInHover) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dt = (frameNanos - lastNanos) / 1_000_000_000f
+                    val action = hoverScrollController.onFrame(SystemClock.uptimeMillis(), dt)
+                    if (action != null) {
+                        if (action.justStarted) {
+                            composeView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            pdfEditViewModel.onGestureEvent(DocumentGestureStateMachine.Event.HoverScrollStarted)
+                        }
+                        readerView?.scrollVerticallyBy(action.deltaPx.roundToInt())
+                        hoverScrollIndicator = action.direction
+                    }
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+
+    val saveEditedCopyLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        if (uri != null) {
+            val stdAnns = textState.annotations.mapNotNull { ann ->
+                val anchor = ann.anchors.firstOrNull() ?: return@mapNotNull null
+                val firstQuad = anchor.pageGeometry.firstOrNull()?.quads?.firstOrNull()
+                val rect = firstQuad?.let { PdfPageRectDto(it.left, it.top, it.right, it.bottom) }
+                    ?: PdfPageRectDto(36f, 36f, 180f, 56f)
+                val stdType = when (ann.type) {
+                    com.lexpira.core.annotation.model.AnnotationType.TEXT_HIGHLIGHT -> PdfStandardAnnotationType.HIGHLIGHT
+                    com.lexpira.core.annotation.model.AnnotationType.TEXT_UNDERLINE -> PdfStandardAnnotationType.UNDERLINE
+                    com.lexpira.core.annotation.model.AnnotationType.TEXT_STRIKETHROUGH -> PdfStandardAnnotationType.STRIKEOUT
+                    com.lexpira.core.annotation.model.AnnotationType.TEXT_COMMENT,
+                    com.lexpira.core.annotation.model.AnnotationType.PARAGRAPH_COMMENT,
+                    com.lexpira.core.annotation.model.AnnotationType.MARGIN_NOTE,
+                    -> PdfStandardAnnotationType.TEXT
+                    else -> return@mapNotNull null
+                }
+                PdfStandardAnnotationSpec(
+                    lexpiraId = ann.id.value,
+                    type = stdType,
+                    pageIndex = anchor.startPageIndex.coerceAtLeast(0),
+                    rect = rect,
+                    quadRects = anchor.pageGeometry.flatMap { pg ->
+                        pg.quads.map { q -> PdfPageRectDto(q.left, q.top, q.right, q.bottom) }
+                    },
+                    colorArgb = ann.colorArgb,
+                    opacity = ann.opacity,
+                    contents = ann.content.orEmpty().ifBlank { anchor.selectedText },
+                    modifiedAtMillis = ann.updatedAt,
+                )
+            }
+            val strokesByPage = annotationState.strokes.groupBy { it.pageIndex }
+            pdfEditViewModel.exportSaveAsToSaf(
+                destinationUri = uri,
+                annotations = stdAnns,
+                inkStrokesByPage = strokesByPage,
+                inkStrategy = InkExportStrategy.EDITABLE_PDF_INK,
+            )
+        }
+    }
+    val saveSearchablePdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        if (uri != null) pdfEditViewModel.exportSearchablePdfToSaf(uri)
+    }
+    val saveMergedPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        if (uri != null) pdfEditViewModel.executeMergeToSaf(uri)
+    }
+    val saveSplitPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        if (uri != null) pdfEditViewModel.executeSplitExtractToSaf(pendingSplitRange, uri)
+    }
+    val pickImageForEditLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            if (pendingImageInsertTarget == "page") {
+                pdfEditViewModel.insertImageAsPageFromUri(uri, pendingPageInsertIndex)
+            } else {
+                pdfEditViewModel.insertImageObjectFromUri(
+                    uri = uri,
+                    pageIndex = (currentPageNumber?.minus(1) ?: 0).coerceAtLeast(0),
+                    targetRect = com.lexpira.core.document.PageRect(72f, 96f, 320f, 280f),
+                )
+            }
+        }
+        pendingImageInsertTarget = null
+    }
+    val pickImportPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            pdfEditViewModel.importPagesFromPdfUri(uri, "", pendingPageInsertIndex)
+        }
+    }
+    val pickMergePdfsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) pdfEditViewModel.addMergeSourcesFromUris(uris)
+    }
+
+    fun selectWorkspaceMode(target: WorkspaceDocumentMode) {
+        pdfEditViewModel.setWorkspaceMode(target)
+        when (target) {
+            WorkspaceDocumentMode.READ -> {
+                if (readerMode == ReaderMode.STUDY) command(ReaderCommand.STUDY)
+                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
+            }
+            WorkspaceDocumentMode.ANNOTATE -> {
+                if (readerMode != ReaderMode.STUDY) command(ReaderCommand.STUDY)
+                showPenDock = true
+                if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
+                    annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
+                }
+            }
+            WorkspaceDocumentMode.EDIT,
+            WorkspaceDocumentMode.PAGES,
+            -> {
+                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
+                inkOverlay?.cancelActiveWork()
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1014,25 +1205,38 @@ fun ReaderScreen(
                                 },
                             )
                         }
-                        FilterChip(
-                            selected = readerMode == ReaderMode.STUDY,
-                            onClick = { command(ReaderCommand.STUDY) },
-                            leadingIcon = {
-                                Icon(
-                                    if (readerMode == ReaderMode.STUDY) Icons.Default.Edit
-                                    else Icons.AutoMirrored.Filled.MenuBook,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            label = { Text(if (readerMode == ReaderMode.STUDY) strings.reader.modeStudy else strings.reader.modeRead) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                            modifier = Modifier.padding(end = 4.dp),
-                        )
+                        if (!isCompactTopBar) {
+                            WorkspaceModeSwitcher(
+                                currentMode = pdfEditState.workspaceMode,
+                                hasUnsavedChanges = pdfEditState.hasUnsavedChanges,
+                                pendingCount = pdfEditState.pendingCount,
+                                onSelectMode = ::selectWorkspaceMode,
+                                modifier = Modifier.padding(end = 4.dp),
+                            )
+                        } else {
+                            FilterChip(
+                                selected = readerMode == ReaderMode.STUDY,
+                                onClick = {
+                                    val next = if (readerMode == ReaderMode.STUDY) WorkspaceDocumentMode.READ else WorkspaceDocumentMode.ANNOTATE
+                                    selectWorkspaceMode(next)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (readerMode == ReaderMode.STUDY) Icons.Default.Edit
+                                        else Icons.AutoMirrored.Filled.MenuBook,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                label = { Text(if (readerMode == ReaderMode.STUDY) strings.reader.modeStudy else strings.reader.modeRead) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                                modifier = Modifier.padding(end = 4.dp),
+                            )
+                        }
                         if (readerMode == ReaderMode.STUDY && !isCompactTopBar) {
                             if (textState.canUndo || textState.canRedo) {
                                 IconButton(
@@ -1060,9 +1264,15 @@ fun ReaderScreen(
                                     if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
                                         annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
                                     }
+                                    if (pdfEditState.workspaceMode == WorkspaceDocumentMode.READ) {
+                                        pdfEditViewModel.setWorkspaceMode(WorkspaceDocumentMode.ANNOTATE)
+                                    }
                                 } else {
                                     annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
                                     inkOverlay?.cancelActiveWork()
+                                    if (pdfEditState.workspaceMode == WorkspaceDocumentMode.ANNOTATE) {
+                                        pdfEditViewModel.setWorkspaceMode(WorkspaceDocumentMode.READ)
+                                    }
                                 }
                             }) {
                                 Icon(
@@ -1208,6 +1418,26 @@ fun ReaderScreen(
                                         Text(strings.reader.nav.fitPageLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                     }
                                 }
+                                DropdownMenuItem(
+                                    text = { Text(strings.reader.pdfEdit.modeEdit) },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = { action { selectWorkspaceMode(WorkspaceDocumentMode.EDIT) } },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.reader.pdfEdit.pageOrganizerTitle) },
+                                    leadingIcon = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
+                                    onClick = { action { selectWorkspaceMode(WorkspaceDocumentMode.PAGES) } },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.reader.pdfEdit.mergeSplitBtn) },
+                                    leadingIcon = { Icon(Icons.Default.VerticalSplit, contentDescription = null) },
+                                    onClick = { action { showMergeSplitDialog = true } },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.reader.pdfEdit.batchOcrBtn) },
+                                    leadingIcon = { Icon(Icons.Default.DocumentScanner, contentDescription = null) },
+                                    onClick = { action { showDocumentOcrSheet = true } },
+                                )
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                 DropdownMenuItem(
                                     text = { Text(strings.reader.nav.inspectorTitle) },
@@ -1395,7 +1625,89 @@ fun ReaderScreen(
                 )
             }
 
-            Box(modifier = Modifier.weight(1f).fillMaxHeight().onSizeChanged { readerBoxSize = it }) {
+            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                PdfSecurityAndRecoveryBanners(
+                    security = pdfEditState.securityInspection,
+                    signedAcknowledged = pdfEditState.signedWarningAcknowledged,
+                    interruptedSessions = pdfEditState.interruptedSessions,
+                    onAcknowledgeSigned = pdfEditViewModel::acknowledgeSignedWarning,
+                    onRecoverSession = pdfEditViewModel::recoverInterruptedSession,
+                    onDiscardInterrupted = pdfEditViewModel::dismissInterruptedSession,
+                )
+                if (pdfEditState.workspaceMode == WorkspaceDocumentMode.EDIT && state is ReaderViewModel.UiState.Ready) {
+                    val readyTitle = (state as ReaderViewModel.UiState.Ready).title
+                    PdfEditModeToolbar(
+                        uiState = pdfEditState,
+                        onAddTextBox = {
+                            editingTextBox = PdfTextBoxSpec(
+                                objectId = "tb-${UUID.randomUUID()}",
+                                pageIndex = currentPageIndex,
+                                rect = PdfPageRectDto(72f, 96f, 320f, 176f),
+                                text = "",
+                            )
+                        },
+                        onAddImage = {
+                            pendingImageInsertTarget = "object"
+                            pickImageForEditLauncher.launch(arrayOf("image/*"))
+                        },
+                        onAddShape = { kind ->
+                            pdfEditViewModel.addShapeObject(
+                                pageIndex = currentPageIndex,
+                                kind = kind,
+                                rect = com.lexpira.core.document.PageRect(96f, 120f, 260f, 220f),
+                            )
+                        },
+                        onOpenForms = { showFormInspector = true },
+                        onOpenBatchOcr = { showDocumentOcrSheet = true },
+                        onImportThirdPartyAnnotations = pdfEditViewModel::importThirdPartyPdfAnnotations,
+                        onOpenMergeSplit = { showMergeSplitDialog = true },
+                        onShowNativeTextUnavailable = { showNativeTextUnavailable = true },
+                        onUndo = pdfEditViewModel::undo,
+                        onRedo = pdfEditViewModel::redo,
+                        onSaveRevision = pdfEditViewModel::saveWorkingRevision,
+                        onSaveAsCopy = { saveEditedCopyLauncher.launch("${readyTitle.ifBlank { "document" }}_edited.pdf") },
+                        onDiscard = { showDiscardEditConfirm = true },
+                    )
+                }
+                if (pdfEditState.workspaceMode == WorkspaceDocumentMode.PAGES && state is ReaderViewModel.UiState.Ready) {
+                    val readyTitle = (state as ReaderViewModel.UiState.Ready).title
+                    PageOrganizerScreen(
+                        uiState = pdfEditState,
+                        loadThumbnail = viewModel::loadThumbnail,
+                        onToggleSelect = pdfEditViewModel::togglePageSelection,
+                        onSelectAll = pdfEditViewModel::selectAllPages,
+                        onClearSelection = pdfEditViewModel::clearPageSelection,
+                        onMovePage = pdfEditViewModel::movePage,
+                        onRotateLeft = { pdfEditViewModel.rotateSelectedPages(-90) },
+                        onRotateRight = { pdfEditViewModel.rotateSelectedPages(90) },
+                        onDuplicatePage = pdfEditViewModel::duplicatePage,
+                        onRequestDelete = { pdfEditViewModel.requestDeleteSelectedPages() },
+                        onConfirmDelete = pdfEditViewModel::confirmDeletePendingPages,
+                        onCancelDelete = pdfEditViewModel::cancelPendingDeletion,
+                        onAddBlankPage = pdfEditViewModel::addBlankPage,
+                        onAddImagePage = { idx ->
+                            pendingPageInsertIndex = idx
+                            pendingImageInsertTarget = "page"
+                            pickImageForEditLauncher.launch(arrayOf("image/*"))
+                        },
+                        onImportPdfPages = { idx ->
+                            pendingPageInsertIndex = idx
+                            pickImportPdfLauncher.launch(arrayOf("application/pdf"))
+                        },
+                        onOpenMergeSplit = { showMergeSplitDialog = true },
+                        onUndo = pdfEditViewModel::undo,
+                        onRedo = pdfEditViewModel::redo,
+                        onSaveRevision = pdfEditViewModel::saveWorkingRevision,
+                        onSaveAsCopy = { saveEditedCopyLauncher.launch("${readyTitle.ifBlank { "document" }}_organized.pdf") },
+                        onDiscard = { showDiscardEditConfirm = true },
+                        onOpenPageInReader = { pageIdx ->
+                            selectWorkspaceMode(WorkspaceDocumentMode.READ)
+                            jumpToPageWithHistory(pageIdx)
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                } else {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().onSizeChanged { readerBoxSize = it }) {
             when (val current = state) {
                 ReaderViewModel.UiState.Loading -> {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
@@ -1446,9 +1758,64 @@ fun ReaderScreen(
                                 onSecondaryClick = { vx, vy ->
                                     dexContextMenuPos = androidx.compose.ui.geometry.Offset(vx, vy)
                                 }
+                                onRawTouchDown = { touchEv ->
+                                    isHoverActive = false
+                                    val cancelled = hoverScrollController.onTouchDown(touchEv.eventTime)
+                                    if (cancelled != null) {
+                                        hoverScrollHolding = false
+                                        hoverScrollIndicator = HoverButtonScrollController.ScrollDirection.NONE
+                                        pdfEditViewModel.onGestureEvent(DocumentGestureStateMachine.Event.HoverScrollEnded)
+                                    }
+                                }
                                 onHoverEvent = { event ->
                                     if (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE || event.actionMasked == MotionEvent.ACTION_HOVER_ENTER) {
                                         lastHoverY = event.y
+                                        isHoverActive = true
+                                    }
+                                    val decodedHover = hoverDecoder.decode(event)
+                                    if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) {
+                                        isHoverActive = false
+                                        val exitCancel = hoverScrollController.onHoverExit(event.eventTime)
+                                        if (exitCancel != null) {
+                                            hoverScrollHolding = false
+                                            hoverScrollIndicator = HoverButtonScrollController.ScrollDirection.NONE
+                                            pdfEditViewModel.onGestureEvent(DocumentGestureStateMachine.Event.HoverScrollEnded)
+                                        }
+                                    } else {
+                                        val primaryBarrel = (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                                        val scrollAction = hoverScrollController.onHoverEvent(
+                                            toolKind = decodedHover.toolKind,
+                                            yPx = event.y,
+                                            viewportHeightPx = height.toFloat(),
+                                            primaryBarrelPressed = primaryBarrel,
+                                            eventTimeMs = event.eventTime,
+                                            xPx = event.x,
+                                        )
+                                        hoverScrollHolding = hoverScrollController.isButtonHeldInHover
+                                        hoverScrollIndicator = hoverScrollController.activeIndicatorDirection
+                                        when (scrollAction) {
+                                            is HoverButtonScrollController.Action.StepScroll -> {
+                                                if (scrollAction.triggerHaptic) {
+                                                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                                }
+                                                smoothScrollVerticallyBy(scrollAction.deltaPx.roundToInt())
+                                                if (hoverPopup != null) clearHoverState() else pipeline.cancelPendingLookup()
+                                            }
+                                            is HoverButtonScrollController.Action.DirectPan -> {
+                                                scrollVerticallyBy(scrollAction.deltaPx.roundToInt())
+                                                if (hoverPopup != null) clearHoverState() else pipeline.cancelPendingLookup()
+                                            }
+                                            is HoverButtonScrollController.Action.Cancelled -> {
+                                                hoverScrollHolding = false
+                                                hoverScrollIndicator = HoverButtonScrollController.ScrollDirection.NONE
+                                                pdfEditViewModel.onGestureEvent(DocumentGestureStateMachine.Event.HoverScrollEnded)
+                                            }
+                                            else -> Unit
+                                        }
+                                    }
+                                    val suppressedByHoverScroll = hoverScrollController.isHoverDictionarySuppressed(event.eventTime)
+                                    if (suppressedByHoverScroll) {
+                                        if (hoverPopup != null) clearHoverState() else pipeline.cancelPendingLookup()
                                     }
                                     val drawingActive = inkOverlay?.isActivelyDrawing() == true
                                     val activePopup = hoverPopup
@@ -1464,11 +1831,13 @@ fun ReaderScreen(
                                         corridorPadPx = corridorPadPx,
                                     )
                                     val hoverReady = hoverAllowed &&
+                                        !suppressedByHoverScroll &&
                                         !drawingActive &&
+                                        pdfEditState.workspaceMode == WorkspaceDocumentMode.READ &&
                                         annotationMode != InkToolStateMachine.InkMode.ERASE &&
                                         annotationMode != InkToolStateMachine.InkMode.LASSO
                                     if (hoverReady) {
-                                        val stylusEvent = hoverDecoder.decode(event)
+                                        val stylusEvent = decodedHover
                                         val isHoverMoveOrEnter = stylusEvent.type == StylusEvent.Type.HOVER_MOVE ||
                                             stylusEvent.type == StylusEvent.Type.HOVER_ENTER
                                         val pointerProtectedForCard = activePopup != null && (
@@ -1917,6 +2286,15 @@ fun ReaderScreen(
                             overlay.onSecondaryClick = { vx, vy ->
                                 dexContextMenuPos = androidx.compose.ui.geometry.Offset(vx, vy)
                             }
+                            overlay.onRawTouchDown = { touchEv ->
+                                isHoverActive = false
+                                val cancelled = hoverScrollController.onTouchDown(touchEv.eventTime)
+                                if (cancelled != null) {
+                                    hoverScrollHolding = false
+                                    hoverScrollIndicator = HoverButtonScrollController.ScrollDirection.NONE
+                                    pdfEditViewModel.onGestureEvent(DocumentGestureStateMachine.Event.HoverScrollEnded)
+                                }
+                            }
                             overlay.setSelectedStrokeIds(annotationState.selection)
                             overlay.setSelectedArea(annotationState.lassoRegion)
                             if (overlay.onHoverMotionEvent !== hoverForwarder) {
@@ -1953,6 +2331,34 @@ fun ReaderScreen(
                                 }
                             }
                         },
+                    )
+
+                    // ---- Phase 7: EDIT mode FreeText & Object handles overlay ----
+                    if (pdfEditState.workspaceMode == WorkspaceDocumentMode.EDIT) {
+                        PdfObjectEditOverlay(
+                            readerView = readerView,
+                            viewportTick = viewportTick,
+                            textBoxes = pdfEditState.textBoxes,
+                            selectedObjectId = pdfEditState.selectedObjectId,
+                            onSelectObject = { objId ->
+                                if (objId != null) {
+                                    pdfEditViewModel.onGestureEvent(DocumentGestureStateMachine.Event.ObjectSelected(objId))
+                                } else {
+                                    pdfEditViewModel.onGestureEvent(DocumentGestureStateMachine.Event.ObjectCleared)
+                                }
+                            },
+                            onEditTextBox = { tb -> editingTextBox = tb },
+                            onMoveOrResizeTextBox = { tb -> pdfEditViewModel.upsertTextBox(tb) },
+                            onDuplicateTextBox = pdfEditViewModel::duplicateTextBox,
+                            onDeleteTextBox = { tb -> pdfEditViewModel.deleteTextBox(tb.pageIndex, tb.objectId) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    // ---- Phase 7: S Pen Hover-Button Scroll edge indicator -------
+                    HoverButtonScrollEdgeIndicator(
+                        direction = hoverScrollIndicator,
+                        modifier = Modifier.fillMaxSize(),
                     )
 
                     // ---- interactive comment markers (Phase 3) -------------------
@@ -2729,9 +3135,19 @@ fun ReaderScreen(
                         dimAlpha = userPrefs.readingRulerDimAlpha,
                         followHover = userPrefs.readingRulerFollowHover,
                         hoverY = lastHoverY,
+                        hoverActive = isHoverActive,
+                        autoScrollEnabled = userPrefs.readingRulerAutoScroll &&
+                            annotationState.mode == InkToolStateMachine.InkMode.READ &&
+                            pdfEditState.workspaceMode != WorkspaceDocumentMode.PAGES,
+                        autoScrollPref = userPrefs.readingRulerAutoScroll,
                         onHeightChange = viewModel::setReadingRulerHeightDp,
                         onDimAlphaChange = viewModel::setReadingRulerDimAlpha,
                         onFollowHoverChange = viewModel::setReadingRulerFollowHover,
+                        onAutoScrollChange = viewModel::setReadingRulerAutoScroll,
+                        onEdgeAutoScroll = { deltaPx ->
+                            readerView?.smoothScrollVerticallyBy(deltaPx, durationMs = 360L)
+                            if (hoverPopup != null) clearHoverState() else pipeline.cancelPendingLookup()
+                        },
                         onClose = { viewModel.setReadingRulerEnabled(false) },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -2934,7 +3350,125 @@ fun ReaderScreen(
                 }
             }
         }
+                }
+            }
         }
+    }
+
+    // ---- Phase 7: PDF Editing Dialogs & Sheets -------------------------------
+    editingTextBox?.let { initialBox ->
+        FreeTextEditorDialog(
+            initial = initialBox,
+            onSave = { updated ->
+                editingTextBox = null
+                pdfEditViewModel.upsertTextBox(updated)
+            },
+            onDismiss = { editingTextBox = null },
+        )
+    }
+
+    if (showFormInspector) {
+        AcroFormInspectorSheet(
+            inspection = pdfEditState.formInspection,
+            flattenOnExport = pdfEditState.flattenFormsOnExport,
+            onToggleFlatten = pdfEditViewModel::setFlattenFormsOnExport,
+            onApplyUpdates = pdfEditViewModel::applyFormFieldUpdates,
+            onDismiss = { showFormInspector = false },
+        )
+    }
+
+    if (showDocumentOcrSheet && state is ReaderViewModel.UiState.Ready) {
+        val ready = state as ReaderViewModel.UiState.Ready
+        DocumentOcrSheet(
+            currentPageIndex = currentPageIndex,
+            pageCount = ready.pageCount,
+            progress = batchOcrProgress,
+            cachedPages = pdfEditState.cachedOcrPages,
+            onRunCurrentPage = {
+                pdfEditViewModel.runDocumentOcr(
+                    pageIndices = listOf(currentPageIndex),
+                    renderPage = { p ->
+                        val bmp = viewModel.loadHighResPageBitmap(p) ?: return@runDocumentOcr null
+                        val size = runCatching { sessionRef?.pageSizePoints(p) }.getOrNull()
+                        Triple(bmp, size?.widthPoints ?: 595f, size?.heightPoints ?: 842f)
+                    },
+                )
+            },
+            onRunAllPages = {
+                pdfEditViewModel.runDocumentOcr(
+                    pageIndices = (0 until ready.pageCount).toList(),
+                    renderPage = { p ->
+                        val bmp = viewModel.loadHighResPageBitmap(p) ?: return@runDocumentOcr null
+                        val size = runCatching { sessionRef?.pageSizePoints(p) }.getOrNull()
+                        Triple(bmp, size?.widthPoints ?: 595f, size?.heightPoints ?: 842f)
+                    },
+                )
+            },
+            onCancelOcr = pdfEditViewModel::cancelBatchOcr,
+            onSaveCorrection = { pageIdx, corrected ->
+                pdfEditViewModel.saveOcrCorrection(pageIdx, corrected)
+            },
+            onExportSearchablePdf = {
+                saveSearchablePdfLauncher.launch("${ready.title.ifBlank { "document" }}_searchable.pdf")
+            },
+            onDismiss = { showDocumentOcrSheet = false },
+        )
+    }
+
+    if (showMergeSplitDialog && state is ReaderViewModel.UiState.Ready) {
+        val ready = state as ReaderViewModel.UiState.Ready
+        PdfMergeSplitDialog(
+            uiState = pdfEditState,
+            currentDocTitle = ready.title,
+            onIncludeCurrentDoc = { pdfEditViewModel.includeCurrentDocumentInMerge(ready.title) },
+            onPickMergePdfs = { pickMergePdfsLauncher.launch(arrayOf("application/pdf")) },
+            onReorderMerge = pdfEditViewModel::reorderMergeSource,
+            onRemoveMerge = pdfEditViewModel::removeMergeSource,
+            onRunMerge = { saveMergedPdfLauncher.launch("merged_${ready.title.ifBlank { "document" }}.pdf") },
+            onPreviewSplit = pdfEditViewModel::previewSplit,
+            onRunSplitExtract = { rangeExpr ->
+                pendingSplitRange = rangeExpr
+                saveSplitPdfLauncher.launch("${ready.title.ifBlank { "document" }}_split.pdf")
+            },
+            onDismiss = { showMergeSplitDialog = false },
+        )
+    }
+
+    if (showNativeTextUnavailable) {
+        NativePdfTextEditingUnavailableDialog(
+            onInsertFreeTextInstead = {
+                editingTextBox = PdfTextBoxSpec(
+                    objectId = "tb-${UUID.randomUUID()}",
+                    pageIndex = currentPageIndex,
+                    rect = PdfPageRectDto(72f, 96f, 320f, 176f),
+                    text = "",
+                )
+            },
+            onDismiss = { showNativeTextUnavailable = false },
+        )
+    }
+
+    if (showDiscardEditConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardEditConfirm = false },
+            title = { Text(strings.reader.pdfEdit.discardConfirmTitle) },
+            text = { Text(strings.reader.pdfEdit.discardConfirmBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDiscardEditConfirm = false
+                        pdfEditViewModel.discardSession()
+                    },
+                ) {
+                    Text(strings.reader.pdfEdit.discardChangesBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardEditConfirm = false }) {
+                    Text(strings.common.cancel)
+                }
+            },
+        )
     }
 
     if (showFocusTimer) {

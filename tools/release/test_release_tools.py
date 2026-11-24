@@ -33,6 +33,19 @@ class ReleaseToolsTest(unittest.TestCase):
             self.assertEqual([("Fixture License", "https://example.test/license")], values)
             self.assertEqual(64, len(digest))
 
+    def test_unnamespaced_maven_pom_licenses_are_parsed_directly(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "org.bouncycastle" / "bcprov" / "1.72" / "hash"
+            folder.mkdir(parents=True)
+            (folder / "bcprov-1.72.pom").write_text(
+                "<project><licenses><license><name>Bouncy Castle Licence</name>"
+                "<url>http://www.bouncycastle.org/licence.html</url></license></licenses></project>"
+            )
+            values, digest = notices.licenses("org.bouncycastle:bcprov:1.72", root, root / "fetched", False)
+            self.assertEqual([("Bouncy Castle Licence", "http://www.bouncycastle.org/licence.html")], values)
+            self.assertEqual(64, len(digest))
+
     def test_unknown_license_remains_visible_and_coordinate_paths_cannot_escape_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -18,6 +18,8 @@ room = "2.8.5"
 work = "2.12.0"
 androidxPdf = "1.0.0-beta01"
 ink = "1.0.0"
+pdfboxAndroid = "2.0.27.0"
+apachePdfbox = "3.0.8"
 
 # Kotlin ecosystem
 coroutines = "1.11.0"
@@ -82,6 +84,8 @@ input-motionprediction = { module = "androidx.input:input-motionprediction", ver
 androidx-pdf-viewer = { module = "androidx.pdf:pdf-viewer", version.ref = "androidxPdf" }
 androidx-pdf-document-service = { module = "androidx.pdf:pdf-document-service", version.ref = "androidxPdf" }
 androidx-pdf-ink = { module = "androidx.pdf:pdf-ink", version.ref = "androidxPdf" }
+pdfbox-android = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfboxAndroid" }
+apache-pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "apachePdfbox" }
 
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

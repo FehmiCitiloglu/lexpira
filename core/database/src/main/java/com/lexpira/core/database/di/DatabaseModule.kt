@@ -19,6 +19,7 @@ import com.lexpira.core.database.dao.DocumentTocCacheDao
 import com.lexpira.core.database.dao.FigureExcerptDao
 import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.dao.LibraryShelfDao
+import com.lexpira.core.database.dao.PdfEditDao
 import com.lexpira.core.database.dao.ReadingPositionDao
 import com.lexpira.core.database.dao.ReadingSessionDao
 import com.lexpira.core.database.dao.RelationDao
@@ -157,4 +158,7 @@ object DatabaseModule {
 
     @Provides
     fun provideIncrementalReadingDao(db: LexpiraDatabase): IncrementalReadingDao = db.incrementalReadingDao()
+
+    @Provides
+    fun providePdfEditDao(db: LexpiraDatabase): PdfEditDao = db.pdfEditDao()
 }

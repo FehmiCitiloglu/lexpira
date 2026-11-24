@@ -109,6 +109,7 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:document"))
     implementation(project(":core:pdf"))
+    implementation(project(":core:pdf-edit"))
     implementation(project(":core:input"))
     implementation(project(":core:security"))
     implementation(project(":core:ai:api"))

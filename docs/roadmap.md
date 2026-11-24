@@ -117,7 +117,9 @@ and BYOS sync in **Faz 9**).
 
 Scope: full feature inventory audit and P0/P1 release quality gates, Jetpack
 Macrobenchmark & Baseline Profiles, large PDF (up to 1,000 pages) and S Pen
-low-latency optimization, Samsung DeX & Material 3 adaptive UX audit, TalkBack /
+low-latency optimization, full Samsung S Pen Air Actions motion gestures
+(`swipe_up` / `swipe_down` / `swipe_left` / `swipe_right` / circular gestures in
+`spen_remote_actions.xml` + `SpenAirActionBridge`), Samsung DeX & Material 3 adaptive UX audit, TalkBack /
 keyboard / alternative-input accessibility audit, multi-provider AI / RAG / FSRS
 regression & public Galaxy AI capability audit, Android security hardening, 16 KiB
 native ELF alignment check, Google Play (API 36+ & AI-Generated Content Policy) and

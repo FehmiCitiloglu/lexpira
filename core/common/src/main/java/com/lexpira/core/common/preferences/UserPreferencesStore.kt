@@ -34,11 +34,16 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         val READING_RULER_HEIGHT_DP = floatPreferencesKey("reading_ruler_height_dp")
         val READING_RULER_DIM_ALPHA = floatPreferencesKey("reading_ruler_dim_alpha")
         val READING_RULER_FOLLOW_HOVER = booleanPreferencesKey("reading_ruler_follow_hover")
+        val READING_RULER_AUTO_SCROLL = booleanPreferencesKey("reading_ruler_auto_scroll")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val TTS_PREFERRED_VOICE_EN = stringPreferencesKey("tts_preferred_voice_en")
         val TTS_PREFERRED_VOICE_TR = stringPreferencesKey("tts_preferred_voice_tr")
         val SPEN_BUTTON_ACTION = stringPreferencesKey("spen_button_action")
         val SPEN_AIR_ACTIONS_ENABLED = booleanPreferencesKey("spen_air_actions_enabled")
+        val HOVER_BUTTON_SCROLL_MODE = stringPreferencesKey("hover_button_scroll_mode")
+        val HOVER_BUTTON_SCROLL_STEP_FRACTION = floatPreferencesKey("hover_button_scroll_step_fraction")
+        val HOVER_BUTTON_SCROLL_SPEED = floatPreferencesKey("hover_button_scroll_speed")
+        val HOVER_BUTTON_MIDDLE_ZONE = stringPreferencesKey("hover_button_middle_zone")
         val HOLD_TO_SNAP_ENABLED = booleanPreferencesKey("hold_to_snap_enabled")
         val STRAIGHT_HIGHLIGHTER_ENABLED = booleanPreferencesKey("straight_highlighter_enabled")
         val ERASER_PARTIAL_MODE = booleanPreferencesKey("eraser_partial_mode")
@@ -87,6 +92,7 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
             readingRulerHeightDp = (prefs[Keys.READING_RULER_HEIGHT_DP] ?: 72f).coerceIn(40f, 180f),
             readingRulerDimAlpha = (prefs[Keys.READING_RULER_DIM_ALPHA] ?: 0.35f).coerceIn(0.10f, 0.70f),
             readingRulerFollowHover = prefs[Keys.READING_RULER_FOLLOW_HOVER] ?: true,
+            readingRulerAutoScroll = prefs[Keys.READING_RULER_AUTO_SCROLL] ?: true,
             ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f).coerceIn(0.5f, 2.0f),
             ttsPreferredVoiceEn = prefs[Keys.TTS_PREFERRED_VOICE_EN]?.takeIf { it.isNotBlank() },
             ttsPreferredVoiceTr = prefs[Keys.TTS_PREFERRED_VOICE_TR]?.takeIf { it.isNotBlank() },
@@ -94,6 +100,14 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
                 runCatching { SPenButtonAction.valueOf(it) }.getOrNull()
             } ?: SPenButtonAction.ERASER,
             sPenAirActionsEnabled = prefs[Keys.SPEN_AIR_ACTIONS_ENABLED] ?: true,
+            hoverButtonScrollMode = prefs[Keys.HOVER_BUTTON_SCROLL_MODE]?.let {
+                runCatching { HoverButtonScrollMode.valueOf(it) }.getOrNull()
+            } ?: HoverButtonScrollMode.ZONE_TAP_HOLD,
+            hoverButtonScrollStepFraction = (prefs[Keys.HOVER_BUTTON_SCROLL_STEP_FRACTION] ?: 0.35f).coerceIn(0.20f, 0.90f),
+            hoverButtonScrollSpeed = (prefs[Keys.HOVER_BUTTON_SCROLL_SPEED] ?: 1.0f).coerceIn(0.3f, 2.0f),
+            hoverButtonMiddleZoneBehavior = prefs[Keys.HOVER_BUTTON_MIDDLE_ZONE]?.let {
+                runCatching { HoverMiddleZoneBehavior.valueOf(it) }.getOrNull()
+            } ?: HoverMiddleZoneBehavior.NEUTRAL,
             holdToSnapEnabled = prefs[Keys.HOLD_TO_SNAP_ENABLED] ?: true,
             straightHighlighterEnabled = prefs[Keys.STRAIGHT_HIGHLIGHTER_ENABLED] ?: false,
             eraserPartialMode = prefs[Keys.ERASER_PARTIAL_MODE] ?: false,
@@ -142,6 +156,10 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         it[Keys.READING_RULER_FOLLOW_HOVER] = follow
     }
 
+    override suspend fun setReadingRulerAutoScroll(enabled: Boolean) = edit {
+        it[Keys.READING_RULER_AUTO_SCROLL] = enabled
+    }
+
     override suspend fun setTtsSpeechRate(rate: Float) = edit {
         it[Keys.TTS_SPEECH_RATE] = rate.coerceIn(0.5f, 2.0f)
     }
@@ -165,6 +183,22 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
 
     override suspend fun setSPenAirActionsEnabled(enabled: Boolean) = edit {
         it[Keys.SPEN_AIR_ACTIONS_ENABLED] = enabled
+    }
+
+    override suspend fun setHoverButtonScrollMode(mode: HoverButtonScrollMode) = edit {
+        it[Keys.HOVER_BUTTON_SCROLL_MODE] = mode.name
+    }
+
+    override suspend fun setHoverButtonScrollStepFraction(fraction: Float) = edit {
+        it[Keys.HOVER_BUTTON_SCROLL_STEP_FRACTION] = fraction.coerceIn(0.20f, 0.90f)
+    }
+
+    override suspend fun setHoverButtonScrollSpeed(speed: Float) = edit {
+        it[Keys.HOVER_BUTTON_SCROLL_SPEED] = speed.coerceIn(0.3f, 2.0f)
+    }
+
+    override suspend fun setHoverButtonMiddleZoneBehavior(behavior: HoverMiddleZoneBehavior) = edit {
+        it[Keys.HOVER_BUTTON_MIDDLE_ZONE] = behavior.name
     }
 
     override suspend fun setHoldToSnapEnabled(enabled: Boolean) = edit {

@@ -87,6 +87,11 @@ class PdfReaderView @JvmOverloads constructor(
     /** Optional callback fired on DeX / desktop mouse right-click (`BUTTON_SECONDARY`). */
     var onSecondaryClick: ((viewX: Float, viewY: Float) -> Unit)? = null
 
+    /** Optional callback fired immediately on `ACTION_DOWN` (used to hand off hover-button scroll cleanly). */
+    var onRawTouchDown: ((MotionEvent) -> Unit)? = null
+
+    private var smoothScrollAnimator: android.animation.ValueAnimator? = null
+
     /**
      * Suppresses AndroidX PdfView's native floating ActionMode ("Copy | Select all")
      * so only Lexpira's custom selection toolbar appears cleanly without overlap.
@@ -349,6 +354,9 @@ class PdfReaderView @JvmOverloads constructor(
         isMultiTouchActive = ev.pointerCount > 1
 
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            smoothScrollAnimator?.cancel()
+            smoothScrollAnimator = null
+            onRawTouchDown?.invoke(ev)
             if (
                 ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE &&
                 (ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0 &&
@@ -667,12 +675,45 @@ class PdfReaderView @JvmOverloads constructor(
     }
 
     fun scrollToPage(pageIndex: Int) {
+        smoothScrollAnimator?.cancel()
         if (activeLayoutMode == ReaderLayoutMode.TWO_PAGE_COVER_FIRST) {
             applyLayoutModeInternal(activeLayoutMode, pageIndex)
         }
         withProgrammaticHorizontalScroll {
             if (contentLoaded) pdfView.scrollToPage(pageIndex) else pendingPage = pageIndex
         }
+    }
+
+    /** Immediately scrolls the PDF viewport vertically by [deltaPx] (positive = down, negative = up). */
+    fun scrollVerticallyBy(deltaPx: Int) {
+        if (deltaPx == 0) return
+        pdfView.scrollBy(0, deltaPx)
+    }
+
+    /** Smoothly animates a vertical step scroll (used by S Pen hover side-button tap). */
+    fun smoothScrollVerticallyBy(deltaPx: Int, durationMs: Long = 340L) {
+        if (deltaPx == 0) return
+        smoothScrollAnimator?.cancel()
+        var lastVal = 0
+        smoothScrollAnimator = android.animation.ValueAnimator.ofInt(0, deltaPx).apply {
+            duration = durationMs.coerceIn(120L, 600L)
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val cur = anim.animatedValue as Int
+                val step = cur - lastVal
+                if (step != 0) {
+                    pdfView.scrollBy(0, step)
+                    lastVal = cur
+                }
+            }
+            start()
+        }
+    }
+
+    /** Cancels any active animated step scroll cleanly. */
+    fun cancelSmoothScroll() {
+        smoothScrollAnimator?.cancel()
+        smoothScrollAnimator = null
     }
 
     fun scrollToPassage(pageIndex: Int, x: Float, y: Float) {

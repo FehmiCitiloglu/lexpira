@@ -65,6 +65,7 @@ dependencies {
     implementation(project(":core:database"))
     implementation(libs.room.runtime)
     implementation(project(":core:pdf"))
+    implementation(project(":core:pdf-edit"))
     implementation(project(":core:input"))
     implementation(project(":core:ai:api"))
     implementation(project(":core:ai:domain"))

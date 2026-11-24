@@ -1047,6 +1047,203 @@ object LexpiraMigrations {
         }
     }
 
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `document_revisions` (
+                    `revisionId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `parentRevisionId` TEXT,
+                    `revisionNumber` INTEGER NOT NULL,
+                    `sourceFingerprint` TEXT NOT NULL,
+                    `outputFingerprint` TEXT,
+                    `operationSummary` TEXT NOT NULL,
+                    `pageIdentityMapJson` TEXT NOT NULL,
+                    `workingFileName` TEXT,
+                    `exportLocation` TEXT,
+                    `revisionState` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`revisionId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_revisions_documentId` ON `document_revisions` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_revisions_documentId_revisionNumber` ON `document_revisions` (`documentId`, `revisionNumber`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_revisions_documentId_revisionState` ON `document_revisions` (`documentId`, `revisionState`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `document_page_identities` (
+                    `identityId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `revisionId` TEXT NOT NULL,
+                    `stablePageId` TEXT NOT NULL,
+                    `currentPageIndex` INTEGER NOT NULL,
+                    `sourcePageId` TEXT,
+                    `sourceDocumentId` TEXT,
+                    `pageFingerprint` TEXT NOT NULL,
+                    `rotationDegrees` INTEGER NOT NULL,
+                    `deleted` INTEGER NOT NULL,
+                    PRIMARY KEY(`identityId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`revisionId`) REFERENCES `document_revisions`(`revisionId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_page_identities_documentId` ON `document_page_identities` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_page_identities_revisionId` ON `document_page_identities` (`revisionId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_page_identities_documentId_revisionId_currentPageIndex` ON `document_page_identities` (`documentId`, `revisionId`, `currentPageIndex`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_page_identities_documentId_stablePageId` ON `document_page_identities` (`documentId`, `stablePageId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pdf_edit_sessions` (
+                    `sessionId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `sourceRevisionId` TEXT NOT NULL,
+                    `workingRevisionId` TEXT NOT NULL,
+                    `workingFileName` TEXT NOT NULL,
+                    `dirty` INTEGER NOT NULL,
+                    `state` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`sessionId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_edit_sessions_documentId` ON `pdf_edit_sessions` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_edit_sessions_documentId_state` ON `pdf_edit_sessions` (`documentId`, `state`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pdf_pending_operations` (
+                    `operationId` TEXT NOT NULL,
+                    `sessionId` TEXT NOT NULL,
+                    `sequenceNumber` INTEGER NOT NULL,
+                    `operationType` TEXT NOT NULL,
+                    `targetRevisionId` TEXT NOT NULL,
+                    `targetStablePageId` TEXT,
+                    `payloadJson` TEXT NOT NULL,
+                    `undoPayloadJson` TEXT,
+                    `status` TEXT NOT NULL,
+                    `errorMessage` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`operationId`),
+                    FOREIGN KEY(`sessionId`) REFERENCES `pdf_edit_sessions`(`sessionId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_pending_operations_sessionId` ON `pdf_pending_operations` (`sessionId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_pending_operations_sessionId_sequenceNumber` ON `pdf_pending_operations` (`sessionId`, `sequenceNumber`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `imported_pdf_annotations` (
+                    `importId` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `revisionId` TEXT NOT NULL,
+                    `pdfAnnotationName` TEXT,
+                    `pdfFingerprint` TEXT NOT NULL,
+                    `pdfSubtype` TEXT NOT NULL,
+                    `pageIndex` INTEGER NOT NULL,
+                    `stablePageId` TEXT,
+                    `lexpiraAnnotationId` TEXT,
+                    `lexpiraInkStrokeId` TEXT,
+                    `portability` TEXT NOT NULL,
+                    `preservedRaw` INTEGER NOT NULL,
+                    `importedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`importId`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_imported_pdf_annotations_documentId` ON `imported_pdf_annotations` (`documentId`)")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_imported_pdf_annotations_documentId_pdfFingerprint` ON `imported_pdf_annotations` (`documentId`, `pdfFingerprint`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_imported_pdf_annotations_lexpiraAnnotationId` ON `imported_pdf_annotations` (`lexpiraAnnotationId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_imported_pdf_annotations_lexpiraInkStrokeId` ON `imported_pdf_annotations` (`lexpiraInkStrokeId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ocr_page_cache` (
+                    `cacheKey` TEXT NOT NULL,
+                    `documentId` TEXT NOT NULL,
+                    `revisionId` TEXT NOT NULL,
+                    `stablePageId` TEXT,
+                    `pageIndex` INTEGER NOT NULL,
+                    `languageTag` TEXT NOT NULL,
+                    `extractedText` TEXT NOT NULL,
+                    `wordsJson` TEXT NOT NULL,
+                    `averageConfidence` REAL,
+                    `readingOrderMode` TEXT NOT NULL,
+                    `userCorrected` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`cacheKey`),
+                    FOREIGN KEY(`documentId`) REFERENCES `documents`(`documentId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ocr_page_cache_documentId` ON `ocr_page_cache` (`documentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ocr_page_cache_documentId_revisionId_pageIndex` ON `ocr_page_cache` (`documentId`, `revisionId`, `pageIndex`)")
+
+            // Lossless backfill: create an ORIGINAL revision and stable page identities for every existing document.
+            db.query(
+                "SELECT `documentId`, `pageCount`, `contentHash`, `documentRevision`, `addedAt` FROM `documents`",
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(0)
+                    val pageCount = cursor.getInt(1).coerceAtLeast(0)
+                    val contentHash = if (cursor.isNull(2)) "" else cursor.getString(2).orEmpty()
+                    val docRev = cursor.getInt(3)
+                    val addedAt = cursor.getLong(4)
+                    val revisionId = "rev-orig-$docId"
+
+                    db.execSQL(
+                        """
+                        INSERT OR IGNORE INTO `document_revisions` (
+                            `revisionId`, `documentId`, `parentRevisionId`, `revisionNumber`,
+                            `sourceFingerprint`, `outputFingerprint`, `operationSummary`,
+                            `pageIdentityMapJson`, `workingFileName`, `exportLocation`,
+                            `revisionState`, `createdAt`
+                        ) VALUES (?, ?, NULL, ?, ?, ?, 'Original imported document', '{}', NULL, NULL, 'ORIGINAL', ?)
+                        """.trimIndent(),
+                        arrayOf<Any?>(
+                            revisionId,
+                            docId,
+                            docRev,
+                            contentHash,
+                            contentHash.ifEmpty { null },
+                            addedAt,
+                        ),
+                    )
+                    for (pageIndex in 0 until pageCount) {
+                        val stablePageId = "pg-$docId-$pageIndex"
+                        val identityId = "$revisionId:$stablePageId"
+                        db.execSQL(
+                            """
+                            INSERT OR IGNORE INTO `document_page_identities` (
+                                `identityId`, `documentId`, `revisionId`, `stablePageId`,
+                                `currentPageIndex`, `sourcePageId`, `sourceDocumentId`,
+                                `pageFingerprint`, `rotationDegrees`, `deleted`
+                            ) VALUES (?, ?, ?, ?, ?, NULL, ?, '', 0, 0)
+                            """.trimIndent(),
+                            arrayOf<Any?>(
+                                identityId,
+                                docId,
+                                revisionId,
+                                stablePageId,
+                                pageIndex,
+                                docId,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1057,5 +1254,6 @@ object LexpiraMigrations {
         MIGRATION_7_8,
         MIGRATION_8_9,
         MIGRATION_9_10,
+        MIGRATION_10_11,
     )
 }
