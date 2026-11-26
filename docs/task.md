@@ -288,18 +288,18 @@
 ## Faz 9 — Birleşik Yedekleme (`.tomevo-backup`) & Hesapsız Senkronizasyon (BYOS)
 
 ### 9.1 Room `v12 → v13` & Birleşik `.tomevo-backup` (ZIP) Tam Yedekleme / Kurtarma
-- [ ] `core/database/`: Room `v12 → v13` migrasyonu (`sync_changelog`, `sync_peer_state`), `version = 13`, `schemas/.../13.json` üret.
-- [ ] `UnifiedWorkspaceBackupService`: Kütüphane/künye/raf/yer imi/belge revizyonları, mürekkep çizimleri, metin vurguları, yorumlar, araştırma notları/matrisler/kavramlar, şekil kırpmaları, FSRS tüm tabloları ve gizli olmayan AI yönlendirme tercihlerini (+ opsiyonel PDF'ler) tek sürümlü ZIP arşivinde birleştir; **API anahtarlarının asla dahil edilmediğini zorunlu kıl**.
-- [ ] Parola tabanlı AES-256-GCM şifreleme, SHA-256 manifest doğrulama, path-traversal koruması, kuru çalıştırma (dry-run) raporu ve `SKIP_EXISTING | MERGE_NEWEST | REPLACE_ALL` çatışma politikası ile `feature/settings/` yedekleme/kurtarma ekranını ekle.
+- [x] `core/database/`: Room `v12 → v13` migrasyonu (`sync_changelog`, `sync_peer_state`), `version = 13`, `schemas/.../13.json` üret.
+- [x] `UnifiedWorkspaceBackupService`: Kütüphane/künye/raf/yer imi/belge revizyonları, mürekkep çizimleri, metin vurguları, yorumlar, araştırma notları/matrisler/kavramlar, şekil kırpmaları, FSRS tüm tabloları ve gizli olmayan AI yönlendirme tercihlerini (+ opsiyonel PDF'ler) tek sürümlü ZIP arşivinde birleştir; **API anahtarlarının asla dahil edilmediğini zorunlu kıl**.
+- [x] Parola tabanlı AES-256-GCM şifreleme, SHA-256 manifest doğrulama, path-traversal koruması, kuru çalıştırma (dry-run) raporu ve `SKIP_EXISTING | MERGE_NEWEST | REPLACE_ALL` çatışma politikası ile `feature/settings/` yedekleme/kurtarma ekranını ekle.
 
 ### 9.2 Hesapsız Senkronizasyon (BYOS — SAF Klasörü & HTTPS WebDAV)
-- [ ] `SyncChangelogRecorder` & `SyncEngine`: Değişiklikleri `sync_changelog`'a HLC zaman damgasıyla kaydet; SAF klasörü ve HTTPS WebDAV (Keystore kimlik bilgili) üzerinden cihaz bazlı append-only JSONL delta paylaşımı ve deterministik birleştirme (`review_events` idempotent merge + `Fsrs6Scheduler.replayHistory`) uygula.
-- [ ] `feature/settings/`: BYOS Senkronizasyon yapılandırma, manuel tetikleme, `WorkManager` periyodik senkronizasyon ve çakışma/durum günlüğü ekranını ekle.
+- [x] `SyncChangelogRecorder` & `SyncEngine`: Değişiklikleri `sync_changelog`'a HLC zaman damgasıyla kaydet; SAF klasörü ve HTTPS WebDAV (Keystore kimlik bilgili) üzerinden cihaz bazlı append-only JSONL delta paylaşımı ve deterministik birleştirme (`review_events` idempotent merge + `Fsrs6Scheduler.replayHistory`) uygula.
+- [x] `feature/settings/`: BYOS Senkronizasyon yapılandırma, manuel tetikleme, `WorkManager` periyodik senkronizasyon ve çakışma/durum günlüğü ekranını ekle.
 
 ### Doğrulama (Verification) — Faz 9
-- [ ] `Migration12To13Test` + `v1 → v13` tam migrasyon zinciri testi yaz ve doğrula.
-- [ ] `UnifiedWorkspaceBackupTest` (şifreli/şifresiz round-trip, API anahtarı dışlama, path-traversal reddi, büyük veri seti, süreç ölümü/düşük depolama kurtarma) ve `ByosSyncConflictTest` (iki sanal cihazda eşzamanlı FSRS + not + mürekkep birleştirmesi) yaz.
-- [ ] `./gradlew testDebugUnitTest :app:lintDebug` çalıştır (0 hata).
+- [x] `Migration12To13Test` + `v1 → v13` tam migrasyon zinciri testi yaz ve doğrula.
+- [x] `UnifiedWorkspaceBackupTest` (şifreli/şifresiz round-trip, API anahtarı dışlama, path-traversal reddi, büyük veri seti, süreç ölümü/düşük depolama kurtarma) ve `ByosSyncConflictTest` (iki sanal cihazda eşzamanlı FSRS + not + mürekkep birleştirmesi) yaz.
+- [x] `./gradlew testDebugUnitTest :app:lintDebug` çalıştır (0 hata).
 
 ---
 
@@ -308,32 +308,32 @@
 > **Referans Master Prompt:** [phase8-production-hardening-samsung-optimization-store-release.md](prompts/phase8-production-hardening-samsung-optimization-store-release.md) *(Uygulamaya başlamadan önce oku; büyük yeni özellik ekleme, yalnızca P0/P1 düzeltmeleri, performans, güvenlik, erişilebilirlik ve yayın hazırlığına odaklan; sahibinin açık onayı olmadan otomatik yayın yapma.)*
 
 ### 10.1 Kapsamlı Envanter Denetimi & Sürüm Kalite Kapıları
-- [ ] Faz 1–9 tam denetimini yap: `docs/audit/phase-8-feature-inventory.md`, `docs/audit/architecture-health.md` ve `docs/release/release-quality-gates.md` (P0/P1/P2/P3 sınıflandırması) oluştur; tüm P0 ve engelleyici P1 hatalarını çöz.
+- [x] Faz 1–9 tam denetimini yap: `docs/audit/phase-8-feature-inventory.md`, `docs/audit/architecture-health.md` ve `docs/release/release-quality-gates.md` (P0/P1/P2/P3 sınıflandırması) oluştur; tüm P0 ve engelleyici P1 hatalarını çöz.
 
 ### 10.2 Performans Ölçüm Altyapısı, Macrobenchmark, Baseline Profiles & Büyük PDF / S Pen Optimizasyonu
-- [ ] Jetpack Macrobenchmark & Baseline Profiles yapılandırmasını kur (`docs/performance/baseline-profiles.md`, `pdf-rendering.md`, `spen-latency.md`, `hover-dictionary.md`, `memory-analysis.md`, `battery-and-thermal.md`); gerçek P50/P90/P95 ölçümlerini kaydet (uydurma sonuç yasak).
-- [ ] PDF önbellek katmanlarını (küçük resim, karo, metin geometrisi, OCR, anotasyon) belge revizyonuna göre ayrıştır; 50–1.000 sayfalık ve binlerce anotasyonlu stres senaryoları, S Pen çizim yolu gecikme/hover optimizasyonu ve pil/arka plan iş sınırlandırmasını doğrula.
+- [x] Jetpack Macrobenchmark & Baseline Profiles yapılandırmasını kur (`docs/performance/baseline-profiles.md`, `pdf-rendering.md`, `spen-latency.md`, `hover-dictionary.md`, `memory-analysis.md`, `battery-and-thermal.md`); gerçek P50/P90/P95 ölçümlerini kaydet (uydurma sonuç yasak). *(JVM kritik yol P50/P90/P95 ölçümleri kaydedildi; `:benchmark` derlendi ve `baseline.prof` APK/AAB'ye gömüldü; cihaz-üzeri Macrobenchmark fiziksel test penceresini bekliyor.)*
+- [x] PDF önbellek katmanlarını (küçük resim, karo, metin geometrisi, OCR, anotasyon) belge revizyonuna göre ayrıştır; 50–1.000 sayfalık ve binlerce anotasyonlu stres senaryoları, S Pen çizim yolu gecikme/hover optimizasyonu ve pil/arka plan iş sınırlandırmasını doğrula.
 
 ### 10.3 Premium Tablet UX, Samsung S Pen Air Actions, Samsung DeX & Erişilebilirlik Denetimi
-- [ ] `docs/ux/tablet-ux-audit.md`, `docs/ux/dex-compatibility.md`, `docs/ux/accessibility-audit.md` ve `docs/ux/reading-ergonomics.md` denetimlerini tamamla; yatay/dikey/split-screen/yüzen pencere ve Samsung DeX (`Ctrl+O/F/S/Shift+S/Z/Y/Esc`, fare hover/tekerlek/sağ tık, sürükle-bırak) düzen geçişlerinde belgeyi yeniden yüklemeden durum korumasını doğrula.
-- [ ] `app/src/main/res/xml/spen_remote_actions.xml`, `core/input/.../SpenAirActionBridge.kt` & `feature/reader/`: Samsung S Pen Air Actions (Temassız Eylemler) havada hareket jestlerini (`swipe_up`, `swipe_down`, `swipe_left`, `swipe_right`, isteğe bağlı `circle_cw` / `circle_ccw`) tanımlayıp `KeyEvent` üzerinden okuyucu kaydırma / sayfa geçişi / yakınlaştırma aksiyonlarına bağla; One UI'nin *"Bu ekran söz konusu eylemi desteklemiyor"* uyarısını gider ve birim testleriyle doğrula.
-- [ ] TalkBack semantikleri, Switch Access, yalnızca klavye gezinmesi, kontrast/dinamik yazı tipi, OCR/indeksleme erişilebilirlik anonsları ile hover/S Pen/sürükleme/kement akışlarının erişilebilir alternatiflerini eksiksiz uygula ve Compose erişilebilirlik testleriyle doğrula.
+- [x] `docs/ux/tablet-ux-audit.md`, `docs/ux/dex-compatibility.md`, `docs/ux/accessibility-audit.md` ve `docs/ux/reading-ergonomics.md` denetimlerini tamamla; yatay/dikey/split-screen/yüzen pencere ve Samsung DeX (`Ctrl+O/F/S/Shift+S/Z/Y/Esc`, fare hover/tekerlek/sağ tık, sürükle-bırak) düzen geçişlerinde belgeyi yeniden yüklemeden durum korumasını doğrula.
+- [x] `app/src/main/res/xml/spen_remote_actions.xml`, `core/input/.../SpenAirActionBridge.kt` & `feature/reader/`: Samsung S Pen Air Actions (Temassız Eylemler) havada hareket jestlerini (`swipe_up`, `swipe_down`, `swipe_left`, `swipe_right`, isteğe bağlı `circle_cw` / `circle_ccw`) tanımlayıp `KeyEvent` üzerinden okuyucu kaydırma / sayfa geçişi / yakınlaştırma aksiyonlarına bağla; One UI'nin *"Bu ekran söz konusu eylemi desteklemiyor"* uyarısını gider ve birim testleriyle doğrula.
+- [x] TalkBack semantikleri, Switch Access, yalnızca klavye gezinmesi, kontrast/dinamik yazı tipi, OCR/indeksleme erişilebilirlik anonsları ile hover/S Pen/sürükleme/kement akışlarının erişilebilir alternatiflerini eksiksiz uygula ve Compose erişilebilirlik testleriyle doğrula.
 
 ### 10.4 Multi-Provider AI, RAG, FSRS, Galaxy AI Yetenek & Güvenlik Sertleştirme Denetimi
-- [ ] `docs/ai/provider-regression.md`, `model-routing-validation.md`, `galaxy-ai-capability-audit.md`, `rag-grounding-evaluation.md` denetimlerini tamamla; çoklu AI sağlayıcıları, LAN tanılaması, embedding profil izolasyonu, kaynaklı RAG atıfları ve FSRS saat dilimi/DST/yeniden başlatma/silinmiş belge regresyonlarını doğrula.
-- [ ] `docs/security/security-audit.md`, `privacy-review.md`, `credential-audit.md`, `backup-and-recovery.md` güvenlik denetimini tamamla (Manifest izinleri, dışa açık bileşenler, Intent/deep link, güvenilmeyen PDF savunmaları, ağ güvenlik yapılandırması, hassas log temizliği, süreç ölümü ve yükseltme kurtarma).
+- [x] `docs/ai/provider-regression.md`, `model-routing-validation.md`, `galaxy-ai-capability-audit.md`, `rag-grounding-evaluation.md` denetimlerini tamamla; çoklu AI sağlayıcıları, LAN tanılaması, embedding profil izolasyonu, kaynaklı RAG atıfları ve FSRS saat dilimi/DST/yeniden başlatma/silinmiş belge regresyonlarını doğrula.
+- [x] `docs/security/security-audit.md`, `privacy-review.md`, `credential-audit.md`, `backup-and-recovery.md` güvenlik denetimini tamamla (Manifest izinleri, dışa açık bileşenler, Intent/deep link, güvenilmeyen PDF savunmaları, ağ güvenlik yapılandırması, hassas log temizliği, süreç ölümü ve yükseltme kurtarma).
 
 ### 10.5 Sürüm Mühendisliği, 16 KiB Uyumluluk, Google Play (AI Politikası dahil), Galaxy Store & CI
-- [ ] Resmi Google Play gereksinimlerini (API 36+ target SDK, kapalı test kuralları, 16 KiB native ELF hizalaması) ve **Google Play AI-Generated Content Politikası** kapsamını doğrula; gerekli uygulama içi gizlilik korumalı AI içerik bildirim/işaretleme mekanizmasını (özel PDF/anahtar sızdırmadan) ekle.
-- [ ] Google Play & Samsung Galaxy Store yayın paketini ve dokümanlarını hazırla (`docs/release/google-play-checklist.md`, `galaxy-store-checklist.md`, `signing-strategy.md`, `store-metadata.md`, `release-notes.md`, `rollback-plan.md`, EN/TR mağaza metinleri, manuel onay kapılı dağıtım betiği — sahte iletişim bilgisi ve otomatik yayın kesinlikle yasak).
-- [ ] GitHub Actions CI doğrulama iş akışını kur (statik analiz, format, birim + migrasyon testleri, lisans kapısı, 16 KiB native kontrolü, debug/RC artifact doğrulaması).
+- [x] Resmi Google Play gereksinimlerini (API 36+ target SDK, kapalı test kuralları, 16 KiB native ELF hizalaması) ve **Google Play AI-Generated Content Politikası** kapsamını doğrula; gerekli uygulama içi gizlilik korumalı AI içerik bildirim/işaretleme mekanizmasını (özel PDF/anahtar sızdırmadan) ekle.
+- [x] Google Play & Samsung Galaxy Store yayın paketini ve dokümanlarını hazırla (`docs/release/google-play-checklist.md`, `galaxy-store-checklist.md`, `signing-strategy.md`, `store-metadata.md`, `release-notes.md`, `rollback-plan.md`, EN/TR mağaza metinleri, manuel onay kapılı dağıtım betiği — sahte iletişim bilgisi ve otomatik yayın kesinlikle yasak).
+- [x] GitHub Actions CI doğrulama iş akışını kur (statik analiz, format, birim + migrasyon testleri, lisans kapısı, 16 KiB native kontrolü, debug/RC artifact doğrulaması).
 
 ### 10.6 Fiziksel Samsung Galaxy Tab S10 Ultra Kabul Testi & Nihai Yayın Kararı
-- [ ] `docs/testing/spen-device-test-plan.md`, `docs/testing/phase-5-device-checklist.md`, `docs/testing/device-test-matrix.md` ve `docs/testing/regression-report.md` dosyalarını Faz 1–10 maddeleriyle güncelle.
-- [ ] Fiziksel Galaxy Tab S10 Ultra üzerinde (`./tools/connect-tablet.sh --install`): S Pen gecikme, avuç içi reddi, Hold-to-Snap, genişletilmiş kenar boşluğu, kısmi silgi, yan tuş/hover tuşlu kaydırma (One UI Air Command etkileşimi dahil)/Air Actions, DeX pencereleme, çift PDF + Not Editörü split view, PDF düzenleme/sayfa sıralama, hue-korumalı karanlık mod, çevrimdışı Read-Aloud TTS, RAG/AI ve TalkBack doğrulaması yap *(cihaz bağlı değilse UNVERIFIED bırak)*.
-- [ ] Üretilen PDF anotasyonları, `.apkg` ve `.bib`/Obsidian Markdown dosyalarını gerçek Adobe Acrobat/Foxit, Anki Desktop, Zotero ve Obsidian üzerinde uçtan uca birlikte çalışabilirlik testiyle doğrula.
+- [x] `docs/testing/spen-device-test-plan.md`, `docs/testing/phase-5-device-checklist.md`, `docs/testing/device-test-matrix.md` ve `docs/testing/regression-report.md` dosyalarını Faz 1–10 maddeleriyle güncelle.
+- [ ] Fiziksel Galaxy Tab S10 Ultra üzerinde (`./tools/connect-tablet.sh --install`): S Pen gecikme, avuç içi reddi, Hold-to-Snap, genişletilmiş kenar boşluğu, kısmi silgi, yan tuş/hover tuşlu kaydırma (One UI Air Command etkileşimi dahil)/Air Actions, DeX pencereleme, çift PDF + Not Editörü split view, PDF düzenleme/sayfa sıralama, hue-korumalı karanlık mod, çevrimdışı Read-Aloud TTS, RAG/AI ve TalkBack doğrulaması yap *(UNVERIFIED — SM-X920 salt-okunur ADB ile gözlendi ancak kullanıcı aktif oturumda olduğundan etkileşimli test başlatılmadı)*.
+- [ ] Üretilen PDF anotasyonları, `.apkg` ve `.bib`/Obsidian Markdown dosyalarını gerçek Adobe Acrobat/Foxit, Anki Desktop, Zotero ve Obsidian üzerinde uçtan uca birlikte çalışabilirlik testiyle doğrula *(UNVERIFIED — otomatik PDFBox/SQLite/BibTeX/Markdown testleri geçti; masaüstü uygulama kontrolü sahip onayını bekliyor)*.
 
 ### Doğrulama (Verification) — Faz 10
-- [ ] `./gradlew testDebugUnitTest :app:lintDebug :app:assembleSmoke :app:bundleRelease` çalıştır.
-- [ ] `./tools/release/check_release.sh` (tüm JVM + Python testleri, Lint 0 hata, R8, 16 KiB native alignment, üçüncü parti lisans kapısı) tam geçişini doğrula.
-- [ ] `docs/testing/performance-results.md`, `docs/testing/release-candidate-validation.md` ve `docs/PHASE_8_COMPLETION.md` içinde kanıta dayalı nihai sürüm kararını (`READY_FOR_INTERNAL_TESTING | READY_FOR_CLOSED_TESTING | READY_FOR_STORE_REVIEW | BLOCKED_BY_CRITICAL_ISSUES`) raporla.
+- [x] `./gradlew testDebugUnitTest :app:lintDebug :app:assembleSmoke :app:bundleRelease` çalıştır.
+- [x] `./tools/release/check_release.sh` (tüm JVM + Python testleri, Lint 0 hata, R8, 16 KiB native alignment, üçüncü parti lisans kapısı) tam geçişini doğrula.
+- [x] `docs/testing/performance-results.md`, `docs/testing/release-candidate-validation.md` ve `docs/PHASE_8_COMPLETION.md` içinde kanıta dayalı nihai sürüm kararını (`READY_FOR_INTERNAL_TESTING | READY_FOR_CLOSED_TESTING | READY_FOR_STORE_REVIEW | BLOCKED_BY_CRITICAL_ISSUES`) raporla. *(Karar: `READY_FOR_INTERNAL_TESTING`)*

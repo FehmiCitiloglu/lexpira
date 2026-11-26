@@ -111,7 +111,7 @@ class PdfThumbnailGenerator @Inject constructor(
         memoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
 
         return withContext(Dispatchers.IO) {
-            val file = coverDiskFile(documentId)
+            val file = coverDiskFile(documentId, contentHash)
             if (file.exists() && file.length() > 0L) {
                 val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
                 if (decoded != null) {
@@ -160,10 +160,49 @@ class PdfThumbnailGenerator @Inject constructor(
         val snapshot = memoryCache.snapshot().keys.filter { it.startsWith("$safeId:") || it.startsWith("cover:$safeId:") }
         snapshot.forEach { memoryCache.remove(it) }
         failedCoverKeys.removeAll { it.startsWith("cover:$safeId:") }
-        runCatching { coverDiskFile(documentId).delete() }
-        cacheRoot.listFiles()
-            ?.filter { it.isDirectory && it.name.startsWith("${safeId}_") }
-            ?.forEach { dir -> runCatching { dir.deleteRecursively() } }
+        runCatching { File(cacheRoot, "$safeId.webp").delete() }
+        cacheRoot.listFiles()?.forEach { entry ->
+            if (entry.isDirectory && entry.name.startsWith("${safeId}_")) {
+                runCatching { entry.deleteRecursively() }
+            } else if (entry.isFile && entry.name.startsWith("${safeId}_") && entry.name.endsWith(".webp")) {
+                runCatching { entry.delete() }
+            }
+        }
+    }
+
+    /**
+     * Evicts thumbnails belonging to superseded document revisions while retaining entries
+     * matching [activeContentHash]. Prevents obsolete revisions from leaking memory or disk.
+     */
+    fun evictStaleRevisions(documentId: String, activeContentHash: String?) {
+        val safeId = sanitizeId(documentId)
+        val activeHash = hashPrefix(activeContentHash)
+        val activePagePrefix = "$safeId:$activeHash:"
+        val activeCoverPrefix = "cover:$safeId:$activeHash:"
+
+        memoryCache.snapshot().keys
+            .filter { k ->
+                (k.startsWith("$safeId:") && !k.startsWith(activePagePrefix)) ||
+                    (k.startsWith("cover:$safeId:") && !k.startsWith(activeCoverPrefix))
+            }
+            .forEach { memoryCache.remove(it) }
+
+        failedCoverKeys.removeAll { k ->
+            k.startsWith("cover:$safeId:") && !k.startsWith(activeCoverPrefix)
+        }
+
+        val activeDirName = "${safeId}_$activeHash"
+        val activeCoverName = "${safeId}_$activeHash.webp"
+        // Remove unversioned legacy cover if superseded by a versioned revision.
+        runCatching { File(cacheRoot, "$safeId.webp").delete() }
+        cacheRoot.listFiles()?.forEach { entry ->
+            when {
+                entry.isDirectory && entry.name.startsWith("${safeId}_") && entry.name != activeDirName ->
+                    runCatching { entry.deleteRecursively() }
+                entry.isFile && entry.name.startsWith("${safeId}_") && entry.name.endsWith(".webp") && entry.name != activeCoverName ->
+                    runCatching { entry.delete() }
+            }
+        }
     }
 
     fun clearMemoryCache() {
@@ -171,13 +210,34 @@ class PdfThumbnailGenerator @Inject constructor(
         failedCoverKeys.clear()
     }
 
-    private fun coverDiskFile(documentId: String): File =
-        File(cacheRoot, "${sanitizeId(documentId)}.webp")
+    /** Enforces the bounded disk thumbnail budget ([maxDiskBytes]) by evicting oldest files first. */
+    internal fun pruneDiskCacheIfNeeded(maxDiskBytes: Long = MAX_DISK_CACHE_BYTES) {
+        if (!cacheRoot.exists()) return
+        val files = cacheRoot.walkTopDown()
+            .filter { it.isFile && !it.name.endsWith(".tmp") }
+            .toList()
+        var total = files.sumOf { it.length() }
+        if (total <= maxDiskBytes) return
+        val targetBytes = (maxDiskBytes * 3L) / 4L
+        for (file in files.sortedBy { it.lastModified() }) {
+            if (total <= targetBytes) break
+            val len = file.length()
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                total -= len
+            }
+        }
+        cacheRoot.listFiles()
+            ?.filter { it.isDirectory && (it.listFiles()?.isEmpty() == true) }
+            ?.forEach { runCatching { it.delete() } }
+    }
+
+    internal fun coverDiskFile(documentId: String, contentHash: String? = null): File =
+        File(cacheRoot, "${sanitizeId(documentId)}_${hashPrefix(contentHash)}.webp")
 
     private fun cacheKey(documentId: String, contentHash: String?, pageIndex: Int, widthPx: Int): String =
         "${sanitizeId(documentId)}:${hashPrefix(contentHash)}:$pageIndex:$widthPx"
 
-    private fun diskFile(documentId: String, contentHash: String?, pageIndex: Int, widthPx: Int): File {
+    internal fun diskFile(documentId: String, contentHash: String?, pageIndex: Int, widthPx: Int): File {
         val docDir = File(cacheRoot, "${sanitizeId(documentId)}_${hashPrefix(contentHash)}")
         return File(docDir, "p${pageIndex}_w${widthPx}.webp")
     }
@@ -199,8 +259,13 @@ class PdfThumbnailGenerator @Inject constructor(
                 temp.copyTo(file, overwrite = true)
                 temp.delete()
             }
+            if (diskWritesSincePrune.incrementAndGet() % DISK_PRUNE_INTERVAL == 0) {
+                pruneDiskCacheIfNeeded()
+            }
         }
     }
+
+    private val diskWritesSincePrune = java.util.concurrent.atomic.AtomicInteger(0)
 
     private fun sanitizeId(id: String): String = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
 
@@ -211,5 +276,7 @@ class PdfThumbnailGenerator @Inject constructor(
         const val DEFAULT_THUMB_WIDTH_PX = 240
         const val COVER_THUMB_WIDTH_PX = 360
         private const val MAX_MEMORY_KB = 12 * 1024
+        internal const val MAX_DISK_CACHE_BYTES = 64L * 1024 * 1024
+        private const val DISK_PRUNE_INTERVAL = 24
     }
 }

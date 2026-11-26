@@ -3,9 +3,12 @@ package com.lexpira.feature.reader
 import android.view.KeyEvent
 
 enum class ReaderCommand {
+    OPEN_DOCUMENT,
     SEARCH,
     GO_TO_PAGE,
     TOGGLE_BOOKMARK,
+    SAVE_WORKING,
+    SAVE_AS,
     NAVIGATE_BACK,
     NAVIGATE_FORWARD,
     NEXT_PAGE,
@@ -33,9 +36,11 @@ object ReaderShortcuts {
             }
         }
         if (ctrl) return when (code) {
+            KeyEvent.KEYCODE_O -> if (!shift) ReaderCommand.OPEN_DOCUMENT else null
             KeyEvent.KEYCODE_F -> ReaderCommand.SEARCH
             KeyEvent.KEYCODE_G -> ReaderCommand.GO_TO_PAGE
             KeyEvent.KEYCODE_B -> ReaderCommand.TOGGLE_BOOKMARK
+            KeyEvent.KEYCODE_S -> if (shift) ReaderCommand.SAVE_AS else ReaderCommand.SAVE_WORKING
             KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_NUMPAD_ADD -> ReaderCommand.ZOOM_IN
             KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> ReaderCommand.ZOOM_OUT
             KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> ReaderCommand.FIT_PAGE

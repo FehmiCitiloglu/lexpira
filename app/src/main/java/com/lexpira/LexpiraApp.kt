@@ -18,6 +18,7 @@ import com.lexpira.core.designsystem.LocalAppStrings
 import com.lexpira.feature.aisettings.AiSettingsScreen
 import com.lexpira.feature.library.LibraryScreen
 import com.lexpira.feature.reader.ReaderWorkspaceScreen
+import com.lexpira.feature.settings.BackupAndSyncScreen
 import com.lexpira.feature.settings.SettingsScreen
 import com.lexpira.feature.settings.StylusDiagnosticsScreen
 
@@ -25,6 +26,7 @@ object Routes {
     const val LIBRARY = "library"
     const val READER = "reader/{documentId}?page={page}&captureId={captureId}"
     const val SETTINGS = "settings"
+    const val BACKUP_SYNC = "backup_sync"
     const val AI_SETTINGS = "ai_settings"
     const val STYLUS_DIAGNOSTICS = "stylus_diagnostics"
     const val RESEARCH_NOTEBOOK = "research"
@@ -143,8 +145,12 @@ fun LexpiraApp(
                     onBack = { navController.popBackStack() },
                     onOpenStylusDiagnostics = { navController.navigate(Routes.STYLUS_DIAGNOSTICS) },
                     onOpenAiSettings = { navController.navigate(Routes.AI_SETTINGS) },
+                    onOpenBackupAndSync = { navController.navigate(Routes.BACKUP_SYNC) },
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
                 )
+            }
+            composable(Routes.BACKUP_SYNC) {
+                BackupAndSyncScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.ABOUT) { AboutScreen(onBack = { navController.popBackStack() }) }
             composable(Routes.VOCABULARY) {

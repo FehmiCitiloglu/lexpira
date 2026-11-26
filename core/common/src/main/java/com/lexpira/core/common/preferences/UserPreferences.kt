@@ -141,6 +141,14 @@ data class UserPreferences(
     val ocrScript: String = "LATIN",
     /** Explicit opt-in enabling `PdfView.setOcrProvider(...)` for scanned PDF text selection/search. */
     val pdfViewOcrEnabled: Boolean = false,
+    /** Random install-local UUID used for BYOS HLC delta attribution (never hardware ID). */
+    val syncDeviceId: String = "",
+    /** Enables periodic background BYOS synchronization via WorkManager. */
+    val byosSyncEnabled: Boolean = false,
+    /** Periodic BYOS sync interval in hours (`1`, `6`, `12`, `24`). */
+    val byosPeriodicIntervalHours: Int = 6,
+    /** Restricts remote WebDAV background sync to unmetered Wi-Fi connections. */
+    val byosWifiOnly: Boolean = true,
 ) {
     fun extendedMarginFor(documentId: String): ExtendedMarginPref =
         documentExtendedMargins[documentId] ?: ExtendedMarginPref()

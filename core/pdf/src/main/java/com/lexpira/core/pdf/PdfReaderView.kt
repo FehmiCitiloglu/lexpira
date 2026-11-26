@@ -303,11 +303,22 @@ class PdfReaderView @JvmOverloads constructor(
         pdfView.addOnGestureStateChangedListener(gestureListener)
         pdfView.addOnFirstContentLoadListener(object : PdfView.OnFirstContentLoadListener {
             override fun onFirstContentLoad() {
+                if (boundSession == null) return
                 contentLoaded = true
                 withProgrammaticHorizontalScroll {
-                    pendingPage?.let { pdfView.scrollToPage(it) }
+                    pendingPage?.let { targetPage ->
+                        if (activeLayoutMode == ReaderLayoutMode.TWO_PAGE_COVER_FIRST) {
+                            applyLayoutModeInternal(activeLayoutMode, targetPage)
+                        }
+                        pdfView.scrollToPage(targetPage)
+                    }
                     pendingZoom?.let { pdfView.zoom = it.coerceIn(pdfView.minZoom, pdfView.maxZoom) }
-                    pendingPassage?.let { pdfView.scrollToPosition(it) }
+                    pendingPassage?.let { targetPoint ->
+                        if (activeLayoutMode == ReaderLayoutMode.TWO_PAGE_COVER_FIRST) {
+                            applyLayoutModeInternal(activeLayoutMode, targetPoint.pageNum)
+                        }
+                        pdfView.scrollToPosition(targetPoint)
+                    }
                 }
                 pendingPage = null
                 pendingZoom = null
@@ -341,11 +352,27 @@ class PdfReaderView @JvmOverloads constructor(
         }
     }
 
+    val isBound: Boolean get() = boundSession != null
+
+    fun isBoundTo(session: AndroidxPdfSession): Boolean = boundSession === session
+
     fun bind(session: AndroidxPdfSession, navigation: MutablePageNavigationController) {
-        contentLoaded = false
+        if (boundSession === session && this.navigation === navigation) return
+        val sameEngineDocument = pdfView.pdfDocument === session.engineDocument
+        if (!sameEngineDocument) {
+            contentLoaded = false
+            pendingPage = null
+            pendingZoom = null
+            pendingPassage = null
+        }
+        this.navigation?.onGoToPage = null
         this.navigation = navigation
         this.boundSession = session
-        pdfView.pdfDocument = session.engineDocument
+        runCatching { pdfView.removeOnViewportChangedListener(viewportListener) }
+        runCatching { pdfView.removeOnSelectionChangedListener(selectionListener) }
+        if (!sameEngineDocument) {
+            pdfView.pdfDocument = session.engineDocument
+        }
         pdfView.addOnViewportChangedListener(viewportListener)
         pdfView.addOnSelectionChangedListener(selectionListener)
         navigation.onGoToPage = { index ->
@@ -356,7 +383,8 @@ class PdfReaderView @JvmOverloads constructor(
     }
 
     fun unbind() {
-        contentLoaded = false
+        smoothScrollAnimator?.cancel()
+        smoothScrollAnimator = null
         pendingPage = null
         pendingZoom = null
         pendingPassage = null
@@ -588,7 +616,7 @@ class PdfReaderView @JvmOverloads constructor(
     // ---- Layout mode, horizontal pan lock, and real fit/column zoom ------------
 
     fun setLayoutMode(mode: ReaderLayoutMode, pageHint: Int = currentPageIndex) {
-        if (activeLayoutMode == mode) return
+        if (activeLayoutMode == mode && mode != ReaderLayoutMode.TWO_PAGE_COVER_FIRST) return
         activeLayoutMode = mode
         applyLayoutModeInternal(mode, pageHint)
     }
@@ -708,11 +736,18 @@ class PdfReaderView @JvmOverloads constructor(
 
     fun scrollToPage(pageIndex: Int) {
         smoothScrollAnimator?.cancel()
+        val count = boundSession?.pageCount ?: 0
+        val safePage = if (count > 0) pageIndex.coerceIn(0, count - 1) else pageIndex.coerceAtLeast(0)
         if (activeLayoutMode == ReaderLayoutMode.TWO_PAGE_COVER_FIRST) {
-            applyLayoutModeInternal(activeLayoutMode, pageIndex)
+            applyLayoutModeInternal(activeLayoutMode, safePage)
         }
         withProgrammaticHorizontalScroll {
-            if (contentLoaded) pdfView.scrollToPage(pageIndex) else pendingPage = pageIndex
+            if (contentLoaded) {
+                pdfView.scrollToPage(safePage)
+            } else {
+                pendingPage = safePage
+                pendingPassage = null
+            }
         }
     }
 
@@ -749,12 +784,20 @@ class PdfReaderView @JvmOverloads constructor(
     }
 
     fun scrollToPassage(pageIndex: Int, x: Float, y: Float) {
+        smoothScrollAnimator?.cancel()
+        val count = boundSession?.pageCount ?: 0
+        val safePage = if (count > 0) pageIndex.coerceIn(0, count - 1) else pageIndex.coerceAtLeast(0)
         if (activeLayoutMode == ReaderLayoutMode.TWO_PAGE_COVER_FIRST) {
-            applyLayoutModeInternal(activeLayoutMode, pageIndex)
+            applyLayoutModeInternal(activeLayoutMode, safePage)
         }
-        val point = PdfPoint(pageIndex, x, y)
+        val point = PdfPoint(safePage, x, y)
         withProgrammaticHorizontalScroll {
-            if (contentLoaded) pdfView.scrollToPosition(point) else pendingPassage = point
+            if (contentLoaded) {
+                pdfView.scrollToPosition(point)
+            } else {
+                pendingPassage = point
+                pendingPage = null
+            }
         }
     }
 

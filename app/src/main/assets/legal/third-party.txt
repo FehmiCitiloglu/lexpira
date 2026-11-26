@@ -725,8 +725,8 @@ POM license metadata SHA-256: d9cd9353570d6048a51ecd596de7f95606df029b8fc365f05b
 License: The Apache Software License, Version 2.0
 License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 
-Coordinate: androidx.profileinstaller:profileinstaller:1.4.0
-POM license metadata SHA-256: d5fe39981a3b4b7c39585130da0bfc93835054c834a438d3e63e065e5f78be55
+Coordinate: androidx.profileinstaller:profileinstaller:1.4.1
+POM license metadata SHA-256: 6dde43827b40535e4053d1c52d4b227a411556c289e65400c9a1cc61e2b41ce3
 License: The Apache Software License, Version 2.0
 License URL: http://www.apache.org/licenses/LICENSE-2.0.txt
 

@@ -27,6 +27,15 @@ interface DocumentBookmarkDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(bookmark: DocumentBookmarkEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(bookmarks: List<DocumentBookmarkEntity>)
+
+    @Query("SELECT * FROM document_bookmarks ORDER BY createdAt ASC")
+    suspend fun all(): List<DocumentBookmarkEntity>
+
+    @Query("DELETE FROM document_bookmarks")
+    suspend fun deleteAll()
+
     @Query("DELETE FROM document_bookmarks WHERE bookmarkId = :bookmarkId")
     suspend fun delete(bookmarkId: String)
 
@@ -52,6 +61,15 @@ interface ReadingSessionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(session: ReadingSessionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(sessions: List<ReadingSessionEntity>)
+
+    @Query("SELECT * FROM reading_sessions ORDER BY startedAt ASC")
+    suspend fun all(): List<ReadingSessionEntity>
+
+    @Query("DELETE FROM reading_sessions")
+    suspend fun deleteAll()
 
     @Query("SELECT * FROM reading_sessions WHERE documentId = :documentId ORDER BY startedAt DESC")
     fun observeForDocument(documentId: String): Flow<List<ReadingSessionEntity>>

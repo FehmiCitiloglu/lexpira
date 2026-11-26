@@ -32,6 +32,17 @@ R8 coverage; it has separate storage from the normal development package.
    install, default-off Google SDK consent, key storage and offline operation. Review
    privacy/license screens and ensure the preview build cannot be confused with the
    production upload bundle.
+10. Phase 6–10 additions:
+    - S Pen Air Actions (all 8 gestures in One UI Settings) and hover side-button scroll
+      (confirm Read vs Pen mode isolation and One UI Air Command behavior).
+    - Hold-to-Snap shapes, Partial Eraser, Extended Virtual Margin (`25%`/`40%`), and
+      Unified PDF Export.
+    - Page Organizer (`PAGES` mode), non-destructive working revision save (`Ctrl+S`),
+      Safe Save As (`Ctrl+Shift+S`), AcroForm filling, and Adobe Acrobat / Foxit verification.
+    - Multi-provider AI routing (EVREN + BYOK/Ollama LAN), Ask PDF `[S#]` citation jumps,
+      in-app **Flag output** dialog (`AiContentReportDialog`), and `.tomevo-backup` / BYOS
+      SAF or HTTPS WebDAV round-trip.
+    - Interop verification in Anki Desktop (`.apkg`), Zotero (`.bib`), and Obsidian (`.md`).
 
 Report device/model, OS/One UI, window size, input devices, APK version, steps and
 screenshots for any failure. Do not paste API keys or private document content.

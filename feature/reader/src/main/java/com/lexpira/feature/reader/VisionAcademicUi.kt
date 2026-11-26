@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +58,7 @@ import com.lexpira.core.ai.domain.research.SocraticReadingMode
 import com.lexpira.core.ai.domain.research.VisionAcademicResult
 import com.lexpira.core.ai.domain.research.VisionAcademicTask
 import com.lexpira.core.common.preferences.AppLanguage
+import com.lexpira.core.designsystem.AiContentReportTarget
 import com.lexpira.core.designsystem.LocalAppStrings
 
 /**
@@ -75,6 +77,7 @@ internal fun VisionAcademicHost(
     onSaveAsResearchNote: (VisionAcademicResult, Int) -> Unit,
     onSendToMatrix: (VisionAcademicResult, Int) -> Unit,
     onCreateFormulaCard: (VisionAcademicResult, Int) -> Unit,
+    onFlagOutput: ((AiContentReportTarget) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val tr = strings.language == AppLanguage.TURKISH
@@ -277,6 +280,23 @@ internal fun VisionAcademicHost(
                             Spacer(Modifier.width(6.dp))
                             Text(if (tr) "Formül Kartı Oluştur" else "Formula Card")
                         }
+                        if (onFlagOutput != null) {
+                            TextButton(
+                                onClick = {
+                                    onFlagOutput(
+                                        AiContentReportTarget(
+                                            surface = "VisionAcademic:${res.task.name}",
+                                            providerId = res.providerId,
+                                            modelId = res.modelId,
+                                        ),
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.aiReport.flagButtonLabel)
+                            }
+                        }
                     }
                 }
             }
@@ -299,6 +319,7 @@ internal fun SocraticReadingSheet(
     onCancelStream: () -> Unit,
     onSaveAsResearchNote: (title: String, body: String, provenance: String) -> Unit,
     onDismiss: () -> Unit,
+    onFlagOutput: ((AiContentReportTarget) -> Unit)? = null,
 ) {
     if (!state.visible) return
     val strings = LocalAppStrings.current
@@ -419,18 +440,40 @@ internal fun SocraticReadingSheet(
                     }
                     if (!state.isStreaming) {
                         Spacer(Modifier.height(4.dp))
-                        Button(
-                            onClick = {
-                                onSaveAsResearchNote(
-                                    if (tr) "Sokratik Not · ${state.mode.name}" else "Socratic Note · ${state.mode.name}",
-                                    state.streamedText,
-                                    state.providerLabel ?: "ai",
-                                )
-                            },
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (tr) "AI Araştırma Notu Olarak Kaydet" else "Save as AI Research Note")
+                            Button(
+                                onClick = {
+                                    onSaveAsResearchNote(
+                                        if (tr) "Sokratik Not · ${state.mode.name}" else "Socratic Note · ${state.mode.name}",
+                                        state.streamedText,
+                                        state.providerLabel ?: "ai",
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (tr) "AI Araştırma Notu Olarak Kaydet" else "Save as AI Research Note")
+                            }
+                            if (onFlagOutput != null) {
+                                TextButton(
+                                    onClick = {
+                                        onFlagOutput(
+                                            AiContentReportTarget(
+                                                surface = "SocraticReading:${state.mode.name}",
+                                                providerId = state.providerLabel ?: "unknown",
+                                                modelId = state.providerLabel ?: "unknown",
+                                            ),
+                                        )
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.aiReport.flagButtonLabel)
+                                }
+                            }
                         }
                     }
                 }

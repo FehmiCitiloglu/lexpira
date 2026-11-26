@@ -65,6 +65,14 @@ interface UserPreferenceSource {
 
     suspend fun setPdfViewOcrEnabled(enabled: Boolean) {}
 
+    suspend fun setSyncDeviceId(deviceId: String) {}
+
+    suspend fun setByosSyncEnabled(enabled: Boolean) {}
+
+    suspend fun setByosPeriodicIntervalHours(hours: Int) {}
+
+    suspend fun setByosWifiOnly(wifiOnly: Boolean) {}
+
     suspend fun setTranslationTargetLanguage(languageCode: String?) {
         val clean = languageCode?.trim()?.takeIf { it.isNotEmpty() }
         updateAi { it.copy(translationTargetLanguage = clean) }

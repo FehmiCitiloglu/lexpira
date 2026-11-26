@@ -39,6 +39,9 @@ interface SchedulerPresetDao {
 
     @Query("DELETE FROM scheduler_presets WHERE presetId = :presetId AND isDefault = 0")
     suspend fun deleteNonDefault(presetId: String)
+
+    @Query("DELETE FROM scheduler_presets")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -63,6 +66,9 @@ interface LearningDeckDao {
 
     @Query("DELETE FROM learning_decks WHERE deckId = :deckId AND isDefault = 0")
     suspend fun deleteNonDefault(deckId: String)
+
+    @Query("DELETE FROM learning_decks")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -265,6 +271,15 @@ interface StudySessionDao {
     @Query("SELECT * FROM study_sessions ORDER BY startedAt DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<StudySessionEntity>
 
+    @Query("SELECT * FROM study_sessions ORDER BY startedAt ASC")
+    suspend fun all(): List<StudySessionEntity>
+
+    @Upsert
+    suspend fun upsertAll(sessions: List<StudySessionEntity>)
+
+    @Query("DELETE FROM study_sessions")
+    suspend fun deleteAll()
+
     @Upsert
     suspend fun upsert(session: StudySessionEntity)
 }
@@ -273,6 +288,15 @@ interface StudySessionDao {
 interface PracticeAttemptDao {
     @Query("SELECT * FROM practice_attempts ORDER BY attemptedAt DESC")
     fun observeAll(): Flow<List<PracticeAttemptEntity>>
+
+    @Query("SELECT * FROM practice_attempts ORDER BY attemptedAt ASC")
+    suspend fun all(): List<PracticeAttemptEntity>
+
+    @Upsert
+    suspend fun upsertAll(attempts: List<PracticeAttemptEntity>)
+
+    @Query("DELETE FROM practice_attempts")
+    suspend fun deleteAll()
 
     @Query("SELECT * FROM practice_attempts ORDER BY attemptedAt DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<PracticeAttemptEntity>
@@ -338,6 +362,9 @@ interface LearningNoteTagDao {
 
     @Query("DELETE FROM learning_note_tags WHERE noteId = :noteId")
     suspend fun clearForNote(noteId: String)
+
+    @Query("DELETE FROM learning_note_tags")
+    suspend fun deleteAll()
 }
 
 @Dao

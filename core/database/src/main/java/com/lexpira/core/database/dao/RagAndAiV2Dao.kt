@@ -244,6 +244,18 @@ interface ResearchRagDao {
     @Query("SELECT * FROM research_concepts ORDER BY updatedAt DESC")
     suspend fun allConcepts(): List<ResearchConceptEntity>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConcept(concept: ResearchConceptEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConcepts(concepts: List<ResearchConceptEntity>)
+
+    @Query("SELECT * FROM concept_occurrences ORDER BY createdAt ASC")
+    suspend fun allOccurrences(): List<ConceptOccurrenceEntity>
+
+    @Query("DELETE FROM research_concepts")
+    suspend fun deleteAllConcepts()
+
     @Query("DELETE FROM research_concepts WHERE conceptId = :conceptId")
     suspend fun deleteConcept(conceptId: String)
 
@@ -310,6 +322,24 @@ interface AiV2MetricsDao {
 
     @Query("SELECT AVG(requestDurationMs) FROM ai_usage_metrics WHERE providerConnectionId = :providerConnectionId AND errorType IS NULL AND cancelled = 0")
     suspend fun averageLatencyForProvider(providerConnectionId: String): Double?
+
+    @Query("SELECT * FROM ai_provider_connections WHERE connectionId = :connectionId LIMIT 1")
+    suspend fun connectionById(connectionId: String): AiProviderConnectionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConnections(connections: List<AiProviderConnectionEntity>)
+
+    @Query("DELETE FROM ai_provider_connections")
+    suspend fun deleteAllConnections()
+
+    @Query("SELECT * FROM ai_task_routes WHERE taskType = :taskType LIMIT 1")
+    suspend fun taskRouteByType(taskType: String): AiTaskRouteEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTaskRoutes(routes: List<AiTaskRouteEntity>)
+
+    @Query("DELETE FROM ai_task_routes")
+    suspend fun deleteAllTaskRoutes()
 
     @Query("DELETE FROM ai_usage_metrics")
     suspend fun clearAllMetrics()

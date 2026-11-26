@@ -54,7 +54,10 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":core:document"))
     implementation(project(":core:database"))
+    implementation(project(":core:annotation"))
+    implementation(project(":core:learning"))
     implementation(project(":core:input"))
     implementation(project(":core:pdf"))
     implementation(libs.datastore.preferences)
+    implementation(libs.work.runtime.ktx)
 }

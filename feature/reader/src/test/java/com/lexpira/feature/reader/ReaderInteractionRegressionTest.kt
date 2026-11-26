@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -921,5 +922,95 @@ class ReaderInteractionRegressionTest {
             "Touch click must not lock isPointerInHoverCard=true because touch emits no Exit event",
             cardHoverChangedToTrue,
         )
+    }
+
+    @Test
+    fun `PageOrganizerScreen tile click invokes onOpenPageInReader and returns from PAGES mode with target page`() {
+        var workspaceMode by mutableStateOf(com.lexpira.core.input.WorkspaceDocumentMode.PAGES)
+        var pendingJump by mutableStateOf<PendingPageJump?>(null)
+        var reopenedWithPage by mutableStateOf<Int?>(null)
+        var androidViewRebindCount = 0
+
+        val pageItems = (0 until 6).map { idx ->
+            OrganizerPageItem(
+                stablePageId = "page-$idx",
+                pageIndex = idx,
+                rotationDegrees = 0,
+                widthPoints = 612f,
+                heightPoints = 792f,
+            )
+        }
+        val editState = PdfEditUiState(
+            workspaceMode = com.lexpira.core.input.WorkspaceDocumentMode.PAGES,
+            pageItems = pageItems,
+        )
+
+        val boundViews = mutableSetOf<PdfReaderView>()
+
+        compose.setContent {
+            com.lexpira.core.designsystem.LexpiraTheme(
+                appLanguage = com.lexpira.core.common.preferences.AppLanguage.ENGLISH,
+            ) {
+                if (workspaceMode == com.lexpira.core.input.WorkspaceDocumentMode.PAGES) {
+                    PageOrganizerScreen(
+                        uiState = editState,
+                        loadThumbnail = { null },
+                        onToggleSelect = {},
+                        onSelectAll = {},
+                        onClearSelection = {},
+                        onMovePage = { _, _ -> },
+                        onRotateLeft = {},
+                        onRotateRight = {},
+                        onDuplicatePage = {},
+                        onRequestDelete = {},
+                        onConfirmDelete = {},
+                        onCancelDelete = {},
+                        onAddBlankPage = {},
+                        onAddImagePage = {},
+                        onImportPdfPages = {},
+                        onOpenMergeSplit = {},
+                        onUndo = {},
+                        onRedo = {},
+                        onSaveRevision = {},
+                        onSaveAsCopy = {},
+                        onDiscard = {},
+                        onOpenPageInReader = { pageIdx ->
+                            pendingJump = PendingPageJump(pageIndex = pageIdx)
+                            workspaceMode = com.lexpira.core.input.WorkspaceDocumentMode.READ
+                        },
+                    )
+                } else {
+                    // Simulates ReaderScreen recreating PdfReaderView when leaving PAGES mode
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx -> PdfReaderView(ctx) },
+                        update = { view ->
+                            if (view !in boundViews) {
+                                boundViews += view
+                                androidViewRebindCount++
+                                val jump = pendingJump
+                                pendingJump = null
+                                if (jump != null) {
+                                    reopenedWithPage = jump.pageIndex
+                                }
+                            }
+                        },
+                        onRelease = { view ->
+                            boundViews -= view
+                        },
+                    )
+                }
+            }
+        }
+
+        // Scroll the LazyVerticalGrid to page 4 (index 3) and click its thumbnail tile
+        compose.onNode(androidx.compose.ui.test.hasScrollAction()).performScrollToIndex(3)
+        compose.onNode(
+            androidx.compose.ui.test.hasText("4") and androidx.compose.ui.test.hasClickAction(),
+        ).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+
+        assertEquals(com.lexpira.core.input.WorkspaceDocumentMode.READ, workspaceMode)
+        assertEquals(1, androidViewRebindCount)
+        assertEquals(3, reopenedWithPage)
     }
 }

@@ -42,6 +42,9 @@ interface DocumentMetadataDao {
 
     @Query("DELETE FROM document_metadata WHERE documentId = :documentId")
     suspend fun delete(documentId: String)
+
+    @Query("DELETE FROM document_metadata")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -64,6 +67,15 @@ interface LibraryShelfDao {
 
     @Query("SELECT * FROM shelf_documents")
     fun observeAllMemberships(): Flow<List<ShelfDocumentEntity>>
+
+    @Query("SELECT * FROM shelf_documents")
+    suspend fun listAllMemberships(): List<ShelfDocumentEntity>
+
+    @Query("DELETE FROM library_shelves")
+    suspend fun deleteAllShelves()
+
+    @Query("DELETE FROM shelf_documents")
+    suspend fun deleteAllMemberships()
 
     @Query("SELECT documentId FROM shelf_documents WHERE shelfId = :shelfId")
     fun observeDocumentIdsInShelf(shelfId: String): Flow<List<String>>

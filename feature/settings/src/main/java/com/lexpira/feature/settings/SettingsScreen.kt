@@ -61,6 +61,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenStylusDiagnostics: () -> Unit,
     onOpenAiSettings: () -> Unit,
+    onOpenBackupAndSync: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
@@ -281,6 +282,25 @@ fun SettingsScreen(
                     checked = prefs.copyImportedDocuments,
                     onCheckedChange = viewModel::setCopyImportedDocuments,
                 )
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            SectionTitle(strings.settings.backupSyncSection)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenBackupAndSync)
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.settings.backupSyncRowTitle, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        strings.settings.backupSyncRowSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(strings.common.open, style = MaterialTheme.typography.labelLarge)
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))

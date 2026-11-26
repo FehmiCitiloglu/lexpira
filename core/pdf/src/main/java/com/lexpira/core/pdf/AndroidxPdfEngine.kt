@@ -52,7 +52,10 @@ import kotlin.math.hypot
 @Singleton
 class AndroidxPdfEngine @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val caches: RevisionScopedPdfCaches,
 ) : DocumentEngine {
+
+    constructor(context: Context) : this(context, RevisionScopedPdfCaches())
 
     override val engineId: String = "androidx-pdf-1.0.0-beta01"
 
@@ -69,9 +72,25 @@ class AndroidxPdfEngine @Inject constructor(
 
     override suspend fun open(request: OpenDocumentRequest): AppResult<DocumentSession> {
         val uri = request.source.toUri()
+        val sessionRevisionKey = when (val src = request.source) {
+            is DocumentSource.LocalCopy -> {
+                val f = File(src.absolutePath)
+                "${f.length()}_${f.lastModified()}"
+            }
+            is DocumentSource.ReferencedUri -> src.uri.hashCode().toString(16)
+        }
+        val cacheDocKey = uri.toString()
+        caches.onRevisionChanged(cacheDocKey, sessionRevisionKey)
         return try {
             val pdfDocument = loader.open(uri, request.password)
-            AppResult.Ok(AndroidxPdfSession(pdfDocument))
+            AppResult.Ok(
+                AndroidxPdfSession(
+                    pdfDocument = pdfDocument,
+                    caches = caches,
+                    cacheDocumentKey = cacheDocKey,
+                    cacheRevisionKey = sessionRevisionKey,
+                ),
+            )
         } catch (e: PdfPasswordException) {
             AppResult.Err(AppError.DocumentProtected("Document is password protected"))
         } catch (e: IOException) {
@@ -104,12 +123,20 @@ internal class PdfLoaderHolder(context: Context) {
  */
 class AndroidxPdfSession internal constructor(
     private val pdfDocument: PdfDocument,
+    private val caches: RevisionScopedPdfCaches = RevisionScopedPdfCaches(),
+    private val cacheDocumentKey: String = "session_${System.identityHashCode(pdfDocument)}",
+    private val cacheRevisionKey: String = "v0",
 ) : DocumentSession {
 
     override val pageCount: Int get() = pdfDocument.pageCount
 
     private val navigationController = MutablePageNavigationController(pageCountProvider = { pageCount })
-    private val textProvider = AndroidxTextSelectionProvider(pdfDocument)
+    private val textProvider = AndroidxTextSelectionProvider(
+        pdfDocument = pdfDocument,
+        caches = caches,
+        cacheDocumentKey = cacheDocumentKey,
+        cacheRevisionKey = cacheRevisionKey,
+    )
 
     @Volatile
     private var closedFlag = false
@@ -159,6 +186,9 @@ class AndroidxPdfSession internal constructor(
 
     override suspend fun pageTextBlocks(pageIndex: Int): AppResult<List<PageTextBlock>> {
         if (closedFlag || pageIndex !in 0 until pageCount) return AppResult.Ok(emptyList())
+        caches.getPageTextBlocks(cacheDocumentKey, cacheRevisionKey, pageIndex)?.let { cached ->
+            return AppResult.Ok(cached)
+        }
         return try {
             val content = pdfDocument.getPageContent(pageIndex) ?: return AppResult.Ok(emptyList())
             val blocks = content.textContents.mapNotNull { item ->
@@ -166,6 +196,7 @@ class AndroidxPdfSession internal constructor(
                 if (item.text.isEmpty() && bounds.isEmpty()) null
                 else PageTextBlock(text = item.text, bounds = bounds)
             }
+            caches.putPageTextBlocks(cacheDocumentKey, cacheRevisionKey, pageIndex, blocks)
             AppResult.Ok(blocks)
         } catch (e: CancellationException) {
             throw e
@@ -248,6 +279,7 @@ class AndroidxPdfSession internal constructor(
     override fun close() {
         if (!closedFlag) {
             closedFlag = true
+            caches.evictDocument(cacheDocumentKey)
             runCatching { pdfDocument.close() }
         }
     }
@@ -262,34 +294,47 @@ class AndroidxPdfSession internal constructor(
  */
 internal class AndroidxTextSelectionProvider(
     private val pdfDocument: PdfDocument,
+    private val caches: RevisionScopedPdfCaches = RevisionScopedPdfCaches(),
+    private val cacheDocumentKey: String = "session_${System.identityHashCode(pdfDocument)}",
+    private val cacheRevisionKey: String = "v0",
 ) : TextSelectionProvider {
 
-    override suspend fun pageText(pageIndex: Int): AppResult<String> = try {
-        val content = pdfDocument.getPageContent(pageIndex)
-            ?: return AppResult.Err(AppError.NotFound("No content for page $pageIndex"))
-        AppResult.Ok(
-            PdfTextCleaner.joinSegments(
+    override suspend fun pageText(pageIndex: Int): AppResult<String> {
+        caches.getPageText(cacheDocumentKey, cacheRevisionKey, pageIndex)?.let { cached ->
+            return AppResult.Ok(cached)
+        }
+        return try {
+            val content = pdfDocument.getPageContent(pageIndex)
+                ?: return AppResult.Err(AppError.NotFound("No content for page $pageIndex"))
+            val joined = PdfTextCleaner.joinSegments(
                 segments = content.textContents.map { it.text },
                 preserveParagraphBreaks = true,
-            ),
-        )
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        AppResult.Err(AppError.Unknown("Text extraction failed: ${e.message}", e))
+            )
+            caches.putPageText(cacheDocumentKey, cacheRevisionKey, pageIndex, joined)
+            AppResult.Ok(joined)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppResult.Err(AppError.Unknown("Text extraction failed: ${e.message}", e))
+        }
     }
 
-    override suspend fun wordAt(pageIndex: Int, pageX: Float, pageY: Float): AppResult<WordHit?> = try {
-        val wordHit = resolveWordWithLocalTolerance(pageX, pageY) { probeX, probeY ->
-            val point = PointF(probeX, probeY)
-            val selection: PageSelection? = pdfDocument.getSelectionBounds(pageIndex, point, point)
-            selection?.toWordHit(pageIndex)
+    override suspend fun wordAt(pageIndex: Int, pageX: Float, pageY: Float): AppResult<WordHit?> {
+        val (found, cachedHit) = caches.getHoverWord(cacheDocumentKey, cacheRevisionKey, pageIndex, pageX, pageY)
+        if (found) return AppResult.Ok(cachedHit)
+        return try {
+            val wordHit = resolveWordWithLocalTolerance(pageX, pageY) { probeX, probeY ->
+                val point = PointF(probeX, probeY)
+                val selection: PageSelection? = pdfDocument.getSelectionBounds(pageIndex, point, point)
+                selection?.toWordHit(pageIndex)
+            }
+            caches.putHoverWord(cacheDocumentKey, cacheRevisionKey, pageIndex, pageX, pageY, wordHit)
+            AppResult.Ok(wordHit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppResult.Err(AppError.Unknown("Word hit-test failed: ${e.message}", e))
         }
-        AppResult.Ok(wordHit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        AppResult.Err(AppError.Unknown("Word hit-test failed: ${e.message}", e))
     }
 
     override suspend fun sentenceContaining(pageIndex: Int, charIndex: Int): AppResult<String?> {

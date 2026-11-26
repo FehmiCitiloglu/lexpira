@@ -2,4 +2,10 @@
     <string name="app_name">Tomevo</string>
     <string name="spen_air_next_page">Next page</string>
     <string name="spen_air_previous_page">Previous page</string>
+    <string name="spen_air_scroll_down">Scroll down</string>
+    <string name="spen_air_scroll_up">Scroll up</string>
+    <string name="spen_air_swipe_next_page">Swipe to next page</string>
+    <string name="spen_air_swipe_previous_page">Swipe to previous page</string>
+    <string name="spen_air_zoom_in">Zoom in</string>
+    <string name="spen_air_zoom_out">Zoom out</string>
 </resources>

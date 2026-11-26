@@ -167,6 +167,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.lexpira.core.common.text.PdfTextCleaner
 import com.lexpira.core.common.i18n.ReaderStrings
 import com.lexpira.core.common.i18n.SupportedLanguages
+import com.lexpira.core.designsystem.AiContentReportDialog
+import com.lexpira.core.designsystem.AiContentReportTarget
 import com.lexpira.core.designsystem.LanguageSelectorDialog
 import com.lexpira.core.designsystem.LanguageSelectorPill
 import com.lexpira.core.designsystem.LocalAppStrings
@@ -230,6 +232,14 @@ import com.lexpira.feature.dictionary.selectionDictionaryRequest
 import com.lexpira.feature.research.QuickFsrsCardSeed
 import com.lexpira.feature.research.QuickFsrsCardSheet
 import kotlinx.coroutines.launch
+
+internal data class PendingPageJump(
+    val pageIndex: Int,
+    val offsetFraction: Float = 0f,
+    val passageX: Float? = null,
+    val passageY: Float? = null,
+    val reason: NavJumpReason = NavJumpReason.EXPLICIT_JUMP,
+)
 
 /**
  * Reader screen: minimal top toolbar over a large PDF viewport, with appearance
@@ -354,6 +364,8 @@ fun ReaderScreen(
     var showExtendedMarginDialog by remember { mutableStateOf(false) }
     var showUnifiedExportDialog by remember { mutableStateOf(false) }
     var pendingUnifiedExportOptions by remember { mutableStateOf<UnifiedExportOptions?>(null) }
+    var pendingAiReportTarget by remember { mutableStateOf<AiContentReportTarget?>(null) }
+    var pendingSaveAsShortcut by remember { mutableStateOf(false) }
     var dexContextMenuPos by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     val extendedMarginPref = userPrefs.extendedMarginFor(documentId)
     val spenAirBridge = remember { SpenAirActionBridge() }
@@ -387,6 +399,12 @@ fun ReaderScreen(
 
     var readerView by remember { mutableStateOf<PdfReaderView?>(null) }
     var sessionRef by remember { mutableStateOf<AndroidxPdfSession?>(null) }
+    var pendingPageJump by remember(documentId) { mutableStateOf<PendingPageJump?>(null) }
+    var lastHandledSyncScrollToken by remember(documentId) { mutableStateOf<Long?>(null) }
+    var lastHandledSourceTarget by remember(documentId) {
+        mutableStateOf<com.lexpira.core.dictionary.repository.VocabularySourceTarget?>(null)
+    }
+    var lastHandledExternalNavigateToken by remember(documentId) { mutableStateOf<Long?>(null) }
     var hoverPopup by remember { mutableStateOf<HoverWordResult.Candidate?>(null) }
     var showAppearance by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
@@ -450,17 +468,6 @@ fun ReaderScreen(
         annotationViewModel.clearMessage()
     }
 
-    // Optional Samsung S Pen Air Actions lifecycle hook (no-op on unsupported devices).
-    DisposableEffect(userPrefs.sPenAirActionsEnabled) {
-        spenAirBridge.start(context, enabled = userPrefs.sPenAirActionsEnabled) { airAction ->
-            when (airAction) {
-                SpenAirActionBridge.AirAction.NEXT_PAGE -> viewModel.nextPage()
-                SpenAirActionBridge.AirAction.PREVIOUS_PAGE -> viewModel.previousPage()
-            }
-        }
-        onDispose { spenAirBridge.stop() }
-    }
-
     // Persist reading sessions when app moves to background and open a fresh session on resume.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -502,8 +509,10 @@ fun ReaderScreen(
     val syncScrollHelper = remember { SyncScrollCoordinator() }
     LaunchedEffect(externalSyncScrollFraction, readerView, state) {
         val incoming = externalSyncScrollFraction ?: return@LaunchedEffect
+        if (incoming.first == lastHandledSyncScrollToken) return@LaunchedEffect
         val ready = state as? ReaderViewModel.UiState.Ready ?: return@LaunchedEffect
-        val view = readerView ?: return@LaunchedEffect
+        val view = readerView?.takeIf { it.isBound } ?: return@LaunchedEffect
+        lastHandledSyncScrollToken = incoming.first
         val (targetPage, targetOffset) = syncScrollHelper.fromDocumentFraction(incoming.second, ready.pageCount)
         suppressHistoryForNextJump = true
         val heightPts = viewModel.pageHeightPoints(targetPage)
@@ -593,31 +602,6 @@ fun ReaderScreen(
         map
     }
 
-    fun jumpToPageWithHistory(
-        targetPage: Int,
-        offsetFraction: Float = 0f,
-        reason: NavJumpReason = NavJumpReason.EXPLICIT_JUMP,
-    ) {
-        val view = readerView ?: return
-        val fromPage = currentPageIndex
-        if (fromPage != targetPage) {
-            viewModel.recordNavigationJump(fromPage, currentOffsetFraction, targetPage, reason, explicitJump = true)
-        }
-        suppressHistoryForNextJump = true
-        if (offsetFraction > 0.005f) {
-            scope.launch {
-                val h = runCatching { sessionRef?.pageSizePoints(targetPage)?.heightPoints }.getOrNull() ?: 0f
-                if (h > 0f) {
-                    view.scrollToPassage(targetPage, 0f, h * offsetFraction)
-                } else {
-                    view.scrollToPage(targetPage)
-                }
-            }
-        } else {
-            view.scrollToPage(targetPage)
-        }
-    }
-
     fun applySmartCropOrColumnSnap(requestedMode: ColumnSnapMode) {
         val view = readerView ?: return
         val page = currentPageIndex
@@ -666,30 +650,6 @@ fun ReaderScreen(
         }
     }
 
-    fun navigateToSearchHit(hit: SearchHit) {
-        val view = readerView ?: return
-        if (currentPageIndex != hit.pageIndex) {
-            viewModel.recordNavigationJump(
-                fromPage = currentPageIndex,
-                fromOffset = currentOffsetFraction,
-                toPage = hit.pageIndex,
-                reason = NavJumpReason.SEARCH,
-                explicitJump = true,
-            )
-        }
-        suppressHistoryForNextJump = true
-        val firstRect = hit.bounds.firstOrNull()
-        if (firstRect != null) {
-            view.scrollToPassage(
-                hit.pageIndex,
-                firstRect.left,
-                (firstRect.top - 48f).coerceAtLeast(0f),
-            )
-        } else {
-            view.scrollToPage(hit.pageIndex)
-        }
-    }
-
     val pipeline = remember {
         HoverWordPipeline(
             scope = scope,
@@ -718,6 +678,42 @@ fun ReaderScreen(
         hoverHoldUntilMs = 0L
         isHoverPickerOpen = false
     }
+    fun dispatchAirAction(airAction: SpenAirActionBridge.AirAction) {
+        val scrollStepPx = ((readerView?.height ?: paneSize.height).coerceAtLeast(320) * 0.35f).roundToInt()
+        when (airAction) {
+            SpenAirActionBridge.AirAction.NEXT_PAGE -> {
+                if (hoverPopup != null) clearHoverState()
+                viewModel.nextPage()
+            }
+            SpenAirActionBridge.AirAction.PREVIOUS_PAGE -> {
+                if (hoverPopup != null) clearHoverState()
+                viewModel.previousPage()
+            }
+            SpenAirActionBridge.AirAction.SCROLL_DOWN -> {
+                if (hoverPopup != null) clearHoverState()
+                readerView?.smoothScrollVerticallyBy(scrollStepPx, durationMs = 340L)
+            }
+            SpenAirActionBridge.AirAction.SCROLL_UP -> {
+                if (hoverPopup != null) clearHoverState()
+                readerView?.smoothScrollVerticallyBy(-scrollStepPx, durationMs = 340L)
+            }
+            SpenAirActionBridge.AirAction.ZOOM_IN -> readerView?.let {
+                it.setZoom((it.zoom * 1.2f).coerceAtMost(it.maxZoom))
+                liveZoomPercent = it.displayZoomPercent()
+            }
+            SpenAirActionBridge.AirAction.ZOOM_OUT -> readerView?.let {
+                it.setZoom((it.zoom / 1.2f).coerceAtLeast(it.minZoom))
+                liveZoomPercent = it.displayZoomPercent()
+            }
+        }
+    }
+    // Optional Samsung S Pen Air Actions lifecycle hook (no-op on unsupported devices).
+    DisposableEffect(userPrefs.sPenAirActionsEnabled) {
+        spenAirBridge.start(context, enabled = userPrefs.sPenAirActionsEnabled) { airAction ->
+            dispatchAirAction(airAction)
+        }
+        onDispose { spenAirBridge.stop() }
+    }
     fun setReaderMode(mode: ReaderMode) {
         viewModel.setReaderMode(mode)
         if (mode == ReaderMode.READ) {
@@ -729,8 +725,121 @@ fun ReaderScreen(
             annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
         }
     }
+    fun selectWorkspaceMode(target: WorkspaceDocumentMode) {
+        pdfEditViewModel.setWorkspaceMode(target)
+        when (target) {
+            WorkspaceDocumentMode.READ -> {
+                if (readerMode == ReaderMode.STUDY) setReaderMode(ReaderMode.READ)
+                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
+            }
+            WorkspaceDocumentMode.ANNOTATE -> {
+                if (readerMode != ReaderMode.STUDY) setReaderMode(ReaderMode.STUDY)
+                showPenDock = true
+                if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
+                    annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
+                }
+            }
+            WorkspaceDocumentMode.EDIT,
+            WorkspaceDocumentMode.PAGES,
+            -> {
+                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
+                inkOverlay?.cancelActiveWork()
+            }
+        }
+    }
+    fun executePageJump(
+        view: PdfReaderView,
+        session: AndroidxPdfSession?,
+        jump: PendingPageJump,
+    ) {
+        currentPageNumber = jump.pageIndex + 1
+        if (jump.passageX != null && jump.passageY != null) {
+            view.scrollToPassage(jump.pageIndex, jump.passageX, jump.passageY)
+        } else if (jump.offsetFraction > 0.005f) {
+            view.scrollToPage(jump.pageIndex)
+            scope.launch {
+                val h = runCatching { session?.pageSizePoints(jump.pageIndex)?.heightPoints }.getOrNull() ?: 0f
+                if (h > 0f && view.isBound) {
+                    view.scrollToPassage(jump.pageIndex, 0f, h * jump.offsetFraction)
+                }
+            }
+        } else {
+            view.scrollToPage(jump.pageIndex)
+        }
+    }
+    fun dispatchPageJump(jump: PendingPageJump) {
+        val ready = state as? ReaderViewModel.UiState.Ready
+        val clampedPage = if (ready != null && ready.pageCount > 0) {
+            jump.pageIndex.coerceIn(0, ready.pageCount - 1)
+        } else {
+            jump.pageIndex.coerceAtLeast(0)
+        }
+        val clampedJump = jump.copy(pageIndex = clampedPage)
+        suppressHistoryForNextJump = true
+        if (pdfEditState.workspaceMode == WorkspaceDocumentMode.PAGES) {
+            pendingPageJump = clampedJump
+            selectWorkspaceMode(WorkspaceDocumentMode.READ)
+            return
+        }
+        val view = readerView
+        if (view == null || !view.isBound) {
+            pendingPageJump = clampedJump
+            return
+        }
+        executePageJump(view, sessionRef, clampedJump)
+    }
+    fun jumpToPageWithHistory(
+        targetPage: Int,
+        offsetFraction: Float = 0f,
+        reason: NavJumpReason = NavJumpReason.EXPLICIT_JUMP,
+    ) {
+        val ready = state as? ReaderViewModel.UiState.Ready
+        val clampedPage = if (ready != null && ready.pageCount > 0) {
+            targetPage.coerceIn(0, ready.pageCount - 1)
+        } else {
+            targetPage.coerceAtLeast(0)
+        }
+        val fromPage = currentPageIndex
+        if (fromPage != clampedPage) {
+            viewModel.recordNavigationJump(fromPage, currentOffsetFraction, clampedPage, reason, explicitJump = true)
+        }
+        dispatchPageJump(PendingPageJump(pageIndex = clampedPage, offsetFraction = offsetFraction, reason = reason))
+    }
+    fun navigateToSearchHit(hit: SearchHit) {
+        if (currentPageIndex != hit.pageIndex) {
+            viewModel.recordNavigationJump(
+                fromPage = currentPageIndex,
+                fromOffset = currentOffsetFraction,
+                toPage = hit.pageIndex,
+                reason = NavJumpReason.SEARCH,
+                explicitJump = true,
+            )
+        }
+        val firstRect = hit.bounds.firstOrNull()
+        dispatchPageJump(
+            PendingPageJump(
+                pageIndex = hit.pageIndex,
+                passageX = firstRect?.left,
+                passageY = firstRect?.let { (it.top - 48f).coerceAtLeast(0f) },
+                reason = NavJumpReason.SEARCH,
+            ),
+        )
+    }
     fun command(command: ReaderCommand) {
         when (command) {
+            ReaderCommand.OPEN_DOCUMENT -> {
+                onBack()
+            }
+            ReaderCommand.SAVE_WORKING -> {
+                if (pdfEditState.hasUnsavedChanges && !pdfEditState.isBusy) {
+                    pdfEditViewModel.saveWorkingRevision()
+                }
+            }
+            ReaderCommand.SAVE_AS -> {
+                if (!pdfEditState.isBusy) {
+                    pendingSaveAsShortcut = true
+                }
+            }
             ReaderCommand.SEARCH -> {
                 isImmersive = false
                 showSearch = true
@@ -757,15 +866,25 @@ fun ReaderScreen(
             ReaderCommand.NAVIGATE_BACK -> {
                 val target = viewModel.navigateBack(currentPageIndex, currentOffsetFraction)
                 if (target != null) {
-                    suppressHistoryForNextJump = true
-                    readerView?.scrollToPage(target.pageIndex)
+                    dispatchPageJump(
+                        PendingPageJump(
+                            pageIndex = target.pageIndex,
+                            offsetFraction = target.offsetFraction,
+                            reason = NavJumpReason.EXPLICIT_JUMP,
+                        ),
+                    )
                 }
             }
             ReaderCommand.NAVIGATE_FORWARD -> {
                 val target = viewModel.navigateForward(currentPageIndex, currentOffsetFraction)
                 if (target != null) {
-                    suppressHistoryForNextJump = true
-                    readerView?.scrollToPage(target.pageIndex)
+                    dispatchPageJump(
+                        PendingPageJump(
+                            pageIndex = target.pageIndex,
+                            offsetFraction = target.offsetFraction,
+                            reason = NavJumpReason.EXPLICIT_JUMP,
+                        ),
+                    )
                 }
             }
             ReaderCommand.NEXT_PAGE -> {
@@ -855,10 +974,13 @@ fun ReaderScreen(
     }
     LaunchedEffect(sourceTarget, readerView) {
         val target = sourceTarget ?: return@LaunchedEffect
-        readerView?.post {
+        if (target == lastHandledSourceTarget) return@LaunchedEffect
+        val view = readerView?.takeIf { it.isBound } ?: return@LaunchedEffect
+        lastHandledSourceTarget = target
+        view.post {
             val quad = target.quad
-            if (quad != null) readerView?.scrollToPassage(target.page, quad.left, quad.top)
-            else readerView?.scrollToPage(target.page)
+            if (quad != null) view.scrollToPassage(target.page, quad.left, quad.top)
+            else view.scrollToPage(target.page)
         }
     }
     LaunchedEffect(annotationState.mode) {
@@ -875,7 +997,9 @@ fun ReaderScreen(
     }
     LaunchedEffect(externalNavigateToPage, readerView, state) {
         val incoming = externalNavigateToPage ?: return@LaunchedEffect
+        if (incoming.first == lastHandledExternalNavigateToken) return@LaunchedEffect
         val ready = state as? ReaderViewModel.UiState.Ready ?: return@LaunchedEffect
+        lastHandledExternalNavigateToken = incoming.first
         val target = incoming.second.coerceIn(0, (ready.pageCount - 1).coerceAtLeast(0))
         if (hoverPopup != null) clearHoverState() else pipeline.cancelPendingLookup()
         jumpToPageWithHistory(target, 0f, NavJumpReason.INTERNAL_LINK)
@@ -976,6 +1100,15 @@ fun ReaderScreen(
             )
         }
     }
+    LaunchedEffect(pendingSaveAsShortcut) {
+        if (!pendingSaveAsShortcut) return@LaunchedEffect
+        pendingSaveAsShortcut = false
+        val baseTitle = (state as? ReaderViewModel.UiState.Ready)?.title
+            ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            ?.take(48)
+            ?.ifBlank { "document" } ?: "document"
+        saveEditedCopyLauncher.launch("${baseTitle}_edited.pdf")
+    }
     val saveSearchablePdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf"),
     ) { uri ->
@@ -1020,34 +1153,16 @@ fun ReaderScreen(
         if (uris.isNotEmpty()) pdfEditViewModel.addMergeSourcesFromUris(uris)
     }
 
-    fun selectWorkspaceMode(target: WorkspaceDocumentMode) {
-        pdfEditViewModel.setWorkspaceMode(target)
-        when (target) {
-            WorkspaceDocumentMode.READ -> {
-                if (readerMode == ReaderMode.STUDY) command(ReaderCommand.STUDY)
-                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
-            }
-            WorkspaceDocumentMode.ANNOTATE -> {
-                if (readerMode != ReaderMode.STUDY) command(ReaderCommand.STUDY)
-                showPenDock = true
-                if (annotationState.mode == InkToolStateMachine.InkMode.READ) {
-                    annotationViewModel.setMode(InkToolStateMachine.InkMode.WRITE)
-                }
-            }
-            WorkspaceDocumentMode.EDIT,
-            WorkspaceDocumentMode.PAGES,
-            -> {
-                annotationViewModel.setMode(InkToolStateMachine.InkMode.READ)
-                inkOverlay?.cancelActiveWork()
-            }
-        }
-    }
-
     DisposableEffect(Unit) {
         onDispose {
             pipeline.dispose()
-            readerView?.let { viewModel.retainViewport(it.saveViewportState()) }
-            readerView?.unbind()
+            readerView?.let { view ->
+                if (view.isBound) {
+                    viewModel.retainViewport(view.saveViewportState())
+                    view.unbind()
+                }
+            }
+            readerView = null
         }
     }
 
@@ -1135,11 +1250,13 @@ fun ReaderScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         modifier = Modifier.fillMaxSize().onSizeChanged { paneSize = it }.onKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount != 0) {
+            val keyCode = event.nativeKeyEvent.keyCode
+            val allowRepeat = SpenAirActionBridge.isRepeatableAirGesture(keyCode)
+            if (event.type != KeyEventType.KeyDown || (!allowRepeat && event.nativeKeyEvent.repeatCount != 0)) {
                 false
             } else {
                 val airAction = spenAirBridge.handleKeyEvent(
-                    keyCode = event.nativeKeyEvent.keyCode,
+                    keyCode = keyCode,
                     action = event.nativeKeyEvent.action,
                     eventTimeMs = event.nativeKeyEvent.eventTime,
                     enabled = userPrefs.sPenAirActionsEnabled,
@@ -1148,11 +1265,16 @@ fun ReaderScreen(
                     when (airAction) {
                         SpenAirActionBridge.AirAction.NEXT_PAGE -> command(ReaderCommand.NEXT_PAGE)
                         SpenAirActionBridge.AirAction.PREVIOUS_PAGE -> command(ReaderCommand.PREVIOUS_PAGE)
+                        SpenAirActionBridge.AirAction.SCROLL_DOWN,
+                        SpenAirActionBridge.AirAction.SCROLL_UP,
+                        SpenAirActionBridge.AirAction.ZOOM_IN,
+                        SpenAirActionBridge.AirAction.ZOOM_OUT,
+                        -> dispatchAirAction(airAction)
                     }
                     true
                 } else {
                     ReaderShortcuts.resolve(
-                        event.nativeKeyEvent.keyCode,
+                        keyCode,
                         event.isCtrlPressed || event.isMetaPressed,
                         event.isShiftPressed,
                         event.isAltPressed,
@@ -1759,7 +1881,6 @@ fun ReaderScreen(
                         onSaveAsCopy = { saveEditedCopyLauncher.launch("${readyTitle.ifBlank { "document" }}_organized.pdf") },
                         onDiscard = { showDiscardEditConfirm = true },
                         onOpenPageInReader = { pageIdx ->
-                            selectWorkspaceMode(WorkspaceDocumentMode.READ)
                             jumpToPageWithHistory(pageIdx)
                         },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -2125,33 +2246,57 @@ fun ReaderScreen(
                             val ready = state as? ReaderViewModel.UiState.Ready ?: return@AndroidView
                             view.hasActiveSelection = textState.selection != null
                             view.suppressNativeSelectionMenu = true
-                            view.setLayoutMode(userPrefs.readerLayoutMode, currentPageIndex)
                             view.setLockHorizontalPan(userPrefs.lockHorizontalPan)
                             view.setExtendedMargin(extendedMarginPref)
-                            if (sessionRef == null) {
-                                // Session is created by the ViewModel; fetch it via engine binding.
-                                viewModel.sessionFor(ready)?.let { session ->
-                                    sessionRef = session
-                                    view.bind(session, session.mutableNavigation())
-                                    view.setAppearance(ready.appearance)
-                                    view.setLayoutMode(userPrefs.readerLayoutMode, ready.initialPageIndex)
-                                    val retained = viewModel.viewportState
-                                    if (retained != null) view.restoreViewportState(retained)
-                                    else {
-                                        if (ready.initialPageOffsetFraction > 0.001f && ready.initialPageHeightPoints > 0f) {
-                                            view.scrollToPassage(
-                                                ready.initialPageIndex,
-                                                0f,
-                                                ready.initialPageHeightPoints * ready.initialPageOffsetFraction,
-                                            )
-                                        } else {
-                                            view.scrollToPage(ready.initialPageIndex)
-                                        }
-                                        if (ready.initialZoom != 1f) view.setZoom(ready.initialZoom)
+                            val session = viewModel.sessionFor(ready)
+                            if (session != null && !view.isBoundTo(session)) {
+                                sessionRef = session
+                                val jump = pendingPageJump
+                                pendingPageJump = null
+                                val retained = if (jump == null) viewModel.viewportState else null
+                                viewModel.clearRetainedViewport()
+                                if (retained != null) {
+                                    // Restore viewport state before bind() so AndroidX PdfView.onDocumentSet()
+                                    // invokes maybeRestoreState() prior to startCollectingData().
+                                    view.restoreViewportState(retained)
+                                }
+                                view.bind(session, session.mutableNavigation())
+                                view.setAppearance(ready.appearance)
+                                view.setLayoutMode(
+                                    userPrefs.readerLayoutMode,
+                                    jump?.pageIndex ?: ready.initialPageIndex,
+                                )
+                                if (jump != null) {
+                                    executePageJump(view, session, jump)
+                                } else if (retained == null) {
+                                    if (ready.initialPageOffsetFraction > 0.001f && ready.initialPageHeightPoints > 0f) {
+                                        view.scrollToPassage(
+                                            ready.initialPageIndex,
+                                            0f,
+                                            ready.initialPageHeightPoints * ready.initialPageOffsetFraction,
+                                        )
+                                    } else {
+                                        view.scrollToPage(ready.initialPageIndex)
                                     }
+                                    if (ready.initialZoom != 1f) view.setZoom(ready.initialZoom)
                                 }
                             } else {
                                 view.setAppearance(ready.appearance)
+                                view.setLayoutMode(userPrefs.readerLayoutMode, currentPageIndex)
+                                val jump = pendingPageJump
+                                if (jump != null && view.isBound) {
+                                    pendingPageJump = null
+                                    executePageJump(view, sessionRef, jump)
+                                }
+                            }
+                        },
+                        onRelease = { view ->
+                            if (view.isBound) {
+                                viewModel.retainViewport(view.saveViewportState())
+                                view.unbind()
+                            }
+                            if (readerView === view) {
+                                readerView = null
                             }
                         },
                     )
@@ -2391,6 +2536,12 @@ fun ReaderScreen(
                                         overlay.submitStrokes(latestState.strokes, transforms)
                                     }
                                 }
+                            }
+                        },
+                        onRelease = { overlay ->
+                            overlay.cancelActiveWork()
+                            if (inkOverlay === overlay) {
+                                inkOverlay = null
                             }
                         },
                     )
@@ -2924,6 +3075,13 @@ fun ReaderScreen(
                                 documentTitle = current.title,
                                 pageIndex = result.sourcePageIndex,
                                 passageText = result.sourceQuote.ifBlank { result.explanation.word },
+                            )
+                        },
+                        onFlagOutput = { result ->
+                            pendingAiReportTarget = AiContentReportTarget(
+                                surface = "ExplanationCard",
+                                providerId = result.explanation.providerName.ifBlank { activeAiProviderName },
+                                modelId = result.explanation.modelId,
                             )
                         },
                         modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
@@ -4155,6 +4313,7 @@ fun ReaderScreen(
                 ),
             )
         },
+        onFlagOutput = { target -> pendingAiReportTarget = target },
     )
     SocraticReadingSheet(
         state = socraticState,
@@ -4177,7 +4336,18 @@ fun ReaderScreen(
             }
         },
         onDismiss = aiV2ViewModel::dismissSocratic,
+        onFlagOutput = { target -> pendingAiReportTarget = target },
     )
+    pendingAiReportTarget?.let { target ->
+        AiContentReportDialog(
+            target = target,
+            onDismiss = { pendingAiReportTarget = null },
+            onCompleted = { msg, _ ->
+                pendingAiReportTarget = null
+                scope.launch { snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short) }
+            },
+        )
+    }
     if (showAskPdfModal) {
         ModalBottomSheet(onDismissRequest = { showAskPdfModal = false }) {
             AskPdfPanel(
@@ -5267,6 +5437,7 @@ internal fun ExplanationCard(
     onOpenResearch: () -> Unit = {},
     onCreateStudyCard: ((ReaderViewModel.ExplanationUi.Result) -> Unit)? = null,
     onSocraticRead: ((ReaderViewModel.ExplanationUi.Result) -> Unit)? = null,
+    onFlagOutput: ((ReaderViewModel.ExplanationUi.Result) -> Unit)? = null,
     modifier: Modifier = Modifier,
     providerName: String = "EVREN",
     currentLanguageCode: String? = null,
@@ -5571,6 +5742,11 @@ internal fun ExplanationCard(
                         if (state.savedAsResearchNote) {
                             TextButton(onClick = onOpenResearch) {
                                 Text(strings.reader.researchNotebook)
+                            }
+                        }
+                        if (onFlagOutput != null) {
+                            TextButton(onClick = { onFlagOutput(state) }) {
+                                Text(strings.aiReport.flagButtonLabel)
                             }
                         }
                     }

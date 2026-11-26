@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -73,6 +74,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -84,7 +89,10 @@ import com.lexpira.core.ai.domain.research.ClaimEvidenceStatus
 import com.lexpira.core.ai.domain.research.SourceCitation
 import com.lexpira.core.ai.domain.research.SummaryOutputStyle
 import com.lexpira.core.common.preferences.AppLanguage
+import com.lexpira.core.designsystem.AiContentReportDialog
+import com.lexpira.core.designsystem.AiContentReportTarget
 import com.lexpira.core.designsystem.LocalAppStrings
+import kotlinx.coroutines.launch
 
 /**
  * Non-occluding tablet side-pane for Source-Grounded Academic Q&A ("Ask PDF"),
@@ -108,6 +116,8 @@ fun AskPdfPanel(
     val tr = strings.language == AppLanguage.TURKISH
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val panelScope = androidx.compose.runtime.rememberCoroutineScope()
+    var pendingFlagTarget by remember { mutableStateOf<AiContentReportTarget?>(null) }
 
     LaunchedEffect(documentId, currentPageIndex, initialSelection) {
         viewModel.bindContext(documentId, currentPageIndex, initialSelection)
@@ -165,11 +175,11 @@ fun AskPdfPanel(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onOpenAiSettings, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Settings, contentDescription = strings.reader.openAiSettings, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onOpenAiSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = strings.reader.openAiSettings, modifier = Modifier.size(20.dp))
                 }
-                IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = strings.common.close, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = strings.common.close, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -274,11 +284,30 @@ fun AskPdfPanel(
                         }
                     }
                     if (state.isIndexing || state.hierarchicalSummaryLoading) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                    contentDescription = if (state.isIndexing) {
+                                        if (tr) "Belge yerel olarak dizinleniyor" else "Indexing document locally"
+                                    } else {
+                                        if (tr) "Belge özeti hazırlanıyor" else "Generating document summary"
+                                    }
+                                },
+                        )
                     }
                     state.embeddingProgress?.let { (done, total) ->
                         val frac = if (total > 0) done.toFloat() / total.toFloat() else 0f
-                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                    contentDescription = if (tr) "Vektör dizinleme: $done / $total" else "Embedding progress: $done of $total"
+                                },
+                        )
                     }
                 }
             }
@@ -303,8 +332,19 @@ fun AskPdfPanel(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(onClick = viewModel::clearHierarchicalSummary, modifier = Modifier.size(26.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = strings.common.close, modifier = Modifier.size(16.dp))
+                            IconButton(
+                                onClick = {
+                                    pendingFlagTarget = AiContentReportTarget(
+                                        surface = "HierarchicalSummary",
+                                        providerId = state.activeProviderLabel.ifBlank { "unknown" },
+                                        modelId = summary.modelId,
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.Outlined.Flag, contentDescription = strings.aiReport.flagButtonDesc, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = viewModel::clearHierarchicalSummary) {
+                                Icon(Icons.Default.Close, contentDescription = strings.common.close, modifier = Modifier.size(18.dp))
                             }
                         }
                         SelectionContainer {
@@ -363,6 +403,13 @@ fun AskPdfPanel(
                                 onRetry = { viewModel.retryMessage(item) },
                                 onCitationClick = { cite -> viewModel.onCitationClicked(cite, onNavigateToCitation) },
                                 onSaveAsNote = { viewModel.requestSaveAnswerAsNote(item) },
+                                onFlagOutput = { modelId ->
+                                    pendingFlagTarget = AiContentReportTarget(
+                                        surface = "AskPdfPanel",
+                                        providerId = state.activeProviderLabel.ifBlank { "unknown" },
+                                        modelId = modelId,
+                                    )
+                                },
                             )
                         }
                     }
@@ -575,6 +622,17 @@ fun AskPdfPanel(
             },
         )
     }
+
+    pendingFlagTarget?.let { target ->
+        AiContentReportDialog(
+            target = target,
+            onDismiss = { pendingFlagTarget = null },
+            onCompleted = { msg, _ ->
+                pendingFlagTarget = null
+                panelScope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -586,7 +644,9 @@ private fun AskConversationCard(
     onRetry: () -> Unit,
     onCitationClick: (SourceCitation) -> Unit,
     onSaveAsNote: () -> Unit,
+    onFlagOutput: (modelId: String) -> Unit = {},
 ) {
+    val strings = LocalAppStrings.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -707,8 +767,17 @@ private fun AskConversationCard(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    TextButton(
+                        onClick = { onFlagOutput(ans.modelId) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.aiReport.flagButtonLabel, style = MaterialTheme.typography.labelSmall)
+                    }
                     TextButton(
                         onClick = onSaveAsNote,
                         enabled = !item.savedAsNote,

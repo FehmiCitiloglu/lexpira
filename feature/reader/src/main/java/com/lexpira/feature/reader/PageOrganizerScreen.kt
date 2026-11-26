@@ -71,11 +71,14 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -129,9 +132,13 @@ fun PageOrganizerScreen(
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val ctrl = ev.isCtrlPressed || ev.isMetaPressed
+                val shift = ev.isShiftPressed
                 when {
+                    ctrl && shift && ev.key == Key.Z -> { onRedo(); true }
                     ctrl && ev.key == Key.Z -> { onUndo(); true }
                     ctrl && ev.key == Key.Y -> { onRedo(); true }
+                    ctrl && shift && ev.key == Key.S -> { onSaveAsCopy(); true }
+                    ctrl && ev.key == Key.S -> { if (uiState.hasUnsavedChanges) { onSaveRevision(); true } else false }
                     ctrl && ev.key == Key.A -> { onSelectAll(); true }
                     ev.key == Key.Delete || ev.key == Key.Backspace -> {
                         if (selected.isNotEmpty()) { onRequestDelete(); true } else false
@@ -265,7 +272,7 @@ fun PageOrganizerScreen(
                         }
                     } else if (uiState.pageItems.isNotEmpty()) {
                         TextButton(onClick = onSelectAll) {
-                            Text("Select all")
+                            Text(pe.selectAllPagesAction)
                         }
                     }
                 }
@@ -273,7 +280,14 @@ fun PageOrganizerScreen(
         }
 
         if (uiState.isBusy) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = pe.organizerBusyAnnouncement
+                    },
+            )
         }
         HorizontalDivider()
 
@@ -323,6 +337,8 @@ private fun PageOrganizerTile(
     onMovePrev: () -> Unit,
     onMoveNext: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
+    val pe = strings.reader.pdfEdit
     var bitmap by remember(item.stablePageId, item.pageIndex) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(item.stablePageId, item.pageIndex) {
         bitmap = loadThumbnail(item.pageIndex)
@@ -337,7 +353,7 @@ private fun PageOrganizerTile(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Page ${item.pageIndex + 1}" },
+            .semantics { contentDescription = pe.pageTileDesc(item.pageIndex + 1) },
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Box(
@@ -353,7 +369,7 @@ private fun PageOrganizerTile(
                 if (bmp != null && !bmp.isRecycled) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Thumbnail page ${item.pageIndex + 1}",
+                        contentDescription = pe.thumbnailPageDesc(item.pageIndex + 1),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
@@ -368,11 +384,11 @@ private fun PageOrganizerTile(
                 }
                 IconButton(
                     onClick = onToggleSelect,
-                    modifier = Modifier.align(Alignment.TopEnd).size(32.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).size(48.dp),
                 ) {
                     Icon(
                         imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                        contentDescription = "Select page ${item.pageIndex + 1}",
+                        contentDescription = pe.selectPageDesc(item.pageIndex + 1),
                         tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -384,16 +400,16 @@ private fun PageOrganizerTile(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(onClick = onMovePrev, enabled = item.pageIndex > 0, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Move page earlier", modifier = Modifier.size(18.dp))
+                IconButton(onClick = onMovePrev, enabled = item.pageIndex > 0, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = pe.movePageEarlierDesc, modifier = Modifier.size(20.dp))
                 }
                 Text(
                     text = if (item.rotationDegrees != 0) "${item.pageIndex + 1} (${item.rotationDegrees}°)" else "${item.pageIndex + 1}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                 )
-                IconButton(onClick = onMoveNext, enabled = item.pageIndex < totalPages - 1, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Move page later", modifier = Modifier.size(18.dp))
+                IconButton(onClick = onMoveNext, enabled = item.pageIndex < totalPages - 1, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = pe.movePageLaterDesc, modifier = Modifier.size(20.dp))
                 }
             }
         }

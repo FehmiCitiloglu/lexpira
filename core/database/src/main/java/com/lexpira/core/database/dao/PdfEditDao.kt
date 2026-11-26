@@ -144,6 +144,27 @@ interface PdfEditDao {
     @Query("DELETE FROM ocr_page_cache WHERE documentId = :documentId AND revisionId != :keepRevisionId")
     suspend fun invalidateOcrCacheExceptRevision(documentId: String, keepRevisionId: String)
 
+    @Query("SELECT * FROM document_revisions ORDER BY createdAt ASC")
+    suspend fun allRevisions(): List<DocumentRevisionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRevisions(revisions: List<DocumentRevisionEntity>)
+
+    @Query("SELECT * FROM document_page_identities ORDER BY documentId ASC, revisionId ASC, currentPageIndex ASC")
+    suspend fun allPageIdentitiesForAllDocuments(): List<DocumentPageIdentityEntity>
+
+    @Query("SELECT * FROM imported_pdf_annotations ORDER BY importedAt ASC")
+    suspend fun allImportedAnnotations(): List<ImportedPdfAnnotationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertImportedAnnotations(entries: List<ImportedPdfAnnotationEntity>)
+
+    @Query("DELETE FROM document_revisions")
+    suspend fun deleteAllRevisions()
+
+    @Query("DELETE FROM imported_pdf_annotations")
+    suspend fun deleteAllImportedAnnotations()
+
     @Query("DELETE FROM ocr_page_cache WHERE documentId = :documentId")
     suspend fun clearOcrCacheForDocument(documentId: String)
 }

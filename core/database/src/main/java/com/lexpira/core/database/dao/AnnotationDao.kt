@@ -115,6 +115,24 @@ interface AnnotationDao {
     )
     suspend fun withAnchorsForDocumentPage(documentId: String, pageIndex: Int, includeDeleted: Boolean): List<AnnotationWithAnchors>
 
+    @Query("SELECT * FROM annotations ORDER BY createdAt ASC")
+    suspend fun allAnnotations(): List<AnnotationEntity>
+
+    @Query("SELECT * FROM text_anchors ORDER BY createdAt ASC, ordinal ASC")
+    suspend fun allAnchors(): List<TextAnchorEntity>
+
+    @Query("SELECT * FROM anchor_history ORDER BY id ASC")
+    suspend fun allAnchorHistory(): List<AnchorHistoryEntity>
+
+    @Query("DELETE FROM annotations WHERE annotationId = :annotationId")
+    suspend fun hardDeleteAnnotation(annotationId: String)
+
+    @Query("DELETE FROM annotations")
+    suspend fun deleteAllAnnotations()
+
+    @Query("DELETE FROM anchor_history")
+    suspend fun deleteAllAnchorHistory()
+
     @Insert
     suspend fun insertHistory(entry: AnchorHistoryEntity)
 

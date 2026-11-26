@@ -112,6 +112,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -215,7 +222,30 @@ fun LibraryScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val ctrl = ev.isCtrlPressed || ev.isMetaPressed
+                when {
+                    ctrl && ev.key == Key.O -> {
+                        importLauncher.launch(arrayOf("application/pdf"))
+                        true
+                    }
+                    ctrl && ev.key == Key.F -> {
+                        searchOpen = true
+                        true
+                    }
+                    ev.key == Key.Escape && searchOpen -> {
+                        if (state.searchQuery.isNotEmpty()) viewModel.setSearchQuery("")
+                        searchOpen = false
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
         val wide = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {

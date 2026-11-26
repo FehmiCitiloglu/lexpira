@@ -36,11 +36,15 @@
             android:name=".MainActivity"
             android:exported="true"
             android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|smallestScreenSize"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Samsung S Pen Air Actions registration (ignored on devices without S Pen Remote). -->
+            <intent-filter>
+                <action android:name="com.samsung.android.support.REMOTE_ACTION" />
             </intent-filter>
             <!-- Open PDFs shared into Tomevo via the Android Sharesheet / file managers. -->
             <intent-filter>

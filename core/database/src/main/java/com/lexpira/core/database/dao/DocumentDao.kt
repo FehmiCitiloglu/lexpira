@@ -55,6 +55,12 @@ interface DocumentDao {
     @Query("UPDATE documents SET accessRevoked = :revoked WHERE documentId = :documentId")
     suspend fun setAccessRevoked(documentId: String, revoked: Boolean)
 
+    @Query("SELECT * FROM documents ORDER BY addedAt ASC")
+    suspend fun all(): List<DocumentEntity>
+
+    @Query("DELETE FROM documents")
+    suspend fun deleteAll()
+
     @Query("DELETE FROM documents WHERE documentId = :documentId")
     suspend fun delete(documentId: String)
 
@@ -150,6 +156,15 @@ interface ReadingPositionDao {
     @Query("SELECT * FROM reading_positions WHERE documentId = :documentId")
     fun observe(documentId: String): Flow<ReadingPositionEntity?>
 
+    @Query("SELECT * FROM reading_positions")
+    suspend fun all(): List<ReadingPositionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(positions: List<ReadingPositionEntity>)
+
+    @Query("DELETE FROM reading_positions")
+    suspend fun deleteAll()
+
     @Query("DELETE FROM reading_positions WHERE documentId = :documentId")
     suspend fun delete(documentId: String)
 }
@@ -159,6 +174,15 @@ interface DocumentAnchorDao {
 
     @Insert
     suspend fun insert(anchor: DocumentAnchorEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(anchors: List<DocumentAnchorEntity>)
+
+    @Query("SELECT * FROM document_anchors ORDER BY anchorId ASC")
+    suspend fun all(): List<DocumentAnchorEntity>
+
+    @Query("DELETE FROM document_anchors")
+    suspend fun deleteAll()
 
     @Query("SELECT * FROM document_anchors WHERE documentId = :documentId ORDER BY pageIndex, pageY")
     suspend fun getByDocument(documentId: String): List<DocumentAnchorEntity>

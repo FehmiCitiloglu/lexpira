@@ -33,6 +33,9 @@ interface FigureExcerptDao {
 
     @Query("DELETE FROM figure_excerpts WHERE excerptId = :excerptId")
     suspend fun delete(excerptId: String)
+
+    @Query("DELETE FROM figure_excerpts")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -94,6 +97,21 @@ interface SynthesisMatrixDao {
 
     @Query("DELETE FROM matrix_cells WHERE cellId = :cellId")
     suspend fun deleteCell(cellId: String)
+
+    @Query("SELECT * FROM matrix_columns ORDER BY matrixId ASC, sortOrder ASC")
+    suspend fun allColumns(): List<MatrixColumnEntity>
+
+    @Query("SELECT * FROM matrix_columns WHERE columnId = :columnId LIMIT 1")
+    suspend fun columnById(columnId: String): MatrixColumnEntity?
+
+    @Query("SELECT * FROM matrix_cells ORDER BY updatedAt ASC")
+    suspend fun allCells(): List<MatrixCellEntity>
+
+    @Query("SELECT * FROM matrix_cells WHERE cellId = :cellId LIMIT 1")
+    suspend fun cellById(cellId: String): MatrixCellEntity?
+
+    @Query("DELETE FROM synthesis_matrices")
+    suspend fun deleteAllMatrices()
 
     @Query("DELETE FROM matrix_cells WHERE matrixId = :matrixId AND documentId = :documentId")
     suspend fun deleteCellsForDocument(matrixId: String, documentId: String)

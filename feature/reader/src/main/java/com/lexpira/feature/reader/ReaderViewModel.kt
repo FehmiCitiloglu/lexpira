@@ -437,6 +437,10 @@ class ReaderViewModel private constructor(
     fun retainViewport(state: android.util.SparseArray<android.os.Parcelable>) {
         viewportState = state
     }
+
+    fun clearRetainedViewport() {
+        viewportState = null
+    }
     private var pendingSource: DocumentSource? = null
     private var pendingJumpToPage: Int? = null
     data class OcrUi(val loading: Boolean = false, val page: Int = 0,

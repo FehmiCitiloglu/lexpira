@@ -1506,6 +1506,47 @@ object LexpiraMigrations {
         }
     }
 
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `sync_changelog` (
+                    `changeId` TEXT NOT NULL,
+                    `entityType` TEXT NOT NULL,
+                    `entityId` TEXT NOT NULL,
+                    `operation` TEXT NOT NULL,
+                    `payloadJson` TEXT NOT NULL,
+                    `hlcTimestamp` TEXT NOT NULL,
+                    `deviceId` TEXT NOT NULL,
+                    `synced` INTEGER NOT NULL,
+                    PRIMARY KEY(`changeId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_changelog_synced_hlcTimestamp` ON `sync_changelog` (`synced`, `hlcTimestamp`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_changelog_entityType_entityId` ON `sync_changelog` (`entityType`, `entityId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_changelog_hlcTimestamp` ON `sync_changelog` (`hlcTimestamp`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `sync_peer_state` (
+                    `peerId` TEXT NOT NULL,
+                    `backendType` TEXT NOT NULL,
+                    `endpointUri` TEXT NOT NULL,
+                    `lastSyncedAt` INTEGER NOT NULL,
+                    `lastMergedClock` TEXT,
+                    `status` TEXT NOT NULL,
+                    `lastError` TEXT,
+                    `remoteCursorsJson` TEXT NOT NULL,
+                    PRIMARY KEY(`peerId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_peer_state_backendType` ON `sync_peer_state` (`backendType`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_peer_state_status` ON `sync_peer_state` (`status`)")
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1518,5 +1559,6 @@ object LexpiraMigrations {
         MIGRATION_9_10,
         MIGRATION_10_11,
         MIGRATION_11_12,
+        MIGRATION_12_13,
     )
 }

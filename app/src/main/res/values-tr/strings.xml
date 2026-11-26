@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Tomevo</string>
+    <string name="spen_air_next_page">Sonraki sayfa</string>
+    <string name="spen_air_previous_page">Önceki sayfa</string>
+    <string name="spen_air_scroll_down">Aşağı kaydır</string>
+    <string name="spen_air_scroll_up">Yukarı kaydır</string>
+    <string name="spen_air_swipe_next_page">Sonraki sayfaya geç</string>
+    <string name="spen_air_swipe_previous_page">Önceki sayfaya geç</string>
+    <string name="spen_air_zoom_in">Yakınlaştır</string>
+    <string name="spen_air_zoom_out">Uzaklaştır</string>
+</resources>

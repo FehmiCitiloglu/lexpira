@@ -152,9 +152,43 @@ class Phase5StylusInputTest {
             SpenAirActionBridge.AirAction.PREVIOUS_PAGE,
             bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_PREVIOUS, KeyEvent.ACTION_DOWN, 1100L, enabled = true),
         )
-        // Disabled preference suppresses all Air Action events
+        // Air swipe & circle gestures declared in spen_remote_actions.xml
+        assertEquals(
+            SpenAirActionBridge.AirAction.SCROLL_DOWN,
+            bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_SCROLL_DOWN, KeyEvent.ACTION_DOWN, 1120L, enabled = true),
+        )
+        assertEquals(
+            SpenAirActionBridge.AirAction.SCROLL_UP,
+            bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_SCROLL_UP, KeyEvent.ACTION_DOWN, 1140L, enabled = true),
+        )
+        assertEquals(
+            SpenAirActionBridge.AirAction.NEXT_PAGE,
+            bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_SWIPE_NEXT, KeyEvent.ACTION_DOWN, 1160L, enabled = true),
+        )
+        assertEquals(
+            SpenAirActionBridge.AirAction.PREVIOUS_PAGE,
+            bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_SWIPE_PREVIOUS, KeyEvent.ACTION_DOWN, 1170L, enabled = true),
+        )
+        assertEquals(
+            SpenAirActionBridge.AirAction.ZOOM_IN,
+            bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_ZOOM_IN, KeyEvent.ACTION_DOWN, 1180L, enabled = true),
+        )
+        assertEquals(
+            SpenAirActionBridge.AirAction.ZOOM_OUT,
+            bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_ZOOM_OUT, KeyEvent.ACTION_DOWN, 1190L, enabled = true),
+        )
+        assertTrue(SpenAirActionBridge.isRepeatableAirGesture(SpenAirActionBridge.KEYCODE_AIR_SCROLL_DOWN))
+        assertTrue(SpenAirActionBridge.isRepeatableAirGesture(SpenAirActionBridge.KEYCODE_AIR_SCROLL_UP))
+        assertFalse(SpenAirActionBridge.isRepeatableAirGesture(SpenAirActionBridge.KEYCODE_AIR_NEXT))
+        // Disabled preference suppresses all Air Action events (including swipe/circle gestures)
         assertNull(
             bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_NEXT, KeyEvent.ACTION_DOWN, 1200L, enabled = false),
+        )
+        assertNull(
+            bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_SCROLL_DOWN, KeyEvent.ACTION_DOWN, 1210L, enabled = false),
+        )
+        assertNull(
+            bridge.handleKeyEvent(SpenAirActionBridge.KEYCODE_AIR_ZOOM_IN, KeyEvent.ACTION_DOWN, 1220L, enabled = false),
         )
 
         // Unified button trigger (F12): single press delayed -> NEXT_PAGE; second press within 380ms cancels & emits PREVIOUS_PAGE

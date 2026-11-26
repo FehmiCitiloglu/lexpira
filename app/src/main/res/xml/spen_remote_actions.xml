@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Samsung S Pen Remote Actions (Air Actions) contract v1.2.
+     Declares all 8 standard One UI gestures with unique priorities and localized @string labels
+     so One UI Settings recognizes Tomevo and never shows "This screen does not support this action".
+     Dedicated F4..F11 function keys avoid collisions with DeX hardware keyboards and text editors. -->
 <remote-actions version="1.2">
     <action
         id="tomevo_next_page"
@@ -13,5 +17,51 @@
         priority="2"
         trigger_key="F10">
         <preference name="gesture" value="double_click" />
+    </action>
+    <action
+        id="tomevo_scroll_down"
+        label="@string/spen_air_scroll_down"
+        priority="3"
+        trigger_key="F9"
+        repeatable="true"
+        repeatable_interval="medium">
+        <preference name="gesture" value="swipe_down" />
+    </action>
+    <action
+        id="tomevo_scroll_up"
+        label="@string/spen_air_scroll_up"
+        priority="4"
+        trigger_key="F8"
+        repeatable="true"
+        repeatable_interval="medium">
+        <preference name="gesture" value="swipe_up" />
+    </action>
+    <action
+        id="tomevo_swipe_next_page"
+        label="@string/spen_air_swipe_next_page"
+        priority="5"
+        trigger_key="F7">
+        <preference name="gesture" value="swipe_left" />
+    </action>
+    <action
+        id="tomevo_swipe_previous_page"
+        label="@string/spen_air_swipe_previous_page"
+        priority="6"
+        trigger_key="F6">
+        <preference name="gesture" value="swipe_right" />
+    </action>
+    <action
+        id="tomevo_zoom_in"
+        label="@string/spen_air_zoom_in"
+        priority="7"
+        trigger_key="F5">
+        <preference name="gesture" value="circle_cw" />
+    </action>
+    <action
+        id="tomevo_zoom_out"
+        label="@string/spen_air_zoom_out"
+        priority="8"
+        trigger_key="F4">
+        <preference name="gesture" value="circle_ccw" />
     </action>
 </remote-actions>

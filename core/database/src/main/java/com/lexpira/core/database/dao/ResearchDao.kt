@@ -66,6 +66,15 @@ interface TagDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun assign(entity: AnnotationTagEntity)
 
+    @Query("SELECT * FROM annotation_tags")
+    suspend fun allAssignments(): List<AnnotationTagEntity>
+
+    @Query("DELETE FROM annotation_tags")
+    suspend fun deleteAllAssignments()
+
+    @Query("DELETE FROM tags")
+    suspend fun deleteAllTags()
+
     @Query("DELETE FROM annotation_tags WHERE annotationId = :annotationId AND tagId = :tagId")
     suspend fun unassign(annotationId: String, tagId: String)
 }
@@ -99,6 +108,15 @@ interface CollectionDao {
 
     @Query("DELETE FROM collection_items WHERE collectionId = :collectionId AND annotationId = :annotationId")
     suspend fun removeItem(collectionId: String, annotationId: String)
+
+    @Query("SELECT * FROM collection_items")
+    suspend fun allMemberships(): List<CollectionItemEntity>
+
+    @Query("DELETE FROM collection_items")
+    suspend fun deleteAllMemberships()
+
+    @Query("DELETE FROM collections")
+    suspend fun deleteAllCollections()
 
     @Query("SELECT * FROM collection_items WHERE annotationId = :annotationId")
     suspend fun membershipsFor(annotationId: String): List<CollectionItemEntity>
@@ -142,6 +160,12 @@ interface RelationDao {
     @Query("SELECT * FROM annotation_relations WHERE (fromType = :refType AND fromId = :refId) OR (toType = :refType AND toId = :refId)")
     suspend fun relationsFor(refType: String, refId: String): List<AnnotationRelationEntity>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(relation: AnnotationRelationEntity)
+
+    @Query("DELETE FROM annotation_relations")
+    suspend fun deleteAll()
+
     @Query("SELECT * FROM annotation_relations ORDER BY createdAt")
     suspend fun all(): List<AnnotationRelationEntity>
 }
@@ -152,8 +176,14 @@ interface CategoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(category: NoteCategoryEntity)
 
+    @Query("SELECT * FROM note_categories WHERE categoryId = :categoryId LIMIT 1")
+    suspend fun byId(categoryId: String): NoteCategoryEntity?
+
     @Query("DELETE FROM note_categories WHERE categoryId = :categoryId")
     suspend fun delete(categoryId: String)
+
+    @Query("DELETE FROM note_categories")
+    suspend fun deleteAll()
 
     @Query("SELECT * FROM note_categories ORDER BY sortOrder, name")
     suspend fun all(): List<NoteCategoryEntity>
@@ -171,6 +201,9 @@ interface ResearchFtsDao {
 
     @Query("DELETE FROM research_fts WHERE annotationId = :annotationId")
     suspend fun deleteForAnnotation(annotationId: String)
+
+    @Query("DELETE FROM research_fts")
+    suspend fun deleteAll()
 
     @Query("SELECT DISTINCT annotationId FROM research_fts WHERE research_fts MATCH :query LIMIT :limit")
     suspend fun matchAnnotationIds(query: String, limit: Int): List<String>

@@ -1,0 +1,51 @@
+# Lexpira / Tomevo ART Baseline Profile rules.
+# Compiled by AGP into assets/dexopt/baseline.prof for release and smoke builds and
+# installed on-device via androidx.profileinstaller:profileinstaller.
+# Covers cold start, Library, Reader workspace, PDF rendering/caches, S Pen ink hot path,
+# hover dictionary pipeline, Room database initialization, and FSRS-6 review engine.
+
+# Application entry & navigation
+HSPLcom/lexpira/LexpiraApplication;->**(**)**
+HSPLcom/lexpira/MainActivity;->**(**)**
+HSPLcom/lexpira/LexpiraAppKt;->**(**)**
+Lcom/lexpira/Routes;
+
+# Design system & localization startup path
+HSPLcom/lexpira/core/designsystem/ThemeKt;->**(**)**
+HSPLcom/lexpira/core/common/i18n/AppStrings**;->**(**)**
+HSPLcom/lexpira/core/common/preferences/UserPreferences**;->**(**)**
+
+# Library & Document Repository hot paths
+HSPLcom/lexpira/feature/library/LibraryScreenKt;->**(**)**
+HSPLcom/lexpira/feature/library/LibraryViewModel**;->**(**)**
+HSPLcom/lexpira/core/document/DefaultDocumentRepository**;->**(**)**
+
+# Reader workspace, PDF view, catalog parser, revision-scoped caches & thumbnails
+HSPLcom/lexpira/feature/reader/ReaderWorkspaceScreenKt;->**(**)**
+HSPLcom/lexpira/feature/reader/ReaderScreenKt;->**(**)**
+HSPLcom/lexpira/feature/reader/ReaderViewModel**;->**(**)**
+HSPLcom/lexpira/core/pdf/PdfReaderView**;->**(**)**
+HSPLcom/lexpira/core/pdf/AndroidxPdfEngine**;->**(**)**
+HSPLcom/lexpira/core/pdf/AndroidxPdfSession**;->**(**)**
+HSPLcom/lexpira/core/pdf/AndroidxTextSelectionProvider**;->**(**)**
+HSPLcom/lexpira/core/pdf/RevisionScopedPdfCaches**;->**(**)**
+HSPLcom/lexpira/core/pdf/PdfThumbnailGenerator**;->**(**)**
+HSPLcom/lexpira/core/pdf/PdfCatalogParser**;->**(**)**
+
+# S Pen ink authoring, stroke codec, palm rejection & hover pipeline
+HSPLcom/lexpira/core/ink/InkOverlayView**;->**(**)**
+HSPLcom/lexpira/core/ink/CompletedStrokesView**;->**(**)**
+HSPLcom/lexpira/core/ink/InkToolStateMachine**;->**(**)**
+HSPLcom/lexpira/core/ink/StrokeCodec**;->**(**)**
+HSPLcom/lexpira/core/ink/ShapeSnapRecognizer**;->**(**)**
+HSPLcom/lexpira/core/ink/PartialStrokeEraser**;->**(**)**
+HSPLcom/lexpira/core/input/HoverWordPipeline**;->**(**)**
+HSPLcom/lexpira/core/input/HoverButtonScrollController**;->**(**)**
+HSPLcom/lexpira/core/input/StylusGestureController**;->**(**)**
+HSPLcom/lexpira/core/input/SpenAirActionBridge**;->**(**)**
+
+# Room database & FSRS-6 learning hot paths
+HSPLcom/lexpira/core/database/LexpiraDatabase**;->**(**)**
+HSPLcom/lexpira/core/learning/scheduler/Fsrs6Scheduler**;->**(**)**
+HSPLcom/lexpira/core/annotation/text/HighlightRegionBuilder**;->**(**)**
+HSPLcom/lexpira/core/ai/domain/rag/HybridRetrievalEngine**;->**(**)**

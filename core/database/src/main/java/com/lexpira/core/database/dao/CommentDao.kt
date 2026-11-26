@@ -15,6 +15,27 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface CommentDao {
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertThread(thread: CommentThreadEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertComment(comment: CommentEntity)
+
+    @Query("SELECT * FROM comment_threads ORDER BY createdAt ASC")
+    suspend fun allThreads(): List<CommentThreadEntity>
+
+    @Query("SELECT * FROM comments ORDER BY createdAt ASC, commentId ASC")
+    suspend fun allComments(): List<CommentEntity>
+
+    @Query("DELETE FROM comments WHERE commentId = :commentId")
+    suspend fun deleteComment(commentId: String)
+
+    @Query("DELETE FROM comment_threads WHERE threadId = :threadId")
+    suspend fun deleteThread(threadId: String)
+
+    @Query("DELETE FROM comment_threads")
+    suspend fun deleteAllThreads()
+
     @Insert
     suspend fun insertThread(thread: CommentThreadEntity)
 

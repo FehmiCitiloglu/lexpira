@@ -27,6 +27,7 @@ import com.lexpira.core.database.dao.ReadingSessionDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
 import com.lexpira.core.database.dao.ResearchRagDao
+import com.lexpira.core.database.dao.SyncDao
 import com.lexpira.core.database.dao.SynthesisMatrixDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.dao.CardSchedulingStateDao
@@ -173,4 +174,7 @@ object DatabaseModule {
 
     @Provides
     fun provideAiV2MetricsDao(db: LexpiraDatabase): AiV2MetricsDao = db.aiV2MetricsDao()
+
+    @Provides
+    fun provideSyncDao(db: LexpiraDatabase): SyncDao = db.syncDao()
 }

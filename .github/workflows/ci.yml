@@ -1,0 +1,102 @@
+name: Lexpira CI Verification
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, Tests, Lint, Licenses & 16 KiB Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify trailing whitespace & conflict markers
+        run: git diff --check
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Android SDK & Build Tools 36.0.0
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >
+            platform-tools
+            build-tools;36.0.0
+            platforms;android-37
+
+      - name: Cache Gradle & Maven dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle/libs.versions.toml') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Run Python release & dictionary-pack tool tests
+        run: |
+          python3 -m unittest discover -s tools/release -p 'test_*.py'
+          python3 -m unittest discover -s tools/dictionary-pack-builder -p 'test_*.py'
+          python3 -m unittest discover -s tools/tests -p 'test_*.py'
+
+      - name: Run all JVM unit & Room migration tests
+        run: ./gradlew testDebugUnitTest --console=plain
+
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug --console=plain
+
+      - name: Verify Macrobenchmark compilation
+        run: ./gradlew :benchmark:compileBenchmarkKotlin --console=plain
+
+      - name: Verify third-party license notices & dependency inventory
+        run: |
+          ./gradlew :app:exportReleaseDependencyInventory :app:verifyReleaseNotices --console=plain
+
+      - name: Assemble debug, smoke APK & release AAB
+        run: |
+          ./gradlew :app:assembleDebug :app:assembleSmoke :app:bundleRelease --console=plain
+
+      - name: Audit 64-bit ELF 16 KiB alignment & ZIP page alignment
+        run: |
+          python3 tools/release/audit_native_alignment.py app/build/outputs/apk/smoke/app-smoke.apk
+          python3 tools/release/audit_native_alignment.py app/build/outputs/bundle/release/app-release.aab
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 app/build/outputs/apk/smoke/app-smoke.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/smoke/app-smoke.apk
+
+      - name: Record artifact SHA-256 checksums
+        run: |
+          mkdir -p build/release-verification
+          sha256sum \
+            app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/smoke/app-smoke.apk \
+            app/build/outputs/bundle/release/app-release.aab \
+            app/build/outputs/mapping/release/mapping.txt \
+            > build/release-verification/SHA256SUMS.txt
+          cat build/release-verification/SHA256SUMS.txt
+
+      - name: Upload verification artifacts (NO automatic store publication)
+        uses: actions/upload-artifact@v4
+        with:
+          name: lexpira-verification-artifacts
+          retention-days: 14
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/smoke/app-smoke.apk
+            app/build/outputs/bundle/release/app-release.aab
+            app/build/outputs/mapping/release/mapping.txt
+            app/build/reports/lint-results-debug.html
+            build/release-verification/SHA256SUMS.txt

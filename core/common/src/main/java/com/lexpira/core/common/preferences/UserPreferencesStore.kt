@@ -53,6 +53,10 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
         val DIRECT_FSRS_CARD_ON_WORD_SAVE = booleanPreferencesKey("direct_fsrs_card_on_word_save")
         val OCR_SCRIPT = stringPreferencesKey("ocr_script")
         val PDF_VIEW_OCR_ENABLED = booleanPreferencesKey("pdf_view_ocr_enabled")
+        val SYNC_DEVICE_ID = stringPreferencesKey("sync_device_id")
+        val BYOS_SYNC_ENABLED = booleanPreferencesKey("byos_sync_enabled")
+        val BYOS_PERIODIC_INTERVAL_HOURS = intPreferencesKey("byos_periodic_interval_hours")
+        val BYOS_WIFI_ONLY = booleanPreferencesKey("byos_wifi_only")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
         val HOVER_PREVIEW_ENABLED = booleanPreferencesKey("hover_preview_enabled")
         val COPY_IMPORTED_DOCUMENTS = booleanPreferencesKey("copy_imported_documents")
@@ -125,6 +129,10 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
             directFsrsCardOnWordSave = prefs[Keys.DIRECT_FSRS_CARD_ON_WORD_SAVE] ?: true,
             ocrScript = prefs[Keys.OCR_SCRIPT]?.takeIf { it.isNotBlank() } ?: "LATIN",
             pdfViewOcrEnabled = prefs[Keys.PDF_VIEW_OCR_ENABLED] ?: false,
+            syncDeviceId = prefs[Keys.SYNC_DEVICE_ID].orEmpty(),
+            byosSyncEnabled = prefs[Keys.BYOS_SYNC_ENABLED] ?: false,
+            byosPeriodicIntervalHours = (prefs[Keys.BYOS_PERIODIC_INTERVAL_HOURS] ?: 6).coerceIn(1, 168),
+            byosWifiOnly = prefs[Keys.BYOS_WIFI_ONLY] ?: true,
         )
     }
 
@@ -259,6 +267,18 @@ class UserPreferencesStore(private val context: Context) : UserPreferenceSource 
 
     override suspend fun setPdfViewOcrEnabled(enabled: Boolean) =
         edit { it[Keys.PDF_VIEW_OCR_ENABLED] = enabled }
+
+    override suspend fun setSyncDeviceId(deviceId: String) =
+        edit { it[Keys.SYNC_DEVICE_ID] = deviceId.trim() }
+
+    override suspend fun setByosSyncEnabled(enabled: Boolean) =
+        edit { it[Keys.BYOS_SYNC_ENABLED] = enabled }
+
+    override suspend fun setByosPeriodicIntervalHours(hours: Int) =
+        edit { it[Keys.BYOS_PERIODIC_INTERVAL_HOURS] = hours.coerceIn(1, 168) }
+
+    override suspend fun setByosWifiOnly(wifiOnly: Boolean) =
+        edit { it[Keys.BYOS_WIFI_ONLY] = wifiOnly }
 
     override suspend fun updateAi(transform: (AiPreferences) -> AiPreferences) {
         context.lexpiraDataStore.edit { prefs ->

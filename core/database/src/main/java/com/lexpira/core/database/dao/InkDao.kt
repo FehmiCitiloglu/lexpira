@@ -30,6 +30,15 @@ interface InkStrokeDao {
     @Query("DELETE FROM ink_strokes WHERE documentId = :documentId AND strokeId IN (:strokeIds)")
     suspend fun delete(documentId: String, strokeIds: List<String>)
 
+    @Query("SELECT * FROM ink_strokes ORDER BY createdAt ASC, zOrder ASC")
+    suspend fun all(): List<InkStrokeEntity>
+
+    @Query("DELETE FROM ink_strokes WHERE strokeId = :strokeId")
+    suspend fun deleteById(strokeId: String)
+
+    @Query("DELETE FROM ink_strokes")
+    suspend fun deleteAll()
+
     @Query("DELETE FROM ink_strokes WHERE documentId = :documentId")
     suspend fun deleteForDocument(documentId: String)
 
@@ -51,6 +60,15 @@ interface BrushPresetDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(preset: BrushPresetEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(presets: List<BrushPresetEntity>)
+
+    @Query("SELECT * FROM ink_brush_presets ORDER BY sortOrder ASC")
+    suspend fun all(): List<BrushPresetEntity>
+
+    @Query("DELETE FROM ink_brush_presets")
+    suspend fun deleteAll()
 
     @Query("SELECT * FROM ink_brush_presets ORDER BY sortOrder ASC")
     fun observeAll(): Flow<List<BrushPresetEntity>>

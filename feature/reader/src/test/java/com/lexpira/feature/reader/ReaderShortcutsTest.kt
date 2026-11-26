@@ -15,6 +15,9 @@ class ReaderShortcutsTest {
     }
 
     @Test fun `control shortcuts distinguish history direction and zoom`() {
+        assertEquals(ReaderCommand.OPEN_DOCUMENT, ReaderShortcuts.resolve(KeyEvent.KEYCODE_O, true, false, false))
+        assertEquals(ReaderCommand.SAVE_WORKING, ReaderShortcuts.resolve(KeyEvent.KEYCODE_S, true, false, false))
+        assertEquals(ReaderCommand.SAVE_AS, ReaderShortcuts.resolve(KeyEvent.KEYCODE_S, true, true, false))
         assertEquals(ReaderCommand.UNDO, ReaderShortcuts.resolve(KeyEvent.KEYCODE_Z, true, false, false))
         assertEquals(ReaderCommand.REDO, ReaderShortcuts.resolve(KeyEvent.KEYCODE_Z, true, true, false))
         assertEquals(ReaderCommand.REDO, ReaderShortcuts.resolve(KeyEvent.KEYCODE_Y, true, false, false))

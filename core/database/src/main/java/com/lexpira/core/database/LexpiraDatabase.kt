@@ -25,6 +25,7 @@ import com.lexpira.core.database.dao.ReadingSessionDao
 import com.lexpira.core.database.dao.RelationDao
 import com.lexpira.core.database.dao.ResearchFtsDao
 import com.lexpira.core.database.dao.ResearchRagDao
+import com.lexpira.core.database.dao.SyncDao
 import com.lexpira.core.database.dao.SynthesisMatrixDao
 import com.lexpira.core.database.dao.TagDao
 import com.lexpira.core.database.dao.CardSchedulingStateDao
@@ -96,6 +97,8 @@ import com.lexpira.core.database.entity.ResearchChunksFtsEntity
 import com.lexpira.core.database.entity.ResearchConceptEntity
 import com.lexpira.core.database.entity.ResearchFtsEntity
 import com.lexpira.core.database.entity.ShelfDocumentEntity
+import com.lexpira.core.database.entity.SyncChangelogEntity
+import com.lexpira.core.database.entity.SyncPeerStateEntity
 import com.lexpira.core.database.entity.SynthesisMatrixEntity
 import com.lexpira.core.database.entity.TagEntity
 import com.lexpira.core.database.entity.TextAnchorEntity
@@ -172,8 +175,10 @@ import com.lexpira.core.database.entity.WordLookupHistoryEntity
         ResearchConceptEntity::class,
         ConceptOccurrenceEntity::class,
         AiUsageMetricsEntity::class,
+        SyncChangelogEntity::class,
+        SyncPeerStateEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 abstract class LexpiraDatabase : RoomDatabase() {
@@ -216,6 +221,7 @@ abstract class LexpiraDatabase : RoomDatabase() {
     abstract fun pdfSearchIndexDao(): PdfSearchIndexDao
     abstract fun researchRagDao(): ResearchRagDao
     abstract fun aiV2MetricsDao(): AiV2MetricsDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         const val NAME = "lexpira.db"

@@ -16,6 +16,8 @@ import com.lexpira.core.ink.InkStroke
 import com.lexpira.core.input.DocumentGestureStateMachine
 import com.lexpira.core.input.WorkspaceDocumentMode
 import com.lexpira.core.pdf.ExportPageRangeParser
+import com.lexpira.core.pdf.PdfThumbnailGenerator
+import com.lexpira.core.pdf.RevisionScopedPdfCaches
 import com.lexpira.core.pdfedit.AnchorRemapper
 import com.lexpira.core.pdfedit.BatchOcrProgress
 import com.lexpira.core.pdfedit.CachedOcrPageResult
@@ -110,6 +112,8 @@ class PdfEditViewModel @Inject constructor(
     private val editEngine: PdfEditEngine,
     private val anchorRemapper: AnchorRemapper,
     private val ocrCoordinator: PdfDocumentOcrCoordinator,
+    private val thumbnailGenerator: PdfThumbnailGenerator,
+    private val pdfCaches: RevisionScopedPdfCaches,
 ) : ViewModel() {
 
     private val gestureMachine = DocumentGestureStateMachine(WorkspaceDocumentMode.READ)
@@ -850,6 +854,11 @@ class PdfEditViewModel @Inject constructor(
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             when (val res = editEngine.saveWorkingRevision(sessionId)) {
                 is AppResult.Ok -> {
+                    val docId = _uiState.value.documentId
+                    if (docId.isNotBlank()) {
+                        thumbnailGenerator.evictStaleRevisions(docId, res.value.outputFingerprint)
+                        pdfCaches.onRevisionChanged(docId, res.value.id)
+                    }
                     _uiState.update {
                         it.copy(
                             isBusy = false,

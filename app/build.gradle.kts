@@ -39,6 +39,12 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+        }
     }
 
     val uploadVariables = listOf("LEXPIRA_UPLOAD_KEYSTORE", "LEXPIRA_UPLOAD_STORE_PASSWORD", "LEXPIRA_UPLOAD_KEY_ALIAS", "LEXPIRA_UPLOAD_KEY_PASSWORD")
@@ -138,8 +144,10 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.hilt.android)
     implementation(libs.hilt.navigation.compose)
+    implementation(libs.profileinstaller)
     ksp(libs.hilt.compiler)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.robolectric)
 }

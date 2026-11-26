@@ -30,6 +30,12 @@ interface VocabularyDao {
     @Query("SELECT * FROM vocabulary_captures ORDER BY savedAt DESC")
     fun observeAll(): Flow<List<VocabularyCaptureEntity>>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(captures: List<VocabularyCaptureEntity>)
+
+    @Query("DELETE FROM vocabulary_captures")
+    suspend fun deleteAll()
+
     @Query("DELETE FROM vocabulary_captures WHERE captureId = :id")
     suspend fun delete(id: String)
 

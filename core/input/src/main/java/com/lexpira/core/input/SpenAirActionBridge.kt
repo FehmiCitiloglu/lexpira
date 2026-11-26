@@ -24,6 +24,10 @@ class SpenAirActionBridge(
     enum class AirAction {
         NEXT_PAGE,
         PREVIOUS_PAGE,
+        SCROLL_DOWN,
+        SCROLL_UP,
+        ZOOM_IN,
+        ZOOM_OUT,
     }
 
     data class CapabilityStatus(
@@ -114,8 +118,12 @@ class SpenAirActionBridge(
      * Evaluates an incoming hardware [KeyEvent] from Samsung Air Actions (`REMOTE_ACTION` XML).
      *
      * Trigger keys configured in `spen_remote_actions.xml`:
-     * - `KEYCODE_MEDIA_NEXT` / single button press -> [AirAction.NEXT_PAGE]
-     * - `KEYCODE_MEDIA_PREVIOUS` / double button press -> [AirAction.PREVIOUS_PAGE]
+     * - `KEYCODE_F11` (`click`) / `KEYCODE_F7` (`swipe_left`) -> [AirAction.NEXT_PAGE]
+     * - `KEYCODE_F10` (`double_click`) / `KEYCODE_F6` (`swipe_right`) -> [AirAction.PREVIOUS_PAGE]
+     * - `KEYCODE_F9` (`swipe_down`) -> [AirAction.SCROLL_DOWN]
+     * - `KEYCODE_F8` (`swipe_up`) -> [AirAction.SCROLL_UP]
+     * - `KEYCODE_F5` (`circle_cw`) -> [AirAction.ZOOM_IN]
+     * - `KEYCODE_F4` (`circle_ccw`) -> [AirAction.ZOOM_OUT]
      * - `KEYCODE_F12` (unified Air Action button trigger): single press -> next page,
      *   second press within [doublePressWindowMs] -> previous page.
      *
@@ -133,13 +141,29 @@ class SpenAirActionBridge(
         if (!enabled || !isAirActionDevice || action != KeyEvent.ACTION_DOWN) return null
 
         return when (keyCode) {
-            KEYCODE_AIR_NEXT -> {
+            KEYCODE_AIR_NEXT, KEYCODE_AIR_SWIPE_NEXT -> {
                 resetPressState()
                 AirAction.NEXT_PAGE
             }
-            KEYCODE_AIR_PREVIOUS -> {
+            KEYCODE_AIR_PREVIOUS, KEYCODE_AIR_SWIPE_PREVIOUS -> {
                 resetPressState()
                 AirAction.PREVIOUS_PAGE
+            }
+            KEYCODE_AIR_SCROLL_DOWN -> {
+                resetPressState()
+                AirAction.SCROLL_DOWN
+            }
+            KEYCODE_AIR_SCROLL_UP -> {
+                resetPressState()
+                AirAction.SCROLL_UP
+            }
+            KEYCODE_AIR_ZOOM_IN -> {
+                resetPressState()
+                AirAction.ZOOM_IN
+            }
+            KEYCODE_AIR_ZOOM_OUT -> {
+                resetPressState()
+                AirAction.ZOOM_OUT
             }
             KEYCODE_AIR_SINGLE_OR_DOUBLE -> {
                 val delta = if (lastTriggerPressMs == Long.MIN_VALUE) Long.MAX_VALUE else eventTimeMs - lastTriggerPressMs
@@ -191,9 +215,18 @@ class SpenAirActionBridge(
         const val SPEN_REMOTE_CLASS: String = "com.samsung.android.sdk.penremote.SpenRemote"
 
         /** Direct trigger keys declared in `res/xml/spen_remote_actions.xml`. */
-        const val KEYCODE_AIR_NEXT: Int = KeyEvent.KEYCODE_F11
+        const val KEYCODE_AIR_ZOOM_OUT: Int = KeyEvent.KEYCODE_F4
+        const val KEYCODE_AIR_ZOOM_IN: Int = KeyEvent.KEYCODE_F5
+        const val KEYCODE_AIR_SWIPE_PREVIOUS: Int = KeyEvent.KEYCODE_F6
+        const val KEYCODE_AIR_SWIPE_NEXT: Int = KeyEvent.KEYCODE_F7
+        const val KEYCODE_AIR_SCROLL_UP: Int = KeyEvent.KEYCODE_F8
+        const val KEYCODE_AIR_SCROLL_DOWN: Int = KeyEvent.KEYCODE_F9
         const val KEYCODE_AIR_PREVIOUS: Int = KeyEvent.KEYCODE_F10
+        const val KEYCODE_AIR_NEXT: Int = KeyEvent.KEYCODE_F11
         const val KEYCODE_AIR_SINGLE_OR_DOUBLE: Int = KeyEvent.KEYCODE_F12
+
+        fun isRepeatableAirGesture(keyCode: Int): Boolean =
+            keyCode == KEYCODE_AIR_SCROLL_DOWN || keyCode == KEYCODE_AIR_SCROLL_UP
 
         internal fun detectSamsungSpenRemoteClass(): Boolean =
             runCatching { Class.forName(SPEN_REMOTE_CLASS) != null }.getOrDefault(false)

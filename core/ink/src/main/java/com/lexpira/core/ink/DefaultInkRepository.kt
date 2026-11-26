@@ -5,6 +5,8 @@ import com.lexpira.core.database.dao.BrushPresetDao
 import com.lexpira.core.database.dao.InkStrokeDao
 import com.lexpira.core.database.entity.BrushPresetEntity
 import com.lexpira.core.database.entity.InkStrokeEntity
+import com.lexpira.core.database.sync.SyncChangelogRecorder
+import com.lexpira.core.database.sync.SyncEntityTypes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -17,12 +19,43 @@ import javax.inject.Singleton
  * ([StrokeCodec] v1 binary); stroke rows are written in batched transactions and
  * only when strokes complete — never per pointer event.
  */
+private data class InkOptionalDeps(
+    val syncRecorder: SyncChangelogRecorder? = null,
+)
+
 @Singleton
-class DefaultInkRepository @Inject constructor(
+class DefaultInkRepository private constructor(
     private val strokeDao: InkStrokeDao,
     private val presetDao: BrushPresetDao,
     private val timeProvider: TimeProvider,
+    private val optionalDeps: InkOptionalDeps,
 ) : InkRepository {
+
+    private val syncRecorder: SyncChangelogRecorder? get() = optionalDeps.syncRecorder
+
+    @Inject
+    constructor(
+        strokeDao: InkStrokeDao,
+        presetDao: BrushPresetDao,
+        timeProvider: TimeProvider,
+        syncRecorder: SyncChangelogRecorder,
+    ) : this(
+        strokeDao = strokeDao,
+        presetDao = presetDao,
+        timeProvider = timeProvider,
+        optionalDeps = InkOptionalDeps(syncRecorder = syncRecorder),
+    )
+
+    constructor(
+        strokeDao: InkStrokeDao,
+        presetDao: BrushPresetDao,
+        timeProvider: TimeProvider,
+    ) : this(
+        strokeDao = strokeDao,
+        presetDao = presetDao,
+        timeProvider = timeProvider,
+        optionalDeps = InkOptionalDeps(),
+    )
 
     override fun strokesForDocument(documentId: String): Flow<List<InkStroke>> =
         strokeDao.observeForDocument(documentId).map { rows ->
@@ -44,6 +77,12 @@ class DefaultInkRepository @Inject constructor(
         if (strokeIds.isEmpty()) return
         withContext(Dispatchers.IO) {
             strokeDao.delete(documentId, strokeIds)
+            val recorder = syncRecorder
+            if (recorder != null) {
+                for (id in strokeIds) {
+                    recorder.recordDelete(SyncEntityTypes.INK_STROKE, id)
+                }
+            }
         }
     }
 
@@ -59,6 +98,7 @@ class DefaultInkRepository @Inject constructor(
 
     override suspend fun deleteBrushPreset(presetId: String) {
         presetDao.delete(presetId)
+        syncRecorder?.recordDelete(SyncEntityTypes.BRUSH_PRESET, presetId)
     }
 
     suspend fun nextZOrder(documentId: String): Int = strokeDao.maxZOrder(documentId) + 1

@@ -62,7 +62,9 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        val deepLinkRoute = intent.getStringExtra(EXTRA_NAVIGATE_ROUTE)?.takeIf { it.isNotBlank() }
+        val deepLinkRoute = IntentRouteValidator.validateNavigateRoute(
+            intent.getStringExtra(EXTRA_NAVIGATE_ROUTE),
+        )
         if (deepLinkRoute != null) {
             pendingRoute = deepLinkRoute
             return
@@ -76,16 +78,21 @@ class MainActivity : ComponentActivity() {
         if (uri == null) return
 
         // Handle tomevo://doc/{documentId}#page={oneBasedPage} deep links (e.g., from Obsidian exports)
-        if (uri.scheme.equals("tomevo", ignoreCase = true) && uri.host.equals("doc", ignoreCase = true)) {
-            val docId = uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() } ?: return
-            val fragmentPage = uri.fragment
-                ?.split('&')
-                ?.firstOrNull { it.startsWith("page=", ignoreCase = true) }
-                ?.substringAfter('=')
-                ?.toIntOrNull()
-                ?: uri.getQueryParameter("page")?.toIntOrNull()
-            val zeroBasedPage = fragmentPage?.let { (it - 1).coerceAtLeast(0) }
-            pendingRoute = Routes.reader(docId, page = zeroBasedPage)
+        if (uri.scheme.equals("tomevo", ignoreCase = true)) {
+            IntentRouteValidator.parseTomevoDocDeepLink(uri)?.let { validatedRoute ->
+                pendingRoute = validatedRoute
+            }
+            return
+        }
+
+        // Security boundary: reject non-content/file URIs and file:// URIs pointing at app-private storage.
+        val appDataCanonical = runCatching { applicationInfo.dataDir?.let { java.io.File(it).canonicalPath } }.getOrNull()
+        if (!IntentRouteValidator.isSafeExternalDocumentUri(uri, appDataCanonical)) {
+            lifecycleScope.launch {
+                val prefs = preferencesStore.preferences.first()
+                val strings = AppStrings.forLanguage(prefs.appLanguage)
+                intentErrorMessage = strings.library.openIntentImportFailed
+            }
             return
         }
 
